@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravewake · Active Idle ARPG</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <h1 class="logo">GRAVEWAKE</h1>
+  <p class="subtitle">Idle ARPG sandbox · v<span id="gameVersion"></span></p>
+  <canvas id="startArt" class="start-art" aria-hidden="true"></canvas>
+  <section id="mainMenu" class="title-screen">
+    <h1 class="title-logo">Gravewake</h1>
+    <nav class="title-buttons"><button id="menuNewGameButton">New Game</button><button id="menuLoadGameButton">Load Game</button><button id="menuTutorialsButton">Tutorials</button></nav>
+    <div class="menu-about" tabindex="0">About<span class="about-pop">Gravewake v<span id="aboutVersion"></span>, 2026 - Developed by AI | Claude Opus 5.5, by Jojo</span></div>
+    <p id="backupReminder" class="backup-reminder" hidden><span id="backupReminderText"></span><button id="backupReminderButton">Export Backup</button></p>
+  </section>
+
+  <section id="newGame" class="ng" hidden>
+    <div class="ng-step ng-mode-step" data-ng-step="mode">
+      <h2 class="ng-title">Choose a Mode</h2>
+      <p class="ng-lede">Each mode keeps its own characters and its own War Chest.</p>
+      <div id="ngModes" class="ng-modes"></div>
+      <div class="ng-foot"><button data-ng-go="menu">Back</button><button class="primary" data-ng-go="class">Continue</button></div>
+    </div>
+    <div class="ng-step ng-class-step" data-ng-step="class" hidden>
+      <div class="ng-stage">
+        <h2 class="ng-title">Choose Your Hero</h2>
+        <div id="ngClasses" class="ng-classes"></div>
+        <div class="ng-foot"><button data-ng-go="mode">Back</button></div>
+      </div>
+      <aside class="ng-sidebar">
+        <h3 id="ngSidebarTitle" class="ng-side-title"></h3>
+        <canvas id="ngDemo" class="ng-demo"></canvas>
+        <div id="ngSkills" class="ng-skills"></div>
+        <button id="ngContinue" class="primary" data-ng-go="confirm">Continue</button>
+      </aside>
+    </div>
+    <div class="ng-step ng-confirm-step" data-ng-step="confirm" hidden>
+      <canvas id="ngHero" class="ng-hero"></canvas>
+      <div class="ng-confirm">
+        <h2 id="ngSummary" class="ng-title"></h2>
+        <h3 class="ng-sub">Starting Equipment</h3>
+        <ul id="ngGear" class="ng-gear"></ul>
+        <div class="ng-foot"><button data-ng-go="class">Go Back</button><button id="startButton" class="primary">Enter Tarefall</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tutorials" class="tutorials" hidden>
+    <div class="tut-head"><h2 class="ng-title">Tutorials</h2><button id="tutBackButton">Main Menu</button></div>
+    <div id="tutDirectory" class="tut-directory"></div>
+    <nav id="tutRail" class="tut-rail"></nav>
+    <div id="tutReader" class="tut-reader">
+    <article id="tut-start" data-summary="Classes, your first skill, Tarefall and saving.">
+      <h3>Getting Started</h3>
+      <p>Pick a class. The <b>Marauder</b> is slow and tanky, with Strength, Armour and big Life. The <b>Witch</b> casts spells, with Intelligence, Mana and Energy Shield. The <b>Ranger</b> is fast and evasive, with Dexterity, Evasion and critical strikes. Then pick a skill; you start with a weapon that fits it.</p>
+      <p>You begin in <b>Tarefall</b>, where nothing can hurt you. Click a zone on the Expedition Map and press <b>Begin Combat</b>: your hero fights on their own until you press <b>Return to Town / Pause</b>. <b>Speed Up (2x)</b> doubles the pace.</p>
+      <p><b>Change Skill</b> is free in Zone 1. In other zones your first change is free, then each one costs 20,000 gold. Every skill becomes <b>mastered</b>, meaning it hits harder and is used faster, at level 40.</p>
+      <p><b>Saving</b> is automatic and constant, so all actions are recorded and saved. Play a character in one tab at a time. Saves live in this browser: use <b>Export Backup</b> in Load Game (or Options) to keep a copy.</p>
+    </article>
+
+    <article id="tut-modes" data-summary="Standard, Hardcore and Tormented, and what each one changes.">
+      <h3>Modes</h3>
+      <p>Each mode has its own characters and War Chest.</p>
+      <ul>
+        <li><b>Standard:</b> dying costs some gold (and some experience from Zone 3 on) and sends you to Tarefall.</li>
+        <li><b>Hardcore:</b> one life. A dead character is gone for good.</li>
+        <li><b>Tormented:</b> fewer drops, a weaker hero and tougher monsters.</li>
+        <li><b>Hardcore Tormented:</b> both at once.</li>
+      </ul>
+    </article>
+
+    <article id="tut-character" data-summary="Levels, the Passive Tree, Milestones and runes.">
+      <h3>Levels &amp; Passives</h3>
+      <p>The level cap is <b>50</b>. Each level gives a passive point for the <b>Atanhoa Web</b> (<b>P</b>). Start from your class's Heart and buy nodes that touch what you own; click a far node to buy the whole path to it. Small nodes give a little, <b>Notables</b> more, and <b>Keystones</b> change the rules with a drawback (one each at levels 30, 40 and 50). Right-click a node to refund it: free below level 10, a little gold after.</p>
+      <p><b>Milestones</b> at levels 10, 20, 30, 40 and 50 add Life, Energy Shield, Damage and 2 extra points. Each also opens a <b>rune</b> slot by your paperdoll. The first holds your skill's <b>Core Rune</b>, picked from 4 offered (rerolling the offer costs 2,500, then 5,000, then 10,000 gold). The rest hold <b>Secondary Runes</b>, your free choice from every rune. Any rune works with any skill, but each one only shines when your build feeds it (a Strike skill, Ignites, Block, Life and so on), so they decide how your build scales. <b>Chase Runes</b> are never offered: you find them in the Act zones, and later from Boss Key and Labyrinth Depths bosses, and keep them in your <b>Rune Collection</b>. Runes grow stronger as you level; <b>Respec</b> a slot in Town to choose again.</p>
+      <p>Levels 11 and 21 reward you a Rare for your class, and levels 31 and 41 reward a Unique.</p>
+    </article>
+
+    <article id="tut-zones" data-summary="The five zones, their levels and how monsters scale.">
+      <h3>Zones &amp; Monsters</h3>
+      <p>Five zones: <b>The Beach</b> (1–10), <b>The Caves</b> (11–20), <b>The Blighted Marsh</b> (21–30), <b>The Forsaken Keep</b> (31–40) and <b>The Cinder Wastes</b> (41–50). A zone opens at its first level, once you slay the <b>boss</b> guarding the road to it.</p>
+      <p>Each boss has its own skull on the Expedition Map: <b>The Bloated Fisher</b> (level 11), <b>Malformed Beastbat</b> (21), <b>Grimrot's Gasp</b> (31), <b>Hank, the Prisoner</b> (41) and the <b>Labyrinth Sentinel</b> (50), who bars your entry into the Labyrinth. Click one and press <b>Fight</b>. Dying or leaving heals it, and you can fight it again once it's slain.</p>
+      <p>Monsters match your level, within the zone's range. From the Marsh on, zones lower your resistances, so it is imperative that you keep them up as you continue your journey.</p>
+      <p><b>Magic</b> and <b>Rare</b> monsters carry extra modifiers and are tougher, but pay out more gold and loot.</p>
+    </article>
+
+    <article id="tut-combat" data-summary="Packs, attacks and spells, criticals and ailments.">
+      <h3>Combat</h3>
+      <p>You fight <b>packs</b> of 3 to 5 monsters. Single-target skills hit harder, <b>Area</b> skills splash every enemy in the pack, and <b>Chain</b> skills jump to extra enemies. Loot and on-kill effects come when the last one falls. A new pack strikes first.</p>
+      <p><b>Attacks</b> scale with your weapon and Physical Damage to Attacks. <b>Spells</b> scale with your level and Spell Damage. Faster skills hit softer, but speed is always worth having. Your class sets your crit chance; more comes mostly from gear.</p>
+      <p>Ailments: Freeze, Stun and Stagger skip enemy attacks; Ignite, Bleed and Poison deal damage over time; Shock, Rend and Wither make enemies take more damage; Chill makes them deal less. Each skill card says what it does.</p>
+      <p><b>Raise Army</b> (Witch) is a spell, so spell bonuses boost your minions. Pick Skeletons, Mages or Wraiths under your paperdoll in Town. More minions means more damage, but each reserves Mana and costs Mana to keep up. Minions can't die.</p>
+      <p><b>Conversion</b> turns Physical damage into an element. It benefits from both Physical and that element's bonuses.</p>
+      <p>Your character sheet shows your <b>DPS</b> and <b>Effective Life</b> against the current zone.</p>
+    </article>
+
+    <article id="tut-defence" data-summary="Evasion, Block, Armour, Resistances and Energy Shield.">
+      <h3>Defences</h3>
+      <ul>
+        <li><b>Evasion</b> dodges whole hits. It protects less against higher-level monsters.</li>
+        <li><b>Block</b> stops a hit, mostly from shields.</li>
+        <li><b>Armour</b> softens Physical hits, best against many small ones.</li>
+        <li><b>Resistances</b> cut elemental and Chaos damage, up to 75%. Below 0% you take extra.</li>
+        <li><b>Energy Shield</b> sits in front of Life and recharges. <b>Chaos damage skips it.</b></li>
+        <li><b>Leech</b> heals you from the damage you deal.</li>
+      </ul>
+      <p>Dying sends you to Town fully healed and costs some gold (and some experience from Zone 3 on), never a level.</p>
+    </article>
+
+    <article id="tut-loot" data-summary="Rarities, item level, identifying and your Inventory.">
+      <h3>Loot &amp; Item Level</h3>
+      <p>Zones drop gear sparingly, so Motes, gold and the Crafting Bench carry you through the campaign. Maps are where loot pours. Item Quantity means more drops; Item Rarity means better ones.</p>
+      <p><b>Item level</b> is the level of the monster that dropped it. It decides which bases can drop, how strong its mods can roll, and who can wear it (character level = item level minus 3). Class armour also needs its class's attribute. Uniques can be worn at any level.</p>
+      <p><b>Rarity:</b> Normal items have no mods, Magic have 1, Rares up to 4. Each mod is a prefix <i>(p)</i> or suffix <i>(s)</i>, 2 of each on gear.</p>
+      <p><b>Identifying:</b> Magic, Rare and Unique drops arrive unidentified (red). Hover and click <b>Identify</b> to reveal them, or sell them as they are.</p>
+      <p><b>Jewels</b> go in the gold-framed Heirloom slot and roll stronger mods than other gear. <b>Chase Heirlooms</b> (Idols and Relics) are rare uniques for the same slot. Beating the Tier 10 boss opens a second Heirloom slot.</p>
+      <p>Your Inventory (<b>I</b>) holds 24 items; when it's full, new drops are lost. Use <b>Identify All</b> and the <b>Sell…</b> menu to clear it. Locked items (padlock) are never sold.</p>
+    </article>
+
+    <article id="tut-mods" data-summary="Mod tiers from Lesser to Holy, chase mods and item states.">
+      <h3>Mods &amp; Tiers</h3>
+      <p>Every mod has a tier: <b>Lesser</b>, <b>Greater</b>, <b>Augmented</b> or <b>Holy</b>, each stronger than the last. Item level caps the tier: Greater needs 16, Augmented 38 and Holy 50. Hold <b>Alt</b> over an item to see its tiers and ranges.</p>
+      <p>Motes and most bench crafts roll at the <b>item's</b> level. Only <b>Craft a Modifier</b> uses your character level.</p>
+      <p>Mods fit their item: attack mods on martial weapons, spell mods on caster gear, Block on shields, each class's attribute on its own bases. Rings, amulets and belts can roll almost anything.</p>
+      <p><b>Chase mods</b> are rare named mods, like The Atanhoa's (+Player Level on amulets). They only come from drops and motes, never the bench.</p>
+      <p><b>Corrupted</b> items can't be crafted. A <b>Fractured</b> mod is locked forever. <b>Mirrored</b> items are copies that can't be changed.</p>
+    </article>
+
+    <article id="tut-uniques" data-summary="How uniques drop and what makes them special.">
+      <h3>Uniques</h3>
+      <p>Only uniques for your class drop. Some are far rarer than others, and the rarest mostly turn up in maps. Item Rarity and Quantity help you find them.</p>
+      <p>Uniques have fixed effects, often with a rolled range. A Holy Mote rerolls their numbers, the Crafting Bench can Enchant or Infuse them, and they can't be mirrored.</p>
+    </article>
+
+    <article id="tut-currency" data-summary="Every Mote and what it does, plus Treasures.">
+      <h3>Motes &amp; Treasures</h3>
+      <p>Motes drop from packs, and rarer ones grow more common in later zones. Every Mote is always picked up. To use one, hover an item in your Inventory and click the Mote beside its card.</p>
+      <ul>
+        <li><b>Sublime:</b> Normal to Magic.</li>
+        <li><b>Light:</b> rerolls a Magic item.</li>
+        <li><b>Bound:</b> Normal to Rare.</li>
+        <li><b>Augmentation:</b> adds a mod to a Magic or Rare item.</li>
+        <li><b>Havoc:</b> rerolls a Rare.</li>
+        <li><b>Null:</b> strips an item back to Normal.</li>
+        <li><b>Holy:</b> rerolls the numbers of an item's mods.</li>
+        <li><b>Twisted:</b> a gamble. It may reroll some mods, do nothing, or add a powerful Twisted mod. Always corrupts.</li>
+        <li><b>Void:</b> removes one random mod.</li>
+        <li><b>Ascendant:</b> raises one mod a tier, up to Augmented.</li>
+        <li><b>Transcendent:</b> raises one mod a tier, up to Holy, and lowers another.</li>
+        <li><b>Reflected:</b> makes an unchangeable copy of an item.</li>
+      </ul>
+      <p>Fractured mods survive every Mote. The <b>Mote Merchant</b> sells the common Motes and trades lower Motes up (Shift-click for 10 at once).</p>
+      <p><b>Treasures</b> are rare finds that hold gold, Motes or a Unique. <b>Delver's Hoards</b> drop only in maps and hold Labyrinth Tomes. Right-click a Treasure in your Inventory to open it, or Shift-right-click to open all of that kind.</p>
+    </article>
+
+    <article id="tut-bench" data-summary="Crafting with gold & Motes at the bench.">
+      <h3>The Crafting Bench</h3>
+      <p>Open it from <b>Crafting</b> in Town and click an item to put it on the bench. Most crafts need a Rare; Magic items take only Targeted Augmentation, and Uniques only Enchant and Unique Infusion. Heirlooms don't fit.</p>
+      <ul>
+        <li><b>Craft a Modifier:</b> adds the exact mod and tier you choose. One crafted mod per item.</li>
+        <li><b>Targeted Augmentation:</b> adds a chosen mod at a random tier, up to Augmented.</li>
+        <li><b>Remove a mod:</b> removes the mod you pick.</li>
+        <li><b>Targeted Re-roll:</b> rerolls the item, keeping at least one mod of the tag you pick.</li>
+        <li><b>Ascend Tiers:</b> raises every mod one tier.</li>
+        <li><b>Fracture:</b> locks one mod forever.</li>
+        <li><b>Enchant:</b> adds a utility enchantment that doesn't take a mod slot.</li>
+        <li><b>Unique Infusion:</b> feed a duplicate to reroll a Unique's effects, reroll its mods into Holy ones (corrupts), reroll them by tag, or turn it into a different Unique (corrupts).</li>
+        <li><b>Special Crafts</b> unlock from the Tier 1 boss and unique maps: lock your prefixes or suffixes, ban a mod tag, or allow a second crafted mod.</li>
+      </ul>
+      <p class="tutorial-whisper">Some say the bench hides something older than the bench itself, dragged up from the Labyrinth, that devours molten gold and remembers the gear it is fed. What it gives back is yours to discover.</p>
+    </article>
+
+    <article id="tut-crafting" data-summary="A sound plan for turning a base into a great Rare.">
+      <h3>How to Craft Well</h3>
+      <ol>
+        <li>Start from a good base at a high item level.</li>
+        <li>Reroll (Havoc or Targeted Re-roll) until you land a mod you love.</li>
+        <li>Fracture it.</li>
+        <li>Remove the bad mods, then fill the slots with Targeted Augmentation and a crafted mod.</li>
+        <li>Raise tiers with Ascend Tiers, Ascendant and Transcendent Motes.</li>
+        <li>Polish with a Holy Mote and add an Enchant.</li>
+        <li>Only then gamble with a Twisted Mote.</li>
+      </ol>
+    </article>
+
+    <article id="tut-filter" data-summary="What your character picks up while you idle.">
+      <h3>The Loot Filter</h3>
+      <p>The filter decides what gear your hero picks up. It judges unidentified gear by rarity, base and item level. Rewards handed to you are never filtered, and Motes are always picked up.</p>
+      <p>The <b>Equipment Filter</b> dropdown in your Inventory sets the minimum rarity. <b>Settings…</b> beside Custom filter adds rules on top. Each character has its own; <b>Save As...</b> shares a copy:</p>
+      <ul>
+        <li><b>Upgrades Only</b> keeps gear marked ▲.</li>
+        <li><b>Uniques:</b> skip whole rarity groups or uniques you already own.</li>
+        <li><b>Base Types:</b> skip a base, skip low item levels, or always grab Normal crafting bases.</li>
+        <li><b>Maps:</b> skip tiers. Unique maps and Boss Keys are always kept.</li>
+        <li><b>See Popup</b> alerts you when a matching item is picked up.</li>
+      </ul>
+      <p>Tick <b>Use the custom filter</b> and press <b>Save</b>. <b>Export</b> and <b>Import</b> share filters as files.</p>
+    </article>
+
+    <article id="tut-town" data-summary="Tarefall's upgrades, shops, the War Chest and the Codex.">
+      <h3>Town</h3>
+      <ul>
+        <li><b>Blacksmith</b>, <b>Herb Garden</b> and <b>Cult of Embers</b> sell ranks of attack damage, regeneration and spell damage.</li>
+        <li><b>The Well</b> in each zone blesses you with bonus experience for good.</li>
+        <li><b>Vendor:</b> Rajan sells a Unique and Rares near your level, refreshed every 5 levels. <b>Break Down</b> turns items into Motes; Uniques give Relic Shards, and 10 shards make a Unique.</li>
+        <li><b>Mote Merchant:</b> Jin Yuta sells and trades Motes.</li>
+        <li><b>Training Grounds</b>, south of Tarefall: test your build safely. No loot, no death.</li>
+        <li><b>War Chest:</b> a stash shared by every character of a mode. Click or drag items in and out. Buy more tabs with gold; map tabs sort by tier, and Uniques, Tomes and Treasures have their own tabs. <b>Set Gold</b> stores gold for other characters. The search box finds anything.</li>
+        <li><b>Codex:</b> the lore you've uncovered, shared by every character.</li>
+      </ul>
+    </article>
+
+    <article id="tut-company" data-summary="Settling the Ruins of Yarged and running your company.">
+      <h3>The Expedition Company</h3>
+      <p>At level 30, settle the <b>Ruins of Yarged</b> on the Expedition Map. The company is shared by every character of the mode and keeps working while you're away (up to 12 hours). Its costs come from the <b>Town Reserves</b>, the gold you let it hold.</p>
+      <ul>
+        <li><b>Hiring Center:</b> hire up to 30 workers with different expertises.</li>
+        <li><b>Town Rank</b> speeds everything up and unlocks new expertises.</li>
+        <li><b>Mine</b> and <b>Farm</b> make goods; the <b>Port</b> ships them abroad for Motes, gear and Treasures. Farther ports pay more and risk more.</li>
+        <li><b>Disenchanters' Shack</b> breaks items down; the <b>Motehouse</b> upgrades Motes.</li>
+        <li><b>Mapping Device</b> (after Tier 10): mappers run your maps for you.</li>
+      </ul>
+      <p><b>What next?</b> suggests your best next step.</p>
+    </article>
+
+    <article id="tut-labyrinth" data-summary="Maps, tiers, bosses, Tomes and the endgame.">
+      <h3>The Endless Labyrinth</h3>
+      <p>The endgame opens at <b>level 50</b>, once the <b>Labyrinth Sentinel</b> falls. Click The Labyrinth on the Expedition Map, then click or drag a map into the Map Device. Your first maps drop in the Cinder Wastes near level 48.</p>
+      <ul>
+        <li><b>Maps</b>: Run from Tier 1 to 10. Each has 6 portals. Dying or leaving uses one, and losing the last loses the map.</li>
+        <li><b>Map mods:</b> Make your maps harder, but add Quantity and Rarity. Craft maps with Motes like gear.</li>
+        <li><b>More maps:</b> Every cleared map gives another, and packs drop more.</li>
+        <li><b>Bosses:</b> Complete one qualifying map in each of the five biomes of a tier, then use that tier's <b>Boss Key</b>. Each first kill opens the next Map tier and grants a Brilliance Mote.</li>
+		<li><b>Completion:</b> To complete a map, Entry maps (T1–4) must be Magic or better, Middle (T5–8) must be Rare, Deep (T9–10) must be Rare and corrupted. Unique Maps always count for completion.</li>
+        <li><b>Unique maps:</b> Have fixed effects and bigger rewards, and unlock Special Crafts.</li>
+        <li><b>Labyrinth Tomes:</b> Drop in maps and from Delver's Hoards. Slot up to four in the Map Device, one per kind, to add effects. Each has 3 uses.</li>
+        <li><b>The Roamer</b> sometimes appears after a map with ten Uniques. Take one.</li>
+        <li><b>Auto-Run</b> opens your next map after each clear.</li>
+        <li><b>Infinite Tier:</b> After the Tier 10 boss, Tier 10 maps and Depths paths earn Infinite ranks. Each rank gives you permanent character power, with a reward every 10 ranks.</li>
+        <li><b>Labyrinth Depths:</b> After the Tier 10 boss, maps fill Depths Charge. Spend it on a board of three lanes: build each with your tiles, then fight the boss at its end. Richer lanes give better rewards and tougher bosses.</li>
+      </ul>
+    </article>
+
+    <article id="tut-brilliance" data-summary="Your subclass Path, unlocked by your first Labyrinth boss.">
+      <h3>Brilliance</h3>
+      <p>Your first Labyrinth boss opens <b>Brilliance</b>, a subclass tree under your Passive Tree. Choose one of your class's three <b>Paths</b>; you can preview them all first. Changing later costs 2,000,000 gold.</p>
+      <p>Nodes cost <b>Brilliance Motes</b>, one per first boss kill, 10 in all. Each avenue ends in an <b>end node</b> that changes your build, with a downside. You can hold three.</p>
+    </article>
+    </div>
+  </section>
+
+  <main id="game" hidden>
+    <header class="hero-bar"><svg width="0" height="0" class="hb-defs" aria-hidden="true"><filter id="hbRough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="1.25"/></filter></svg><div class="hb-row"><nav class="hb-side hb-left"><button id="inventoryButton" class="top-button" aria-keyshortcuts="I"><svg class="hb-ico" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#hbRough)"><path class="f" d="M8 18.5c0-2.2 1.6-3.8 3.8-3.8h24.4c2.2 0 3.8 1.6 3.8 3.8V38c0 2.5-2 4.5-4.5 4.5h-23C10 42.5 8 40.5 8 38z"/><path d="M16 14.5c0-5.4 3.5-8.6 8-8.6s8 3.2 8 8.6"/><path class="f2" d="M8.6 19.2c4.2 6 9.2 8.4 15.4 8.4s11.2-2.4 15.4-8.4"/><rect class="f3" x="20.6" y="24.6" width="6.8" height="8" rx="1.2"/><path class="t" d="M24 32.6v3.4M12.5 39h23"/></g></svg><span class="hb-lab">Inventory</span><kbd>(I)</kbd></button><button id="passivesButton" class="top-button" aria-keyshortcuts="P"><svg class="hb-ico" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#hbRough)"><circle class="t" cx="24" cy="24" r="19.5"/><path d="M24 24V10.5M24 24l12.8-4.2M24 24l7.9 11M24 24l-7.9 11M24 24l-12.8-4.2M24 10.5l12.8 9.3L31.9 35H16.1l-4.9-15.2z"/><circle class="n" cx="24" cy="10.5" r="2.6"/><circle class="n" cx="36.8" cy="19.8" r="2.6"/><circle class="n" cx="31.9" cy="35" r="2.6"/><circle class="n" cx="16.1" cy="35" r="2.6"/><circle class="n" cx="11.2" cy="19.8" r="2.6"/><circle class="n" cx="24" cy="24" r="3.6"/></g></svg><span class="hb-lab">Passives</span><span class="hb-pts" hidden>* <b id="passivePoints">0</b></span><kbd>(P)</kbd></button></nav><div class="hb-title"><span class="bark-anchor"><div id="heroName" class="hero-name"></div><span id="heroBarBark" class="bark" hidden aria-live="polite"></span></span><div id="heroMeta" class="hero-meta"></div></div><nav class="hb-side hb-right"><button id="stashButton" class="top-button" data-tip="Your stash, shared by all your characters" aria-keyshortcuts="H"><svg class="hb-ico" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#hbRough)"><path class="f" d="M7 21.5c0-7 7.6-11.2 17-11.2s17 4.2 17 11.2zM7 21.5h34V39H7z"/><path d="M14 11.5V39M34 11.5V39M7 26h34M8.5 39v3M39.5 39v3"/><rect class="f3" x="20.4" y="19.2" width="7.2" height="9" rx="1.2"/><path class="t" d="M24 22.6v2.6"/></g></svg><span class="hb-lab">War Chest</span><kbd>(H)</kbd></button><button id="changeSkillButton" class="top-button"><svg class="hb-ico" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#hbRough)"><path class="f" d="M24 11l8.4 7.4L24 37l-8.4-18.6z"/><path class="t" d="M15.6 18.4h16.8M20.2 18.4L24 11l3.8 7.4M24 37l-3.8-18.6M24 37l3.8-18.6"/><path d="M8.2 29.5a16.5 16.5 0 0 1 6.3-18.7M11 10.2l3.6.5-.8 3.6M39.8 18.5a16.5 16.5 0 0 1-6.3 18.7M37 37.8l-3.6-.5.8-3.6"/></g></svg><span class="hb-lab">Change Skill</span></button><div class="options-menu"><button id="optionsButton" class="top-button" aria-haspopup="true" aria-expanded="false" aria-keyshortcuts="`"><svg class="hb-ico" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#hbRough)"><path class="f" d="M24.9 6.4L29.9 7.4L29.7 12.1L32.9 14.2L37.1 12.2L39.9 16.5L36.4 19.6L37.2 23.3L41.6 24.9L40.6 29.9L35.9 29.7L33.8 32.9L35.8 37.1L31.5 39.9L28.4 36.4L24.7 37.2L23.1 41.6L18.1 40.6L18.3 35.9L15.1 33.8L10.9 35.8L8.1 31.5L11.6 28.4L10.8 24.7L6.4 23.1L7.4 18.1L12.1 18.3L14.2 15.1L12.2 10.9L16.5 8.1L19.6 11.6L23.3 10.8Z"/><circle class="f3" cx="24" cy="24" r="6"/><circle class="t" cx="24" cy="24" r="10"/></g></svg><span class="hb-lab">Options</span><kbd>(`)</kbd></button><div id="optionsList" class="options-list" hidden><button id="saveButton">Save Game</button><button id="loadButton">Load Game</button><button id="globalStatsButton" data-tip="Lifetime stats for this character">Lifetime Stats</button><button id="mainMenuButton">Main Menu</button><button id="exitButton">Exit Game</button></div></div></nav></div><div class="hb-strip"><button type="button" id="codexButton" class="codex-button" data-tip="Codex: the lore you have discovered">Codex <small id="codexCount"></small></button><button type="button" id="tutorialsButton" class="codex-button" data-tip="Tutorials: how everything works">Tutorials</button><div class="cur-hoard" tabindex="0">Currency Hoard<button type="button" class="hoard-guide" data-open-window="craftingGuideModal" data-tip="Mote Guide: what each Mote does" aria-label="Mote Guide">?</button><div class="cur-group"><span class="cur-item"><b class="cur-mirror">R</b> <b id="mirrorValue">0</b></span><span class="cur-item"><b class="cur-dominance">Tr</b> <b id="dominanceValue">0</b></span><span class="cur-item"><b class="cur-sacred">As</b> <b id="sacredValue">0</b></span><span class="cur-item"><b class="cur-divine">Ho</b> <b id="divineValue">0</b></span><span class="cur-item"><b class="cur-annulment">V</b> <b id="annulmentValue">0</b></span><span class="cur-item"><b class="cur-twisting">Tw</b> <b id="twistingValue">0</b></span><span class="cur-item"><b class="cur-exalted">Au</b> <b id="exaltedValue">0</b></span><span class="cur-item"><b class="cur-scouring">Nu</b> <b id="scouringValue">0</b></span><span class="cur-item"><b class="cur-chaos">Ha</b> <b id="chaosValue">0</b></span><span class="cur-item"><b class="cur-binding">Bo</b> <b id="bindingValue">0</b></span><span class="cur-item"><b class="cur-alteration">Li</b> <b id="alterationValue">0</b></span><span class="cur-item"><b class="cur-transmute">Su</b> <b id="transmuteValue">0</b></span></div></div></div></header>
+
+    <section id="townView" class="view">
+      <div class="town-grid">
+        <div id="worldMapBackdrop" class="world-map-backdrop" hidden></div>
+        <article id="townExpedition" class="panel tile expedition-tile">
+          <div id="expeditionBody" class="expedition-body">
+            <div id="worldMap" class="world-map">
+              <div id="worldZoneStrip" class="world-zone-strip" hidden></div>
+              <div id="worldMapView" class="world-map-view"><svg id="worldMapSvg" viewBox="0 0 3600 2400" role="group" aria-label="Expedition Map"></svg>
+                <div class="world-map-zoom"><button type="button" data-world-zoom="in" aria-label="Zoom in">+</button><button type="button" data-world-zoom="out" aria-label="Zoom out">−</button><button type="button" data-world-zoom="reset">Reset</button><button type="button" class="wm-max" data-world-map="open" aria-keyshortcuts="M">Maximize (M)</button><button type="button" class="wm-close" data-world-map="close" aria-label="Close map">✕</button></div>
+                <div id="worldZoneCard" class="world-zone-card" hidden></div><div id="worldTip" class="web-tip" hidden></div>
+              </div>
+              <div id="townBar" class="town-bar"></div>
+            </div>
+            <div id="expeditionLabyrinth" class="labyrinth" hidden><div id="labServices" class="lab-services"></div><button id="seeWorldMapButton" class="lab-world-button" aria-keyshortcuts="M">See Gravewake Map (M)</button><div id="labTierLine" class="lab-tier-line"></div><div class="lab-body"><section class="lab-maps lab-tomes" aria-label="Your Tomes"><div id="labTomeHead" class="lab-list-tabs lab-tome-head"></div><div id="tomeMiniList" class="map-mini-list"></div><div id="labTomeFoot" class="lab-list-foot"></div></section><nav id="labTomeRail" class="lab-tier-rail lab-tome-rail" aria-label="Show one category of Tomes"></nav><section id="mapDevice" class="lab-stage" aria-label="Map Device"></section><nav id="labTierRail" class="lab-tier-rail" aria-label="Show one tier of maps"></nav><section class="lab-maps" aria-label="Your Maps"><div id="labListTabs" class="lab-list-tabs"></div><div id="mapMiniList" class="map-mini-list"></div><div id="labListFoot" class="lab-list-foot"></div></section></div><section id="labyrinthProgress" class="lab-progress"></section><section id="depthsPanel" class="lab-section depths-panel" hidden></section></div>
+          </div>
+        </article>
+        <aside id="townHero" class="panel tile town-hero"><span class="ng-stone town-hero-stone"><canvas id="townHeroArt" class="town-hero-art" role="img" aria-label="Your Exile"></canvas><span id="townHeroSigil"></span></span><div id="townHeroXpRow"><div class="bar-label"><span id="townHeroLevel"></span><span id="townHeroXp"></span></div><div class="bar xp"><span id="townHeroXpBar"></span></div></div><div id="townHeroWell" class="town-hero-well" data-tip="Each zone's Well blesses you for good (+2% experience) the first time you set out once your level reaches that zone"></div><div class="town-hero-skill">Skill <strong id="townHeroSkill" tabindex="0"></strong></div><div id="townHeroStats" class="quick-stats"></div></aside>
+      </div>
+    </section>
+
+    <section id="combatView" class="view" hidden>
+      <div class="combat-layout">
+        <section class="panel combat-column exile-column"><div class="fighter"><div class="fighter-title"><span id="playerClassLabel"></span><span class="bark-anchor"><span id="playerLevelLabel"></span><span id="heroBark" class="bark" hidden aria-live="polite"></span></span></div><div id="playerEsRow" hidden><div class="bar-label"><span>Energy Shield</span><span id="playerEsText"></span></div><div class="bar energy-shield"><span id="playerEsBar"></span></div></div><div class="bar-label"><span>Life</span><span id="playerHpText"></span></div><div class="bar-wrap"><div class="bar health"><span id="playerHpBar"></span></div><div id="playerFloatText" class="float-layer" aria-hidden="true"></div></div><div class="bar-label"><span>Mana</span><span id="playerManaText"></span></div><div class="bar mana"><span id="playerManaBar"></span></div><div id="armyRow" class="army-row" hidden></div><div id="playerXpRow"><div class="bar-label"><span id="playerXpLabel">Experience</span><span id="playerXpText"></span></div><div class="bar xp"><span id="playerXpBar"></span></div></div><div id="playerStats" class="quick-stats"></div></div><div class="skill-box"><h3>Equipped Skill</h3><div class="skill-name-row"><strong id="equippedSkillName" tabindex="0" style="display:block;margin-top:8px;color:#f5d78d"></strong><button id="skillRunesToggle" class="runes-toggle" type="button" aria-expanded="false" data-tip="Show Runic Supports">See Runes</button></div><div id="skillRunes" class="skill-runes"></div></div><div id="playerBuffs" class="stat-grid player-buffs"></div><div class="combat-controls"><button id="returnTownButton" class="return-button" aria-keyshortcuts="Escape">Return to Town · Pause (Esc)</button></div></section>
+        <section class="panel combat-column battle-column"><div id="bgStage" class="bg-stage"><canvas id="bgCanvas" class="bg-canvas" role="img" aria-label="Battleground: your Exile and the pack you are fighting"></canvas><canvas id="bgSpriteCanvas" class="bg-layer" aria-hidden="true"></canvas><canvas id="bgTopCanvas" class="bg-layer" aria-hidden="true"></canvas><p id="bgNoGL" class="pixi-notice bg-no-gl" hidden>The Battleground needs WebGL. Turn on hardware acceleration in your browser's settings, then reload.</p><div id="bgBuffs" class="bg-buffs" aria-label="Your buffs"></div><div class="bg-controls"><button id="speedButton" class="speed-button" aria-pressed="false">Speed Up (2x)</button><button id="bgMoreButton" class="bg-more-button" data-tip="Battleground: settings and size" aria-label="Battleground menu" aria-haspopup="true" aria-expanded="false">⚙</button><div id="bgMore" class="bg-more" hidden><button id="bgSettingsButton" data-tip="Battleground settings">Settings</button><button id="bgMaxButton" data-tip="Fill the combat screen with the Battleground (Esc to restore)">Maximize</button><button id="bgMinButton" data-tip="Fold the Battleground away and show the pack as bars">Minimize</button></div></div><div id="bgSettings" class="bg-settings" hidden><label data-tip="No lunges, leaps or arcs: monsters step, loot fades in"><input type="checkbox" name="motion"> Reduce motion</label><label data-tip="No particles, trails or charge orbs; numbers and ailment colours stay"><input type="checkbox" name="effects"> Reduce effects</label><label data-tip="Draw every frame your screen can show, instead of at most 60 a second"><input type="checkbox" name="uncapped"> Uncapped frame rate</label><label data-tip="Frames per second and the time each frame takes, in the corner of the stage"><input type="checkbox" name="fps"> Show FPS</label><label data-tip="Show the pack as bars instead of the Battleground"><input type="checkbox" name="off"> Turn off the Battleground</label></div></div><div id="mapBanner" class="map-banner" hidden></div><div class="fighter"><div class="fighter-title"><span class="bark-anchor"><span id="enemyName" class="enemy-name"></span><span id="enemyBark" class="bark enemy-bark" hidden aria-live="polite"></span></span><span id="enemyZone" class="tiny"></span></div><div id="enemyHpRow" class="bar-label"><span id="enemyHpLabel">Enemy Life</span><span id="enemyHpText"></span></div><div class="bar-wrap"><div id="enemyLifeBar" class="bar health"><span id="enemyHpBar"></span></div><div id="enemyPackBars" class="pack-bars" hidden></div><div id="enemyFloatText" class="float-layer" aria-hidden="true"></div></div><div id="enemyStats" class="enemy-ledger"></div></div></section>
+        <section id="journeyColumn" class="panel combat-column journey-column"><div class="tile-head lab-head"><h2 id="expeditionTitle">Expedition</h2><label id="labAutoRun" class="auto-run lab-auto-run"><input type="checkbox" id="autoRunPanelToggle"> Auto-Run</label><span id="labTimer" class="lab-timer"></span></div><div id="zoneList" class="zones"></div></section>
+      </div>
+    </section>
+
+    <section id="inventoryView" class="view" hidden><div class="inventory-layout"><section class="panel content-panel inventory-main"><div class="doll-row" data-side="loot"><nav class="inv-side-tabs" aria-label="Character Sheet"><button type="button" data-inv-side="loot" class="active">Loot</button><button type="button" data-inv-side="stats">Detailed Stats</button></nav><aside class="inv-side stats-side"><div class="side-title"><h2>Detailed Stats</h2></div><div id="detailedStats" class="detailed-stats"></div></aside><div id="paperdoll" class="paperdoll"></div><section id="minionPanel" class="minion-panel" aria-label="Minion Management" hidden></section><aside class="inv-side loot-side"><div class="side-title"><h2>Loot</h2></div><section class="loot-card"><h4 class="loot-head">Pick Up</h4><div class="options-menu loot-filter-menu"><button id="lootFilterButton" type="button" aria-label="Equipment Filter" aria-haspopup="true" aria-expanded="false"></button><div id="lootFilterList" class="options-list" hidden><button type="button" data-loot-filter="all">Pick up all equipment</button><button type="button" data-loot-filter="magic">Only pick up Magic+</button><button type="button" data-loot-filter="rare">Only pick up Rare+</button><button type="button" data-loot-filter="unique">Only pick up Uniques+</button></div></div><div class="loot-filter-row"><span>Custom filter <b id="customFilterState"></b></span><button id="customFilterButton" class="custom-filter-button primary" type="button" data-tip="Custom Filter Settings">Settings…</button></div></section><section class="loot-card"><h4 class="loot-head">Currency</h4><div id="currencyList"></div></section><section class="loot-card"><h4 class="loot-head">Treasures</h4><div id="treasureList"></div></section></aside><div id="bagPanel" class="bag-panel"><div class="bag-tabs"><button data-bag="items" class="active">Inventory <span id="inventoryCount" class="tiny"></span></button><button data-bag="maps">Map Stash <span id="mapStashCount" class="tiny"></span></button><span class="bag-actions"><button id="identifyAllButton" type="button">Identify All</button><button id="sellUnidentifiedButton" type="button" data-tip="Click twice to sell">Sell All Unidentified</button><button id="sellMapNormalButton" type="button" data-tip="Click twice to sell every Normal map in your Map Stash. The map in the device is kept." hidden>Sell All Normal</button><button id="sellMapMagicButton" type="button" data-tip="Click twice to sell every Magic map in your Map Stash. The map in the device is kept." hidden>Sell All Magic</button><span class="sell-wrap"><button id="sellMenuButton" type="button" aria-haspopup="true" aria-expanded="false">Sell… ▾</button><span id="sellMenu" class="sell-menu" hidden><button id="sellNormalButton" type="button" data-tip="Click twice to sell every unlocked Normal item in your Inventory">Sell All Normal</button><button id="sellMagicButton" type="button" data-tip="Click twice to sell every unlocked Magic item in your Inventory">Sell All Magic</button><button id="sellAllButton" type="button" data-tip="Click twice to sell every unlocked item in your Inventory. Worn and locked items are kept.">Sell All</button><button id="sellMapRareButton" type="button" data-tip="Click twice to sell every Rare map in your Map Stash. The map in the device is kept." hidden>Sell All Rare</button><button id="sellMapKeysButton" type="button" data-tip="Click twice to sell every Boss Key in your Map Stash. The key in the device is kept." hidden>Sell All Keys</button></span></span></span></div><div id="inventoryGrid" class="bag-grid"></div><div id="mapStashGrid" class="bag-grid" hidden></div></div></div></section></div></section>
+
+    <section id="passiveView" class="view" hidden><div id="passiveBackdrop" class="world-map-backdrop" hidden></div><section class="panel content-panel"><div class="modal-top"><div class="tile-head"><div id="passiveSummary" class="tiny"></div></div><div class="tree-search"><input id="passiveSearch" type="search" placeholder="Search nodes…" aria-label="Search passive nodes" autocomplete="off"><ul id="passiveSearchList" class="tree-search-list" hidden></ul></div><div class="modal-actions"><button id="resetPassivesButton">Reset Tree</button><button id="closePassivesButton">Back</button></div></div><div id="passiveTree"></div></section></section>
+  </main>
+</div>
+
+<div id="fullInventoryModal" class="modal" hidden><section class="panel modal-card"><div class="modal-top"><div><h2>Keep or Discard</h2><div class="tiny">Your Inventory is full. Click an item twice to discard it and keep the new one, or discard the new one.</div></div></div><div id="pendingItem" class="pending-item"></div><button id="discardIncomingButton">Discard Incoming Item</button><h3 style="margin-top:20px">Discard an Existing Item to Keep It</h3><div id="fullInventoryList" class="bag-grid full-inventory-list"></div></section></div>
+<div id="pathPickerModal" class="modal" hidden><section class="panel modal-card path-picker" role="dialog" aria-modal="true" aria-labelledby="pathPickerTitle"><div class="modal-top"><div><h2 id="pathPickerTitle">Brilliance Tree unlocked! Select Path?</h2><div id="pathPickerText" class="tiny"></div></div><button id="closePathPickerButton" type="button">Close</button></div><div id="pathPickerList" class="path-picker-list"></div></section></div>
+<div id="zoneUnlockModal" class="modal" hidden><section class="panel modal-card window-narrow" role="dialog" aria-modal="true" aria-labelledby="zoneUnlockTitle"><h2 id="zoneUnlockTitle">Next Zone Unlocked</h2><p id="zoneUnlockText"></p><div class="modal-actions"><button id="zoneUnlockYes">Yes</button><button id="zoneUnlockNo">No</button></div></section></div>
+<div id="saveLoadModal" class="modal" hidden><section class="panel modal-card"><div class="modal-top"><div><h2 id="saveLoadTitle">Saved Characters</h2><div class="tiny">Saves live in this browser. Export a backup to keep them safe.</div></div><button id="closeSaveLoadButton">Close</button></div><div class="backup-bar"><button id="exportBackupButton" data-tip="Download every character and your War Chest as one file">Export Backup</button><button id="importBackupButton" data-tip="Restore characters and your War Chest from a backup file">Import Backup</button><input id="importBackupInput" type="file" accept=".json,application/json" hidden><span id="backupStatus" class="tiny"></span><div class="options-menu save-mode-menu"><button id="saveModeButton" aria-haspopup="true" aria-expanded="false"></button><div id="saveModeList" class="options-list" hidden></div></div></div><div id="saveLoadList" class="save-list"></div></section></div>
+
+<div id="roamerModal" class="modal" hidden><section class="panel modal-card roamer-card" role="dialog" aria-modal="true" aria-labelledby="roamerTitle"><div class="modal-top"><div><h2 id="roamerTitle">The Roamer has appeared. Make your selection.</h2><div class="tiny">Click a Unique twice to take it. The rest leave with the Roamer.</div></div><button id="ignoreRoamerButton" type="button">Ignore Selection</button></div><div id="roamerGrid" class="bag-grid roamer-grid"></div></section></div>
+<div id="hoardModal" class="modal" hidden><section class="panel modal-card hoard-card" role="dialog" aria-modal="true" aria-labelledby="hoardTitle"><div class="modal-top"><div><h2 id="hoardTitle">War Chest</h2><div id="hoardSummary" class="tiny"></div></div><div class="chest-gold" data-tip="Gold any of your characters can take out. Type how much the War Chest should hold: gold moves from you, or back to you."><span>Gold <b id="chestGoldValue">0</b></span><input id="chestGoldInput" type="number" min="0" step="1000" inputmode="numeric" aria-label="War Chest gold"><button id="chestGoldButton" type="button">Set Gold</button></div><div class="chest-search"><input id="chestSearch" type="search" placeholder="Search the War Chest" autocomplete="off" spellcheck="false" aria-label="Search the War Chest"><div id="chestResults" class="chest-results" hidden></div></div><button id="closeHoardButton">Close</button></div><div class="hoard-layout"><section><div id="hoardTabs" class="hoard-tabs"></div><div class="chest-pane"><div id="chestFilters"></div><div id="hoardGrid" class="bag-grid hoard-grid"></div></div></section><section><h3><span id="hoardSideTitle">Inventory</span> <span id="hoardPackCount" class="tiny"></span></h3><div id="hoardPackGrid" class="bag-grid hoard-pack-grid"></div></section></div></section></div>
+<div id="customFilterModal" class="modal" hidden><section class="panel modal-card filter-card" role="dialog" aria-modal="true" aria-labelledby="customFilterTitle"><div class="modal-top"><div><h2 id="customFilterTitle">Custom Loot Filter</h2></div><div class="filter-actions"><button id="resetFilterButton" data-tip="Put every rule back to its default">Reset to Default</button><button id="importFilterButton" data-tip="Load a filter from a .json file">Import</button><button id="exportFilterButton" data-tip="Download this filter as a .json file">Export</button><button id="saveFilterButton">Save</button><button id="closeFilterButton">Close</button></div></div><input id="importFilterInput" type="file" accept=".json,application/json" hidden><div id="customFilterStatus" class="tiny filter-status"></div><div id="customFilterBody"></div></section></div>
+<div id="armyModal" class="modal" hidden><section class="panel modal-card window-narrow army-window" role="dialog" aria-modal="true" aria-labelledby="armyModalTitle"><div class="modal-top"><div><h2 id="armyModalTitle">Raise Army</h2></div><button id="closeArmyButton">Close</button></div><div id="armyWindowBody"></div></section></div>
+<div id="runeModal" class="modal" hidden><section class="panel modal-card window-narrow rune-window" role="dialog" aria-modal="true" aria-labelledby="runeModalTitle"><div class="modal-top"><div><h2 id="runeModalTitle">Runic Supports</h2></div><button id="closeRuneButton">Close</button></div><div id="runeWindowBody"></div></section></div>
+<div id="benchModal" class="modal" hidden><section class="panel modal-card bench-card" role="dialog" aria-modal="true" aria-labelledby="benchTitle"><div class="modal-top"><div><h2 id="benchTitle">Crafting Bench</h2><div id="benchSummary" class="tiny"></div></div><button id="closeBenchButton">Close</button></div><div id="benchTabs" class="bag-tabs bench-tabs" hidden></div><section id="benchWork" class="bench-work"></section></section></div>
+<div id="companyModal" class="modal town-window" hidden><section class="panel modal-card company-window" role="dialog" aria-modal="true" aria-labelledby="companyModalTitle"><div class="modal-top"><div><h2 id="companyModalTitle">The Expedition Company</h2><div id="companySummary" class="tiny"></div></div><div class="modal-actions"><button id="companyEnableAll" class="co-small" data-tip="Turn every building back on">Enable All Buildings</button><button id="companyAdvisorButton">What next?</button><button data-close-window>Close</button></div></div><div id="companyAdvisor" class="company-advisor" hidden></div><nav id="companyTabs" class="company-tabs" aria-label="Company"></nav><div id="companyBody" class="company-body"></div></section></div>
+<div id="vendorModal" class="modal town-window" hidden><section class="panel modal-card window-narrow" role="dialog" aria-modal="true" aria-labelledby="vendorModalTitle"><div class="modal-top"><div><h2 id="vendorModalTitle">Vendor</h2><div id="vendorSummary" class="tiny"></div></div><div class="modal-actions"><button id="vendorBreakToggle">Break Down</button><button data-close-window>Close</button></div></div><div id="vendorStock" class="vendor-stock window-list"></div><div id="vendorList" class="vendor-list window-list" hidden></div></section></div>
+<div id="welcomeModal" class="modal" hidden><section class="panel modal-card window-narrow welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle"><div class="modal-top"><h2 id="welcomeModalTitle">Welcome to Gravewake!</h2></div><p>You find yourself in Tarefall, hired by its chief, Jess Harlan, to hunt down the source of corruption threatening the last functional safe haven for the dwellers of this doomed continent.</p><p>Buy a Town Upgrade from the bar under the map, use your Sublime Mote on a piece of gear in your Inventory (I), and get out there.</p><p><b>Tutorials</b> (next to the Codex) explain everything, and the <b>?</b> on your Currency Hoard opens the Mote Guide.</p><div class="welcome-actions"><button id="welcomeOk" type="button">OK</button></div></section></div>
+<div id="firstDropModal" class="modal" hidden><section class="panel modal-card window-narrow welcome-card" role="dialog" aria-modal="true" aria-labelledby="firstDropTitle"><div class="modal-top"><h2 id="firstDropTitle"></h2></div><p id="firstDropText"></p><div class="welcome-actions"><button id="firstDropOk" type="button">OK</button></div></section></div>
+<div id="codexModal" class="modal town-window" hidden><section class="panel modal-card codex-card" role="dialog" aria-modal="true" aria-labelledby="codexModalTitle"><div class="modal-top"><div><h2 id="codexModalTitle">Codex</h2><div id="codexSummary" class="tiny"></div></div><button data-close-window>Close</button></div><div class="codex-body"><nav id="codexCats" class="codex-cats" aria-label="Codex categories"></nav><div id="codexList" class="codex-list"></div><article id="codexEntry" class="codex-entry"></article></div></section></div>
+<div id="merchantModal" class="modal town-window" hidden><section class="panel modal-card window-narrow" role="dialog" aria-modal="true" aria-labelledby="merchantModalTitle"><div class="modal-top"><div><h2 id="merchantModalTitle">Mote Merchant</h2></div><button data-close-window>Close</button></div><div id="orbShopList" class="vendor-list window-list"></div></section></div>
+<div id="skillModal" class="modal town-window" hidden><section class="panel modal-card window-narrow" role="dialog" aria-modal="true" aria-labelledby="skillModalTitle"><div class="modal-top"><div><h2 id="skillModalTitle">Change Skill</h2><div class="tiny">Free in Zone 1. Elsewhere your first change per zone is free, then 20,000 gold each.</div></div><button data-close-window>Close</button></div><div id="townSkillTraining"></div></section></div>
+<div id="craftingGuideModal" class="modal town-window" hidden><section class="panel modal-card " role="dialog" aria-modal="true" aria-labelledby="craftingGuideModalTitle"><div class="modal-top"><div><h2 id="craftingGuideModalTitle">Mote Guide</h2></div><button data-close-window>Close</button></div><div class="craft-guide"><div class="guide-list"><div class="guide-entry cur-transmute"><div class="guide-head"><b>Sublime Mote</b><span class="guide-tag">Normal → Magic</span></div><p>Turns a Normal item Magic with one random mod.</p></div><div class="guide-entry cur-alteration"><div class="guide-head"><b>Light Mote</b><span class="guide-tag">Re-roll a Magic</span></div><p>Rerolls a Magic item's mod. Can roll chase mods.</p></div><div class="guide-entry cur-binding"><div class="guide-head"><b>Bound Mote</b><span class="guide-tag">Normal → Rare</span></div><p>Turns a Normal item Rare with 3–4 mods (4–6 on maps).</p></div><div class="guide-entry cur-exalted"><div class="guide-head"><b>Augmentation Mote</b><span class="guide-tag">Magic → Rare · add a mod</span></div><p>Adds a mod. A Magic item becomes Rare.</p></div><div class="guide-entry cur-chaos"><div class="guide-head"><b>Havoc Mote</b><span class="guide-tag">Re-roll a Rare</span></div><p>Rerolls a Rare's mods. Fractured mods stay.</p></div><div class="guide-entry cur-scouring"><div class="guide-head"><b>Null Mote</b><span class="guide-tag">Back to Normal</span></div><p>Strips every mod and makes the item Normal. Fractured mods and enchantments stay.</p></div><div class="guide-entry cur-divine"><div class="guide-head"><b>Holy Mote</b><span class="guide-tag">Re-roll values</span></div><p>Rerolls the numbers on an item's mods within their tiers. Works on Uniques.</p></div><div class="guide-entry cur-twisting"><div class="guide-head"><b>Twisted Mote</b><span class="guide-tag">Gamble · corrupts</span></div><p>A gamble on any item or map: rerolls some mods, does nothing, or adds a <em>Twisted</em> mod. Always corrupts.</p></div><div class="guide-entry cur-annulment"><div class="guide-head"><b>Void Mote</b><span class="guide-tag">Remove a mod</span></div><p>Removes one random mod. Fractured mods are safe.</p></div><div class="guide-entry cur-sacred"><div class="guide-head"><b>Ascendant Mote</b><span class="guide-tag">Raise a tier</span></div><p>Raises one random mod a tier, up to <em>Augmented</em>.</p></div><div class="guide-entry cur-dominance"><div class="guide-head"><b>Transcendent Mote</b><span class="guide-tag">Raise one · lower one</span></div><p>Raises one random mod a tier, up to <em>Holy</em>, and lowers another. Needs 2+ mods.</p></div><div class="guide-entry cur-mirror"><div class="guide-head"><b>Reflected Mote</b><span class="guide-tag">Duplicate</span></div><p>Copies a non-Unique item. The copy can never be changed.</p></div></div><div class="guide-foot"><div><h3>Item States</h3><ul class="guide-states"><li><b class="state-corrupt">Corrupted</b> No more crafting of any kind.</li><li><b class="state-fracture">Fractured</b> That mod is locked for good.</li><li><b class="state-mirror">Mirrored</b> A reflected copy, frozen as it is.</li></ul></div><div class="guide-bench"><h3>Crafting Bench</h3><p>In Town. Spend gold and Motes to add, remove or reroll chosen mods, raise tiers, fracture, enchant, or infuse Uniques.</p></div></div></div></section></div>
+<div id="itemTooltip" class="item-tooltip" hidden></div>
+<aside id="itemCompare" class="item-compare panel" hidden aria-live="polite"></aside>
+<div id="levelUpBanner" class="level-up-banner" hidden aria-live="polite"><span class="level-up-title">Level Up!</span><span id="levelUpLevel" class="level-up-level"></span></div>
+<div id="toastStack" class="toast-stack" aria-live="polite"></div><div id="systemToastStack" class="toast-stack system" aria-live="polite"></div>
+<aside id="globalStatsPanel" class="panel global-stats-panel" hidden><div class="modal-top"><h3>Global Stats</h3><button id="closeGlobalStatsButton" type="button">Close</button></div><div id="globalStatsBody"></div></aside>
+
+<script src="js/data.js" defer></script>
+<script src="js/core.js" defer></script>
+<script src="js/items.js" defer></script>
+<script src="js/stats.js" defer></script>
+<script src="js/combat.js" defer></script>
+<script src="js/runes.js" defer></script>
+<script src="js/rune-glyphs.js" defer></script>
+<script src="js/loot.js" defer></script>
+<script src="js/town.js" defer></script>
+<script src="js/maps.js" defer></script>
+<script src="js/depths.js" defer></script>
+<script src="js/tomes.js" defer></script>
+<script src="js/roamer.js" defer></script>
+<script src="js/ui.js" defer></script>
+<script src="js/stash.js" defer></script>
+<script src="js/windows.js" defer></script>
+<script src="js/vendor/pixi.min.js" defer></script>
+<script src="js/web-pixi.js" defer></script>
+<script src="js/paperdoll-art.js" defer></script>
+<script src="js/company.js" defer></script>
+<script src="js/codex-data.js" defer></script>
+<script src="js/codex.js" defer></script>
+<script src="js/barks.js" defer></script>
+<script src="js/battleground-art.js" defer></script>
+<script src="js/battleground-pixi.js" defer></script>
+<script src="js/battleground.js" defer></script>
+<script src="js/start.js" defer></script>
+<script src="js/events.js" defer></script>
+</body>
+</html>

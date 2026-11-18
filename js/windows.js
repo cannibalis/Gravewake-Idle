@@ -1,0 +1,1668 @@
+// ----- Crafting Bench window -----
+function openBench() {
+    if (player.combatActive) return;
+    hideItemTooltip(true);
+    if (!benchItem()) benchItemId = null;
+    el("benchModal").hidden = false;
+    renderBench()
+}
+
+function closeBench() { el("benchModal").hidden = true }
+
+// Town windows (Vendor, Mote Merchant, Change Skill) only open in Town; the Mote Guide opens in combat too.
+function openTownWindow(id) {
+    if (player.combatActive && id !== "craftingGuideModal") return;
+    hideItemTooltip(true);
+    closeTownWindows();
+    if (id === "vendorModal") { vendorBreaking = false; updateVendorStock() }
+    el(id).hidden = false;
+    codexFlag(`window:${id}`);
+    renderAll()
+}
+
+function closeTownWindows() { document.querySelectorAll(".town-window").forEach(win => win.hidden = true) }
+
+// ----- Custom Filter Settings window -----
+// Edits a draft of the custom loot filter; nothing changes until Save.
+// filterOpen: the drop downs that are open ("uniques", "bases", or "type:Staff" for one base type's bases).
+let filterDraft = null, filterDirty = false, filterOpen = new Set();
+
+function openCustomFilter() {
+    hideItemTooltip(true);
+    filterDraft = normalizeLootFilter(getLootFilter());
+    filterDirty = false;
+    setFilterStatus("");
+    el("customFilterModal").hidden = false;
+    renderCustomFilter()
+}
+
+function closeCustomFilter() {
+    if (filterDirty && !window.confirm("Close without saving your filter changes?")) return;
+    el("customFilterModal").hidden = true;
+    filterDraft = null
+}
+
+function setFilterStatus(text, danger = false) {
+    const status = el("customFilterStatus");
+    status.textContent = text;
+    status.classList.toggle("backup-error", danger)
+}
+
+// Saves the draft as this character's filter, along with the rest of the character.
+function saveCustomFilter() {
+    player.customFilter = normalizeLootFilter(filterDraft);
+    filterDraft = normalizeLootFilter(player.customFilter); // a fresh copy to keep editing
+    filterDirty = false;
+    saveGame(true);
+    setFilterStatus(`Saved for this character. The custom filter is ${player.customFilter.enabled ? "on" : "off"}.`)
+}
+
+// ----- Saved filters: named copies shared by all your characters -----
+let filterProfilePick = "";
+
+function saveFilterProfile() {
+    const name = (window.prompt("Name this filter (e.g. Early Game):", filterProfilePick) || "").trim().slice(0, 40);
+    if (!name) return;
+    const profiles = getFilterProfiles();
+    if (profiles[name] && !window.confirm(`Replace your saved filter "${name}"?`)) return;
+    profiles[name] = normalizeLootFilter(filterDraft);
+    filterProfilePick = name;
+    const stored = writeStoredJson(FILTER_PROFILES_KEY, profiles);
+    setFilterStatus(stored ? `Saved to your filters as "${name}".` : "Couldn't save: browser storage is unavailable or full.", !stored);
+    renderCustomFilter()
+}
+
+// Loads into the draft only, like Import; Save makes it this character's filter.
+function loadFilterProfile() {
+    const profile = getFilterProfiles()[filterProfilePick];
+    if (!profile) return;
+    filterDraft = normalizeLootFilter(profile);
+    filterDirty = true;
+    setFilterStatus(`Loaded "${filterProfilePick}". Click Save to use it on this character.`);
+    renderCustomFilter()
+}
+
+function deleteFilterProfile() {
+    const profiles = getFilterProfiles();
+    if (!profiles[filterProfilePick] || !window.confirm(`Delete your saved filter "${filterProfilePick}"?`)) return;
+    delete profiles[filterProfilePick];
+    writeStoredJson(FILTER_PROFILES_KEY, profiles);
+    setFilterStatus(`Deleted "${filterProfilePick}".`);
+    filterProfilePick = "";
+    renderCustomFilter()
+}
+
+// Resets the draft only; Save keeps it, Close throws it away.
+function resetCustomFilter() {
+    if (!window.confirm("Are you sure? This puts every filter rule back to its default.")) return;
+    filterDraft = defaultLootFilter();
+    filterDirty = true;
+    setFilterStatus("Reset to default. Click Save to keep it.");
+    renderCustomFilter()
+}
+
+function exportCustomFilter() {
+    downloadJson(`gravewake-loot-filter-${new Date().toISOString().slice(0, 10)}.json`, { kind: LOOT_FILTER_KIND, format: 1, gameVersion: GAME_VERSION, exportedAt: new Date().toISOString(), filter: normalizeLootFilter(filterDraft) });
+    setFilterStatus(filterDirty ? "Exported, including your unsaved changes." : "Exported.")
+}
+
+function importCustomFilter(text) {
+    let data;
+    try { data = JSON.parse(text) } catch {}
+    if (data?.kind !== LOOT_FILTER_KIND || !data.filter || typeof data.filter !== "object") return setFilterStatus("That file isn't a Gravewake loot filter.", true);
+    filterDraft = normalizeLootFilter(data.filter);
+    filterDirty = true;
+    setFilterStatus("Filter imported. Click Save to use it.");
+    renderCustomFilter()
+}
+
+// A filter setting's path in the draft, e.g. ["bases", "Axe", "minIlvl"].
+function setFilterValue(path, value) {
+    const [section, key] = path;
+    if (section === "bases") filterDraft.bases[key] ??= baseFilterRule();
+    if (section === "uniques") filterDraft.uniques[key] ??= filterToggle();
+    const node = path.slice(0, -1).reduce((parent, part) => parent[part], filterDraft);
+    node[path[path.length - 1]] = value;
+    filterDirty = true
+}
+
+// Label for a mod in the filter window, e.g. "Fire Resistance" or "Adds # Physical Damage to Attacks".
+const filterModLabel = key => formatModPlain({ key, value: 1, tier: "Lesser" }).replace(/\d+/, "#").replace(/^\+#%? (to )?/, "").replace(/^./, c => c.toUpperCase());
+
+function renderCustomFilter() {
+    if (el("customFilterModal").hidden || !filterDraft) return;
+    const f = filterDraft,
+        attr = path => `data-filter-path="${escapeHtml(JSON.stringify(path))}"`,
+        check = (path, on, label) => `<label class="filter-check"><input type="checkbox" ${attr(path)} ${on ? "checked" : ""}><span>${label}</span></label>`,
+        select = (path, value, labels, values = labels.map((_, i) => i)) => `<select ${attr(path)}>${labels.map((label, i) => `<option value="${values[i]}" ${values[i] === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`,
+        drop = (key, label, cls = "filter-drop") => `<button${cls ? ` class="${cls}"` : ""} data-filter-drop="${escapeHtml(key)}">${label} ${filterOpen.has(key) ? "▴" : "▾"}</button>`,
+        pair = (path, setting) => `${check([...path, "pickup"], setting.pickup, "Pick up")}${check([...path, "notify"], setting.notify, "See Popup")}`,
+        profileNames = Object.keys(getFilterProfiles()).sort((a, b) => a.localeCompare(b)),
+        pick = profileNames.includes(filterProfilePick) ? filterProfilePick : (filterProfilePick = profileNames[0] || ""),
+        seen = [...new Set([...getUniquesSeen(), ...Object.keys(f.uniques)])].filter(key => uniqueDefs[key])
+            .sort((a, b) => uniqueDefs[a].tier - uniqueDefs[b].tier || uniqueDefs[a].name.localeCompare(uniqueDefs[b].name)),
+        uniqueRows = seen.map(key => {
+            const def = uniqueDefs[key];
+            return `<div class="filter-row"><div><b class="filter-unique">${escapeHtml(def.name)}</b> <span class="tiny">${escapeHtml(def.type)} · Rarity - ${uniqueRarityEstimate(def.tier)}</span></div><div class="filter-controls">${pair(["uniques", key], f.uniques[key] || filterToggle())}</div></div>`
+        }).join(""),
+        // One tickbox per base, lowest drop level first; a base ruled out by a property shows greyed with the reason.
+        baseList = entry => `<div class="filter-bases">${[...entry.defs].sort((a, b) => (a.level || 1) - (b.level || 1)).map(def => {
+            const prop = baseFilterReason(def.name, f),
+                props = Object.keys(BASE_PROPS).filter(key => def[key]).map(key => BASE_PROPS[key]).join(", ");
+            return `<label class="filter-check${prop ? " off" : ""}" ${prop ? `data-tip="Filtered out: ${prop}"` : ""}><input type="checkbox" ${attr(["baseNames", def.name])} ${!prop && f.baseNames[def.name] !== false ? "checked" : ""} ${prop ? "disabled" : ""}><span>${escapeHtml(def.name)} <span class="tiny">iLvl ${def.level || 1}+${props ? ` · ${props}` : ""}</span></span></label>`
+        }).join("")}</div>`,
+        baseRows = BASE_TYPES.map(entry => {
+            const rule = f.bases[entry.type] || baseFilterRule(),
+                path = ["bases", entry.type],
+                key = `type:${entry.type}`,
+                shown = entry.defs.filter(def => !baseFilteredOut(def.name, f)).length;
+            return `<div class="filter-row"><div><b>${escapeHtml(entry.type)}</b>${drop(key, `${shown}/${entry.defs.length}`, "")} <span class="tiny">${slotLabels[entry.slot]}</span>${select([...path, "minIlvl"], rule.minIlvl, filterIlvlLabels, FILTER_ILVLS)}</div><div class="filter-controls">${check([...path, "pickup"], rule.pickup, "Pick up")}<span class="filter-normal">${check([...path, "normal"], rule.normal, "Pick up as Normal Base")}${select([...path, "normalIlvl"], rule.normalIlvl, filterIlvlLabels, FILTER_ILVLS)}</span>${check([...path, "notify"], rule.notify, "See Popup")}</div></div>${filterOpen.has(key) ? baseList(entry) : ""}`
+        }).join("");
+    setHtml("customFilterBody", `
+        <div class="filter-row filter-profiles"><div>Saved filters <span class="tiny">(shared by all your characters)</span></div><div class="filter-controls">${profileNames.length ? `<select data-filter-profile>${profileNames.map(name => `<option value="${escapeHtml(name)}" ${name === pick ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select><button data-filter-profile-load>Load</button><button data-filter-profile-delete>Delete</button>` : `<span class="tiny">None yet</span>`}<button data-filter-profile-save>Save As...</button></div></div>
+        <div class="filter-master">${check(["enabled"], f.enabled, "<b>Use the custom filter</b>")}</div>
+        <section class="filter-section"><h3>Item Rules</h3>
+            <div class="filter-row"><div>Filter to: Upgrades Only <span class="tiny">(gear marked ▲: more DPS or Effective Life)</span></div><div class="filter-controls">${check(["upgradesOnly"], f.upgradesOnly, "On")}${check(["upgradeNotify"], f.upgradeNotify, "See Popup")}</div></div>
+            <div class="filter-row"><div>Send ignored drops to the Disenchanters' Shack <span class="tiny">(skipped drops, while the Shack has room)</span></div><div class="filter-controls">${check(["toShack"], f.toShack, "On")}</div></div>
+        </section>
+        <section class="filter-section"><h3>Maps</h3>
+            <div class="filter-row"><div>Show:</div><div class="filter-controls">${Object.keys(f.mapTiers).map(tier => check(["mapTiers", tier], f.mapTiers[tier], `T${tier}`)).join("")}</div></div>
+            <span class="tiny">Unique maps and Boss Keys are always kept.</span>
+        </section>
+        <section class="filter-section"><h3>Uniques</h3>
+            ${Object.entries(UNIQUE_TIER_GROUPS).map(([group, { label }]) => `<div class="filter-row"><div>${label}</div><div class="filter-controls">${pair(["uniqueTiers", group], f.uniqueTiers[group])}</div></div>`).join("")}
+            ${drop("uniques", `Uniques you've found <span class="tiny">(${seen.length})</span>`, "filter-drop filter-sub-drop")}
+            <p class="tiny filter-hint">Filter Uniques you've already found or don't want to see anymore.</p>
+            ${filterOpen.has("uniques") ? uniqueRows || `<p class="tiny">Every unique you find shows up here.</p>` : ""}
+        </section>
+        <section class="filter-section">${drop("bases", "Base Types")}
+            ${filterOpen.has("bases") ? `<p class="tiny filter-hint">Open a base type's arrow to untick single bases. Uniques ignore base rules.</p>
+            <div class="filter-row"><div>Never pick up bases with:</div><div class="filter-controls">${Object.entries(BASE_PROPS).map(([key, label]) => check(["baseProps", key], f.baseProps[key], label)).join("")}</div></div>
+            <div class="filter-row"><div>Never pick up bases for: <span class="tiny">(bases shared with a class you keep stay)</span></div><div class="filter-controls">${Object.entries(classes).map(([key, def]) => check(["baseClasses", key], f.baseClasses[key], def.name)).join("")}</div></div>
+            ${baseRows}` : ""}
+        </section>`)
+}
+
+function benchCostHtml(cost) {
+    return Object.entries(cost).filter(([type]) => type !== "gold").map(([type, amount]) => `<b class="cur-${type}">${amount} ${benchCurrencyLabels[type]}</b>`).concat(`<b class="bench-gold">${cost.gold.toLocaleString()}g</b>`).join(" + ")
+}
+
+// A bench button: disabled (with the reason as its tooltip) when `blocked` is set or the cost can't be paid.
+// confirm = needs a second click, for the expensive actions.
+function benchButton(attrs, label, cost, blocked = "", confirm = false) {
+    const reason = blocked || benchShortfall(cost),
+        armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`;
+    return `<button class="bench-btn${armed ? " confirming" : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="${escapeHtml(benchCostText(cost))}"`}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span><small>${benchCostHtml(cost)}</small></button>`
+}
+
+// Magic and Rare gear you could put on the bench or in the Interweaver: worn first, then the pack.
+// War Chest items have to be taken to the pack first.
+function benchCandidates() {
+    return player.inventory.filter(item => (item.rarity === "Magic" || craftsAsRare(item)) && !isMapItem(item)).sort((a, b) => !equippedSlotForItem(a) - !equippedSlotForItem(b))
+}
+
+// Bench window state: which tab is shown, which sidebar dropdown is open, and whether the mods show Fracture buttons.
+let benchTab = "bench", benchDrop = null, benchFracturePick = false, benchListKey = "";
+const BENCH_DROPS = { craft: "Craft a Modifier", augment: "Targeted Augmentation", target: "Targeted Reroll", special: "Special Crafts" };
+
+// An item tile you can click to use it. Items the bench can't take are dimmed, with the reason as a tooltip.
+function benchTile(item, attr, blocked = benchBlockedReason(item)) {
+    return `<div class="bench-tile${blocked ? " blocked" : ""}" ${blocked ? `data-tip="${escapeHtml(blocked)}"` : `${attr}`}>${renderItemTile(item, true).replace(` draggable="true"`, "")}</div>`
+}
+
+// Nothing on the bench: your paperdoll beside your bag, as in the Inventory.
+function renderBenchBrowse() {
+    const carried = player.inventory.filter(item => !equippedSlotForItem(item)),
+        pick = item => `data-bench-pick="${item.id}"`,
+        doll = GEAR_SLOTS.filter(slot => heirloomSlotOpen(slot) && (!slot.startsWith("heirloom") || moteSeen("heirloom"))).map(slot => {
+            const item = getEquippedItem(slot);
+            return `<div class="doll-slot doll-${slot} ${item ? "filled" : ""}">${item ? benchTile(item, pick(item)) : `<span class="doll-empty">${slotLabels[slot]}</span>`}</div>`
+        }).join("");
+    return `<div class="bench-browse"><div class="paperdoll bench-doll">${doll}</div>
+        <div class="bench-bag"><h3>Inventory <span class="tiny">${carried.length}/${INVENTORY_LIMIT}</span></h3><div class="bag-grid">${carried.map(item => benchTile(item, pick(item))).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - carried.length))}</div></div></div>`
+}
+
+// The item's text, as on its card, with Remove (and, while picking, Fracture) beside each mod of a Rare.
+function benchItemText(item, actions = true) {
+    const rare = actions && craftsAsRare(item),
+        open = maxMods(item) - item.mods.length,
+        modRows = modsBySide(item.mods).map(({ mod, index: i }) => `<div class="bench-mod ${mod.fractured ? "fractured" : ""}"><span>${formatMod(mod)}</span>${!rare || mod.fractured || (benchFracturePick ? mod.special : isLockedMod(mod, item)) ? "" : `<span class="bench-mod-actions">${benchFracturePick ? benchButton(`data-bench="fracture-chosen" data-index="${i}"`, "Fracture", benchCost("fractureChosen"), "", true) : benchButton(`data-bench="remove" data-index="${i}"`, "Remove", benchCost("remove"))}</span>`}</div>`).join("") +
+            (craftsAsRare(item) ? `<div class="bench-mod open"><span>Open modifier slot</span></div>`.repeat(Math.max(0, open)) : "");
+    return `<div class="bench-item item ${item.rarity.toLowerCase()}">
+            <strong class="item-name">${escapeHtml(item.name)}</strong>
+            <span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel || 1}${equippedSlotForItem(item) ? " · Equipped" : ""}</span>
+            <span class="item-slot">${escapeHtml(slotLabels[item.slot])}${item.type ? ` · ${escapeHtml(item.type)}` : ""}${basePercentileTag(item)}</span>
+            <div class="mods">${item.enchant ? `<div class="enchant-mod">${formatMod(item.enchant)}</div>` : ""}${item.base.length ? `<div class="base-mods">${formatBaseMods(item).join("<br>")}</div>` : ""}${modRows}</div>
+        </div>`
+}
+
+// A craftable mod's tags under its line in the bench lists.
+const benchTagsHtml = key => { const tags = modTagNames({ key }); return tags.length ? `<small class="bench-mod-tags">${tags.map(escapeHtml).join(" · ")}</small>` : "" };
+
+function benchDropBody(item, drop) {
+    if (drop === "augment") return `<p class="tiny">Adds the mod you choose at a random tier, up to Augmented.${item.rarity === "Magic" ? " The item becomes Rare." : ""} Costs ${benchCostHtml(benchCost("augment"))}.</p>
+            <div class="bench-craft-list">${!canAugment(item) ? `<p class="tiny">No open prefix or suffix slots. Remove a mod first.</p>` : augmentKeys(item).map(key =>
+                `<div class="bench-craft-row"><span>${modSideTag({ key, tier: "Lesser" })}${escapeHtml(filterModLabel(key))}${benchTagsHtml(key)}</span>${benchButton(`data-bench="augment" data-key="${key}"`, "Augment", benchCost("augment"), "", true)}</div>`).join("") || `<p class="tiny">Every mod that fits this item's open prefix and suffix slots is already on it.</p>`}</div>`;
+    if (drop === "target") {
+        const rerollBlocked = canBenchTargetReroll(item) ? "" : "Every mod is fractured";
+        return `<p class="tiny">Rerolls the item with at least one mod of the chosen tag. Costs ${benchCostHtml(benchCost("target"))}.</p>
+            <div class="bench-targets">${Object.entries(benchTargets).map(([key, target]) => benchTargetKeys(item, key).length ?
+                `<button class="bench-target" data-bench="target" data-target="${key}" ${rerollBlocked || benchShortfall(benchCost("target")) ? `disabled data-tip="${escapeHtml(rerollBlocked || benchShortfall(benchCost("target")))}"` : `data-tip="Re-roll every non-fractured mod, guaranteeing a ${target.name}-tagged mod"`}>${target.name}</button>` :
+                `<button class="bench-target" disabled data-tip="No ${target.name}-tagged mods can roll on this item">${target.name}</button>`).join("")}</div>`
+    }
+    if (drop === "special") return benchSpecialBody(item);
+    const open = maxMods(item) - item.mods.length,
+        craftKeys = benchCraftableKeys(item),
+        crafted = craftedMods(item).length,
+        full = benchCraftFull(item);
+    return `<p class="tiny">${open} open slot${open === 1 ? "" : "s"}. ${craftedModLimit(item) === 1 ? "One crafted mod per item; a new one replaces it." : "Holds two crafted mods."}</p>
+            <div class="bench-tier-tabs">${Object.keys(BENCH_TIER_CURRENCY).map(tier => `<button data-bench-tier="${tier}" class="${tier === benchTier ? "active" : ""}">${tierName(tier)} ${Object.keys(BENCH_TIER_CURRENCY[tier]).map(type => `<small class="cur-${type}">${benchCurrencyLabels[type]}</small>`).join(" + ")}</button>`).join("")}</div>
+            <div class="bench-craft-list">${full ? `<p class="tiny">This item has ${crafted} crafted mods. Remove one to craft again.</p>` : !open && !benchReplacedMod(item) ? `<p class="tiny">No open modifier slots. Remove a mod first.</p>` : craftKeys.length ? craftKeys.map(key =>
+                `<div class="bench-craft-row"><span>${modSideTag({ key, tier: benchTier })}${escapeHtml(benchModRange(key, benchTier, item))}${benchTagsHtml(key)}</span>${benchButton(`data-bench="craft" data-key="${key}"`, benchReplacedMod(item) ? "Replace" : "Craft", benchCraftCost(key, benchTier), "", benchTier === "Exalted")}</div>`).join("") : `<p class="tiny">Every mod that fits this item's open prefix and suffix slots is already on it.</p>`}</div>`
+}
+
+// Special Crafts: the unlocked meta-crafts, each with its choices (which prefix or suffix to lock, which tag to ban).
+function benchSpecialBody(item) {
+    const unlocked = Object.keys(SPECIAL_CRAFTS).filter(specialCraftUnlocked),
+        replaced = benchReplacedMod(item);
+    const rows = unlocked.map(key => {
+        const def = SPECIAL_CRAFTS[key],
+            blocked = specialCraftBlocked(item, key),
+            label = key !== "extraCraft" && replaced ? "Replace" : "Craft",
+            head = `<span>${modSideTag({ key, special: true })}${escapeHtml(def.name)}</span>`;
+        if (def.locks) {
+            const choices = specialCraftChoices(item, key);
+            return `<div class="bench-craft-row">${head}<small class="tiny">${benchCostHtml(def.cost)}</small></div>` + (choices.length ? choices.map((lock, i) =>
+                `<div class="bench-craft-row"><span>${["First", "Second"][i] || "Next"} ${def.locks}: ${escapeHtml(formatModPlain(item.mods.find(mod => mod.key === lock)))}</span>${benchButton(`data-bench="special" data-key="${key}" data-choice="${lock}"`, label, def.cost, blocked, true)}</div>`).join("") : `<p class="tiny">${escapeHtml(blocked)}.</p>`)
+        }
+        if (key === "banTag") return `<div class="bench-craft-row">${head}<small class="tiny">${benchCostHtml(def.cost)}</small></div>
+            <div class="bench-targets">${Object.entries(MOD_TAGS).map(([tag, name]) => { const reason = blocked || benchShortfall(def.cost); return `<button class="bench-target" data-bench="special" data-key="${key}" data-choice="${tag}" ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="Cannot roll ${name} mods · ${escapeHtml(benchCostText(def.cost))}"`}>${name}</button>` }).join("")}</div>`;
+        return `<div class="bench-craft-row">${head}${benchButton(`data-bench="special" data-key="${key}" data-choice=""`, "Craft", def.cost, blocked, true)}</div>`
+    }).join("");
+    return `<p class="tiny">Each takes a mod slot and counts as the crafted mod. Rerolls remove it along with the rest.</p>
+            <div class="bench-craft-list">${rows}${unlocked.length < Object.keys(SPECIAL_CRAFTS).length ? `<p class="tiny">More Special Crafts are found in the Labyrinth's unique maps.</p>` : ""}</div>`
+}
+
+// A Unique on the bench: only Enchant and the Unique Infusion dropdown.
+function renderUniqueBench(item) {
+    const open = benchDrop === "infuse",
+        row = (kind, name, text, button) => `<div class="bench-craft-row"><span><b>${name}</b></span>${button ?? benchButton(`data-bench="infuse" data-key="${kind}"`, "Infuse", INFUSION_COSTS[kind], infusionBlocked(item, kind), true)}</div><p class="tiny">${text}</p>`,
+        duplicates = infusionDuplicates(item),
+        borrowedBlocked = infusionBlocked(item, "borrowed"),
+        predictableBlocked = infusionBlocked(item, "predictable"),
+        predictableCost = INFUSION_COSTS.predictable,
+        body = row("borrowed", "Borrowed Infusion", "Consumes a duplicate of this Unique from your Inventory to re-roll its unique effects within their ranges, favouring high rolls. Free.", borrowedBlocked ? `<button class="bench-btn" disabled data-tip="${escapeHtml(borrowedBlocked)}"><span class="bench-btn-label">Infuse</span><small>Free</small></button>` : "") +
+            (borrowedBlocked ? "" : `<div class="bench-targets">${duplicates.map(other => `<button class="bench-target${armedButton === `bench:${benchItemId}:borrowed:${other.id}` ? " confirming" : ""}" data-bench="infuse" data-key="borrowed" data-choice="${other.id}" data-bench-confirm="borrowed:${other.id}" data-tip="Consume this copy (item level ${other.itemLevel})">${armedButton === `bench:${benchItemId}:borrowed:${other.id}` ? "Confirm?" : `Consume iLvl ${other.itemLevel}`}</button>`).join("")}</div>`) +
+            row("unpredictable", "Unpredictable Infusion", "Re-rolls its random mods into Holy mods from its pool. Corrupts the Unique.") +
+            `<div class="bench-craft-row"><span><b>Predictable Infusion</b></span><small class="tiny">${benchCostHtml(predictableCost)}</small></div><p class="tiny">Re-rolls its random mods from its pool, drawn from the tag you choose first.</p>
+            <div class="bench-targets">${Object.entries(MOD_TAGS).map(([tag, name]) => { const reason = predictableBlocked || (infusionTagKeys(item, tag).length ? "" : `This Unique can't roll ${name} mods`) || benchShortfall(predictableCost); return `<button class="bench-target" data-bench="infuse" data-key="predictable" data-choice="${tag}" ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="Re-roll its mods from its ${name} mods · ${escapeHtml(benchCostText(predictableCost))}"`}>${name}</button>` }).join("")}</div>` +
+            row("refusion", "Destructive Refusion", "Turns it into a random different Unique of the same slot that its item level allows. Corrupts the Unique.");
+    return `<div class="bench-focus">
+            <div class="bench-focus-item"><button class="bench-back" data-bench-back>← Back</button><div class="bench-item-row">${benchItemText(item)}${craftRail(item)}</div></div>
+            <aside class="bench-sidebar">
+                <div class="bench-dropdown${open ? " open" : ""}"><button class="bench-drop" data-bench-drop="infuse" aria-expanded="${open}">Unique Infusion<span>${open ? "▴" : "▾"}</span></button>${open ? `<div class="bench-drop-body"><div class="bench-craft-list">${body}</div></div>` : ""}</div>
+                <div class="bench-actions">${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchantment", benchCost("enchant"))}</div>
+                <p class="tiny">Possible: ${Object.values(enchantDefs).map(def => escapeHtml(def.text(`${def.min}–${def.max}`))).join(" · ")}</p>
+            </aside>
+        </div>`
+}
+
+// An item on the bench: its text on the left, the crafts in a sidebar on the right.
+function renderBenchWork(item) {
+    if (!item) return renderBenchBrowse();
+    if (infusable(item)) return renderUniqueBench(item);
+    const rare = craftsAsRare(item),
+        rareOnly = rare ? "" : "Only Rare items can take this craft",
+        fractureBlocked = rareOnly || (hasFracturedMod(item) ? "This item already has a fractured mod (only one allowed)" : item.mods.length ? "" : "No mods to fracture"),
+        drops = Object.entries(BENCH_DROPS).filter(([drop]) => drop !== "special" || specialCraftsOpen()).map(([drop, label]) => {
+            const blocked = drop === "augment" ? "" : rareOnly,
+                open = !blocked && benchDrop === drop;
+            return `<div class="bench-dropdown${open ? " open" : ""}"><button class="bench-drop" data-bench-drop="${drop}" aria-expanded="${open}" ${blocked ? `disabled data-tip="${blocked}"` : ""}>${label}<span>${open ? "▴" : "▾"}</span></button>${open ? `<div class="bench-drop-body">${benchDropBody(item, drop)}</div>` : ""}</div>`
+        }).join(""),
+        pickCost = benchCost("fractureChosen"),
+        pickReason = fractureBlocked || (benchFracturePick ? "" : benchShortfall(pickCost));
+    return `<div class="bench-focus">
+            <div class="bench-focus-item"><button class="bench-back" data-bench-back>← Back</button><div class="bench-item-row">${benchItemText(item)}${craftRail(item)}</div>${benchFracturePick ? `<p class="tiny bench-hint">Pick the mod to fracture.</p>` : ""}</div>
+            <aside class="bench-sidebar">${drops}
+                <div class="bench-actions">
+                    <button class="bench-btn${benchFracturePick ? " active" : ""}" data-bench-fracture-pick ${pickReason ? `disabled data-tip="${escapeHtml(pickReason)}"` : `data-tip="Choose which mod to fracture"`}><span class="bench-btn-label">${benchFracturePick ? "Cancel Pick" : "Fracture (Pick)"}</span><small>${benchCostHtml(pickCost)}</small></button>
+                    ${benchButton(`data-bench="fracture-random"`, "Fracture (Random)", benchCost("fractureRandom"), fractureBlocked, true)}
+                    ${benchButton(`data-bench="upgrade"`, "Ascend Tiers", benchCost("upgrade"), rareOnly || (benchUpgradableMods(item).length ? "" : "Every mod is already Augmented or higher, fractured, or at the highest tier its item level allows"), true)}
+                    ${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchantment", benchCost("enchant"), rareOnly)}
+                </div>
+                <p class="tiny">Possible enchantments: ${Object.values(enchantDefs).map(def => escapeHtml(def.text(`${def.min}–${def.max}`))).join(" · ")}</p>
+            </aside>
+        </div>`
+}
+
+// ----- Interweaver tab -----
+// Its layout and flow (two item panels around a chance panel: tick the mods you want, see the chance split by
+// which base wins, the affix count odds, a breakdown and a 1,000-roll test) are adapted from Resimbinator
+// (github.com/Maliffic/Resimbulator, MIT License, (c) 2026 Nicholas), using Gravewake's own Interweaver rules.
+let weaveIds = [null, null], weaveWanted = new Set(), weaveBreakdown = false, weaveSim = null, weaveResult = null;
+
+function weaveItems() {
+    const usable = id => { const item = getItem(id); return item && player.inventory.includes(item) && weaveable(item) ? item : null };
+    let [first, second] = weaveIds.map(usable);
+    if (!first || (second && !interweavePartners(first).includes(second))) second = null;
+    weaveIds = [first?.id ?? null, second?.id ?? null];
+    return [first, second]
+}
+
+// "itemId:modIndex" for every ticked mod that still exists.
+const weaveWantedMods = items => items.filter(Boolean).flatMap(item => interweaveMods(item).filter(mod => weaveWanted.has(`${item.id}:${item.mods.indexOf(mod)}`)));
+const weavePercent = chance => `${(chance * 100).toFixed(chance > 0 && chance < .001 ? 3 : 1)}%`;
+
+function weavePanel(item, slot, other) {
+    const label = `Item ${slot + 1}`;
+    if (!item) {
+        const choices = slot === 0 ? benchCandidates().filter(weaveable) : other ? interweavePartners(other) : [];
+        return `<section class="weave-panel"><h3>${label}</h3>${slot === 1 && !other ? `<p class="tiny">Choose Item 1 first.</p>` :
+            choices.length ? `<p class="tiny">${slot === 0 ? "Choose a Magic or Rare item from your gear or Inventory." : "Choose a second item of the same kind."}</p><div class="weave-choices">${choices.map(entry => benchTile(entry, `data-weave-pick="${slot}:${entry.id}"`, "")).join("")}</div>` :
+            `<p class="tiny">${slot === 0 ? "You have no Magic or Rare gear the Interweaver can take." : "The crucible waits for a second item of the same kind."}</p>`}</section>`
+    }
+    const pool = interweaveMods(item),
+        rows = modsBySide(item.mods).map(({ mod, index }) => {
+            if (!pool.includes(mod)) return `<div class="weave-mod lost" data-tip="Crafted mods never carry over">${formatMod(mod)}</div>`;
+            const key = `${item.id}:${index}`,
+                note = mod.fractured ? "Always carries over" : other && !interweaveFits(mod, other) ? "Only kept if this item is the base: it can't roll on the other one" : "";
+            return `<button class="weave-mod${weaveWanted.has(key) ? " wanted" : ""}" data-weave-mod="${key}" aria-pressed="${weaveWanted.has(key)}"><span class="weave-check">${weaveWanted.has(key) ? "✓" : ""}</span><span>${formatMod(mod)}${note ? `<small>${escapeHtml(note)}</small>` : ""}</span></button>`
+        }).join("");
+    return `<section class="weave-panel"><div class="weave-panel-head"><h3>${label}</h3><button data-weave-clear="${slot}">Change</button></div>
+        <div class="bench-item item ${item.rarity.toLowerCase()}">
+            <strong class="item-name">${escapeHtml(item.name)}</strong>
+            <span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel || 1}${equippedSlotForItem(item) ? " · Equipped" : ""}</span>
+            <span class="item-slot">${escapeHtml(slotLabels[item.slot])}${item.type ? ` · ${escapeHtml(item.type)}` : ""}${basePercentileTag(item)}</span>
+            <div class="mods">${item.base.length ? `<div class="base-mods">${formatBaseMods(item).join("<br>")}</div>` : ""}${rows || `<p class="tiny">No mods.</p>`}</div>
+        </div><p class="tiny">Tick the mods you want to keep.</p></section>`
+}
+
+// Chance of each final prefix or suffix count, e.g. 0p 1p 2p.
+function weaveCounts(counts, tag) {
+    return `<div class="weave-counts">${[0, 1, 2].map(n => `<div class="${counts[n] ? "" : "none"}"><small>${n}${tag}</small><b>${Math.round((counts[n] || 0) * 100)}%</b></div>`).join("")}</div>`
+}
+
+function weaveBreakdownHtml(first, second, wanted) {
+    return [first, second].map(base => {
+        const pool = interweavePool(first, second, base),
+            mods = [...interweaveMods(first), ...interweaveMods(second)],
+            sides = ["prefix", "suffix"].map(side => {
+                const size = pool.filter(mod => modSide(mod) === side).length,
+                    kept = [];
+                (size ? INTERWEAVE_COUNT_ODDS[Math.min(size, 6)] : [1]).forEach((chance, n) => { const k = Math.min(n, maxSideMods(base)); kept[k] = (kept[k] || 0) + chance });
+                return `${side === "prefix" ? "Prefixes" : "Suffixes"}: ${size} in the pool → ${kept.map((chance, n) => `${n}: ${Math.round(chance * 100)}%`).join(", ")}`
+            });
+        return `<div class="weave-break"><h4>If ${escapeHtml(base.name)} is the base (50%)</h4>
+            <ul>${mods.map(mod => `<li class="${pool.includes(mod) ? "ok" : "no"}">${pool.includes(mod) ? "✓" : "✗"} ${escapeHtml(formatModPlain(mod))}${wanted.includes(mod) ? " <b>(wanted)</b>" : ""}${pool.includes(mod) ? "" : ` <small>can't roll on this base</small>`}</li>`).join("")}</ul>
+            <p class="tiny">${sides.join("<br>")}</p></div>`
+    }).join("") + `<p class="tiny">Fractured mods carry over, crafted mods never do. Item level: ${Math.min(Math.floor(((first.itemLevel || 1) + (second.itemLevel || 1)) / 2) + 2, Math.max(first.itemLevel || 1, second.itemLevel || 1))}.</p>`
+}
+
+function weaveStats(first, second) {
+    const result = weaveResult && getItem(weaveResult.id),
+        resultHtml = result ? `<div class="weave-result"><h4>From the crucible ${weaveResult.wanted ? `<span class="${weaveResult.hit ? "weave-hit" : "weave-miss"}">${weaveResult.hit ? "Every wanted mod kept" : "Missed a wanted mod"}</span>` : ""}</h4>${benchItemText(result, false)}</div>` : "";
+    if (!first || !second) return `<section class="weave-stats"><p class="interweave-flavor tiny">${escapeHtml(INTERWEAVE_FLAVOR)}</p><p class="tiny">Choose two Magic or Rare items of the same kind to see the odds. One of them is picked at random as the base and the other is destroyed.</p>${resultHtml}</section>`;
+    const blocked = interweaveBlocked(first, second);
+    if (blocked) return `<section class="weave-stats"><div class="weave-warning"><b>Can't interweave</b><p class="tiny">${escapeHtml(blocked)}.</p></div>${resultHtml}</section>`;
+    const wanted = weaveWantedMods([first, second]),
+        odds = interweaveOdds(first, second, wanted),
+        cost = interweaveCost(first, second);
+    return `<section class="weave-stats">
+        <span class="tile-kicker">Chance</span>
+        <div class="weave-chance">${weavePercent(odds.chance)}</div>
+        <p class="tiny">${wanted.length ? `${wanted.length} wanted mod${wanted.length === 1 ? "" : "s"}` : "No mods ticked yet"} · <button class="link-button" data-weave-breakdown>${weaveBreakdown ? "hide breakdown" : "show breakdown"}</button></p>
+        ${wanted.length ? `<div class="weave-split">${[first, second].map((base, i) => `<div><small>Base ← Item ${i + 1}</small><b>${weavePercent(odds.byBase[i])}</b></div>`).join("")}</div>` : ""}
+        <div class="weave-cost"><span>Cost per try</span><b class="bench-gold">${cost.gold.toLocaleString()}g</b>${wanted.length && odds.chance > 0 ? `<span>Expected</span><b class="bench-gold">~${formatCount(Math.round(cost.gold / odds.chance))}g</b>` : ""}</div>
+        <h4>Expected affix counts</h4>
+        ${weaveCounts(odds.counts.prefix, "p")}${weaveCounts(odds.counts.suffix, "s")}
+        ${weaveBreakdown ? `<div class="weave-breakdown">${weaveBreakdownHtml(first, second, wanted)}</div>` : ""}
+        <div class="weave-buttons">
+            ${benchButton(`data-bench="interweave" data-first="${first.id}" data-partner="${second.id}"`, "Interweave", cost, "", true)}
+            <button data-weave-sim>Test 1,000 rolls</button>
+        </div>
+        ${weaveSim ? `<div class="weave-sim"><h4>1,000 test rolls <small class="tiny">(nothing spent)</small></h4>${wanted.length ? `<p>Kept every wanted mod <b>${weaveSim.hits}</b> times (${weavePercent(weaveSim.hits / weaveSim.total)})${weaveSim.hits ? `, about 1 in ${Math.round(weaveSim.total / weaveSim.hits)}` : ""}.</p>` : ""}${weaveCounts(weaveSim.prefix.map(n => n / weaveSim.total), "p")}${weaveCounts(weaveSim.suffix.map(n => n / weaveSim.total), "s")}</div>` : ""}
+        ${resultHtml}
+    </section>`
+}
+
+function renderWeaver() {
+    const [first, second] = weaveItems();
+    return `<div class="weave-layout">${weavePanel(first, 0, second)}${weaveStats(first, second)}${weavePanel(second, 1, first)}</div>`
+}
+
+// Dry runs of the crucible on the two chosen items: nothing is paid or changed.
+function testInterweave() {
+    const [first, second] = weaveItems();
+    if (!first || !second || interweaveBlocked(first, second)) return;
+    const wanted = weaveWantedMods([first, second]),
+        sim = { total: 1000, hits: 0, prefix: [0, 0, 0], suffix: [0, 0, 0] };
+    for (let i = 0; i < sim.total; i++) {
+        const { mods } = interweaveRoll(first, second);
+        if (wanted.every(mod => mods.includes(mod))) sim.hits++;
+        ["prefix", "suffix"].forEach(side => sim[side][Math.min(2, mods.filter(mod => modSide(mod) === side).length)]++)
+    }
+    weaveSim = sim;
+    renderBench()
+}
+
+// Interweaves the two chosen items, then keeps the result in Item 1 so it can go straight back in.
+function commitInterweave(firstId, secondId) {
+    const [first, second] = [getItem(firstId), getItem(secondId)],
+        wanted = first && second ? weaveWantedMods([first, second]).map(mod => mod.key) : [];
+    benchInterweave(firstId, secondId);
+    const survivors = [first, second].filter(item => item && getItem(item.id));
+    if (survivors.length !== 1) return; // nothing was woven
+    const [result] = survivors;
+    weaveResult = { id: result.id, wanted: wanted.length, hit: wanted.every(key => result.mods.some(mod => mod.key === key)) };
+    weaveIds = [result.id, null];
+    weaveWanted.clear();
+    weaveSim = null;
+    renderBench()
+}
+
+function renderBench() {
+    if (el("benchModal").hidden) return;
+    const item = benchItem(),
+        weaver = interweaveUnlocked();
+    if (!item) { benchItemId = null; benchFracturePick = false }
+    if (!weaver) benchTab = "bench";
+    setHtml("benchSummary", `Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · ${["transmute", "alteration", "chaos", "exalted", "twisting", "annulment", "divine"].map(type => `<b class="cur-${type}">${formatCount(player.currencies[type])} ${benchCurrencyLabels[type]}</b>`).join(" · ")}`);
+    setHtml("benchTabs", weaver ? ["bench", "weaver"].map(tab => `<button data-bench-tab="${tab}" class="${benchTab === tab ? "active" : ""}">${tab === "bench" ? "Crafting Bench" : "Interweaver"}</button>`).join("") : "");
+    el("benchTabs").hidden = !weaver;
+    // Rebuilding the window resets a scrolled Craft or Augment list to the top, which would pull the button
+    // you just clicked out from under the cursor, so the same list keeps its scroll.
+    const list = el("benchWork").querySelector(".bench-craft-list"),
+        listKey = `${benchTab}:${benchItemId}:${benchDrop}:${benchTier}`,
+        listScroll = list && listKey === benchListKey ? list.scrollTop : 0;
+    setHtml("benchWork", benchTab === "weaver" ? renderWeaver() : renderBenchWork(item));
+    const rebuilt = el("benchWork").querySelector(".bench-craft-list");
+    if (rebuilt) rebuilt.scrollTop = listScroll;
+    benchListKey = listKey
+}
+
+// Identified uniques show their base type under the name, as in PoE.
+const uniqueBaseLine = item => item.rarity === "Unique" && !item.unidentified && item.baseName ? `<span class="item-base">${escapeHtml(item.baseName)}</span>` : "";
+
+function renderItemCard(item) {
+    if (isMapItem(item)) return renderMapCard(item);
+    const equipped = equippedSlotForItem(item) !== undefined,
+        mods = itemModsHtml(item),
+        isCorrupted = item.corrupted,
+        equippedSlot = equippedSlotForItem(item),
+        slotLabel = item.slot === "weapon" ? `${escapeHtml(item.type)} (${item.hands === 2 ? "2H" : "1H"})${isMartialWeapon(item) ? ` · <b class="weapon-damage">${weaponDamage(item)} weapon damage</b>` : ""}` : `${slotLabels[item.slot] || item.slot}${item.type && !["Ring", "Amulet", "Belt", "Boots", "Gloves", "Helmet"].includes(item.type) ? ` · ${escapeHtml(item.type)}` : ""}`,
+        showOffhandButton = !equipped && item.slot === "weapon" && canGoInOffhand(item),
+        levelLock = item.unidentified ? `disabled data-tip="Identify it first"` : !equipped && player.level < requiredLevel(item) ? `disabled data-tip="Requires level ${requiredLevel(item)}"` : !equipped && !meetsAttributeRequirement(item) ? `disabled data-tip="Requires ${attributeRequirementText(item)}"` : "",
+        identify = item.unidentified && !isInWarband(item) && !isReadOnlyItem(item) ? `<button class="identify-button" data-action="identify" data-id="${item.id}" ${player.gold < identifyCost(item) ? `disabled data-tip="Not enough gold"` : ""}>Identify [${identifyCost(item).toLocaleString()}g]</button>` : "";
+    const legendary = isLegendary(item) && !item.unidentified;
+    return `<div class="item-card"><article class="item ${item.rarity.toLowerCase()}${legendary ? " legendary" : ""} ${equipped?"equipped":""} ${isCorrupted?"corrupted":""} ${item.mirrored?"mirrored":""} ${item.unidentified?"unidentified":""}">
+            ${itemTopBar(item)}
+            <strong class="item-name">${escapeHtml(item.name)}</strong>${uniqueBaseLine(item)}
+            <span class="item-rarity">${legendary ? "Legendary Unique" : item.rarity}${item.unidentified?` • <span class="unidentified-tag">Unidentified</span>`:""}${isCorrupted?" • Corrupted":""}${item.mirrored?` • <span class="mirrored-tag" data-tip="Mirrored: an exact copy that can't be modified in any way">Mirrored</span>`:""}${equipped?` • Equipped${equippedSlot === "offhand" && item.slot === "weapon" ? " (Off-hand)" : ""}`:""}</span>
+            <span class="item-slot">${slotLabel}${basePercentileTag(item)}</span>
+            <div class="mods">${item.unidentified ? `${mods}${identify}` : `${mods}${uniqueEffectHtml(item)}${item.flavor?`<span class="tiny unique-flavor">${escapeHtml(item.flavor)}</span>`:""}`}</div>
+            <div class="item-actions">${isReadOnlyItem(item) ? "" : isInWarband(item) ? `<button data-action="withdraw" data-id="${item.id}">Take to Inventory</button>` : `
+                <button data-action="equip" data-id="${item.id}" ${levelLock}>${equipped?"Unequip":showOffhandButton?"Main Hand":"Equip"}</button>
+                ${showOffhandButton?`<button data-action="equip-offhand" data-id="${item.id}" ${levelLock}>Off-hand</button>`:""}
+                ${!equipped && !el("hoardModal").hidden && chestAccepts(chestTab, item) ? `<button data-action="deposit" data-id="${item.id}">Store in War Chest</button>` : ""}`}
+            </div>
+        </article>${isInWarband(item) || isReadOnlyItem(item) ? "" : craftRail(item)}</div>`
+}
+
+function renderInventory() {
+    const carried = player.inventory.filter(item => !equippedSlotForItem(item));
+    el("inventoryCount").textContent = `${carried.length}/${INVENTORY_LIMIT}`;
+    // Near full turns the count ember, full turns the tab red: a glance says whether loot is being lost.
+    const full = carried.length >= INVENTORY_LIMIT;
+    el("inventoryCount").classList.toggle("near-full", !full && carried.length >= INVENTORY_LIMIT - 4);
+    el("inventoryCount").parentElement.classList.toggle("bag-full", full);
+    el("inventoryCount").parentElement.dataset.tip = full ? "Your Inventory is full: new drops are discarded" : "";
+    if (!full) clearCritical("bagfull");
+    const unidentified = unidentifiedPackItems().length,
+        identifyTotal = identifyAllCost();
+    el("identifyAllButton").textContent = unidentified ? `Identify All [${identifyTotal.toLocaleString()}g]` : "Identify All";
+    el("identifyAllButton").disabled = !unidentified || player.gold < identifyTotal;
+    el("identifyAllButton").dataset.tip = unidentified && player.gold < identifyTotal ? "Not enough gold" : "";
+    el("sellUnidentifiedButton").textContent = armedButton === "sellUnidentified" ? `Confirm sell ${unidentified}?` : "Sell All Unidentified";
+    el("sellUnidentifiedButton").classList.toggle("confirming", armedButton === "sellUnidentified");
+    el("sellUnidentifiedButton").disabled = !unidentified;
+    [["sellNormalButton", "sellNormal", "Normal", "Sell All Normal"], ["sellMagicButton", "sellMagic", "Magic", "Sell All Magic"], ["sellAllButton", "sellAll", "all", "Sell All"]].forEach(([id, key, kind, label]) => {
+        const count = sellablePackItems(kind).length, armed = armedButton === key;
+        el(id).textContent = armed ? `Confirm sell ${count}?` : label;
+        el(id).classList.toggle("confirming", armed);
+        el(id).disabled = !count
+    });
+    [["sellMapNormalButton", "sellMapNormal", "Normal", "Sell All Normal"], ["sellMapMagicButton", "sellMapMagic", "Magic", "Sell All Magic"], ["sellMapRareButton", "sellMapRare", "Rare", "Sell All Rare"], ["sellMapKeysButton", "sellMapKeys", "key", "Sell All Keys"]].forEach(([id, key, kind, label]) => {
+        const count = sellableMaps(kind).length, armed = armedButton === key;
+        el(id).textContent = armed ? `Confirm sell ${count}?` : label;
+        el(id).classList.toggle("confirming", armed);
+        el(id).disabled = !count
+    });
+    el("lootFilterList").querySelectorAll("[data-loot-filter]").forEach(option => {
+        const on = option.dataset.lootFilter === player.lootFilter;
+        option.classList.toggle("active", on);
+        if (on) el("lootFilterButton").textContent = option.textContent
+    });
+    el("customFilterState").textContent = getLootFilter().enabled ? "On" : "Off";
+    const worn = GEAR_SLOTS.map(getEquippedItem).filter(Boolean),
+        averageLevel = worn.length ? worn.reduce((sum, item) => sum + (item.itemLevel || 1), 0) / worn.length : 0;
+    setHtml("paperdoll", `<div class="doll-ilvl" data-tip="Average item level of your ${worn.length} equipped item${worn.length === 1 ? "" : "s"}">${worn.length ? averageLevel.toFixed(1) : "—"}</div><div class="doll-avg" data-tip="Average item level">Avg</div>` + GEAR_SLOTS.filter(slot => heirloomSlotOpen(slot) && (!slot.startsWith("heirloom") || moteSeen("heirloom"))).map(renderPaperdollSlot).join("") + (runeSlotOpen(0) ? renderRunePanel() : ""));
+    renderMinionPanel();
+    // Worn items count toward the pack limit, so the grid shows that many fewer empty cells.
+    setHtml("inventoryGrid", carried.map(item => renderItemTile(item, true, true)).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - carried.length)));
+    renderMapStash();
+    showBag(inventoryBag);
+    setHtml("currencyList", `<div class="loot-row loot-gold"><span>Gold</span><b>${player.gold.toLocaleString()}</b></div>` +
+        CURRENCY_KEYS.filter(moteSeen).map(type => `<div class="loot-row cur-${type}" data-tip="${player.currencies[type].toLocaleString()}"><span>${currencyNames[type]}</span><b>${formatCount(player.currencies[type])}</b></div>`).join(""));
+    const treasures = Object.keys(treasureDefs).filter(key => player.treasures[key] > 0);
+    setHtml("treasureList", !treasures.length ? `<p class="loot-hint">None yet. Monsters rarely drop coin purses, Motebags and relic boxes.</p>` :
+        treasures.map(key => `<div class="loot-row loot-treasure" data-treasure="${key}" data-tip="${escapeHtml(`${treasureDefs[key].flavor}\nRight-click to open.`)}"><span>${escapeHtml(treasureDefs[key].name)}</span><b>${formatCount(player.treasures[key])}</b></div>`).join("") +
+        `<p class="loot-hint">Right-click a Treasure to open it, Shift-right-click to open them all.</p>`);
+    renderItemTooltip()
+}
+
+// ----- Runic Supports: the paperdoll rune table and its window -----
+const runeSlotName = i => i === SEAL_RUNE_SLOT ? "Imperial Rune" : i ? `Secondary Rune ${i}` : "Core Rune";
+let runeWindow = { slot: null, collection: false, view: "all", search: "" };
+
+const runeTitle = (key, heading) => `${heading}\n${runeDef(key).name}${runeDef(key).chase ? " (chase)" : ""}\n${runeLines(key).join("\n")}`;
+const runeIconState = (key, i) => runeDef(key).chase ? "chase" : i === SEAL_RUNE_SLOT ? "seal" : "set";
+// The combat column's rune setup under Equipped Skill: each working rune's circle and what it does.
+function skillRunesHtml() {
+    return activeRunes().length ? player.runes.slots.map((rune, i) => {
+        const def = rune && runeSlotOpen(i) && runeDef(rune);
+        if (!def || (def.core && def.skill !== coreSkillKey(player.skill))) return "";
+        const title = runeTitle(rune, runeSlotName(i));
+        return `<p data-tip="${escapeHtml(title)}"><em>${i ? "" : "Core:"}</em><span class="skill-rune${i ? "" : " skill-rune-core"}">${runeIconSvg(rune, runeIconState(rune, i))}</span><span>- ${escapeHtml(runeLines(rune).join("; "))}</span></p>`
+    }).join("") : ""
+}
+
+// The rune table in the paperdoll: the skill's name, then one row per slot (Core first; the Imperial Rune's row only
+// while Haureth's Chain of Office is worn): the rune's circle, its name, and ↻ to respec that slot (click twice, Town
+// only). Collection is docked to the table's floor and rises out of it while the pointer is on the table (styles.css).
+const RUNE_RESPEC_ICON = `<svg viewBox="-8 -8 16 16" aria-hidden="true"><path d="M5.2 -3.1A6 6 0 1 0 6 1.2M6.6 -6.4L5.6 -2.6L1.9 -3.6"/></svg>`;
+function renderRunePanel() {
+    ensureRuneOffers();
+    const skill = skills[player.skill], name = getSkillStats(player.skill).name,
+        skillTip = `${name}\n${skill.tags.join(" · ")}\n${Math.round(1000 / skill.cooldown * 100) / 100} uses/sec · ${skill.mana} Mana · ${skillWeaponLabel(skill)}`,
+        rows = player.runes.slots.map((rune, i) => {
+            if (i === SEAL_RUNE_SLOT && !runeSlotOpen(i)) return "";
+            const open = runeSlotOpen(i),
+                heading = `${runeSlotName(i)} · ${i === SEAL_RUNE_SLOT ? "Haureth's Chain of Office" : `Milestone level ${runeSlotLevel(i)}`}`,
+                state = !open ? "locked" : rune ? runeIconState(rune, i) : "pending",
+                title = !open ? `${heading}\nOpens at level ${runeSlotLevel(i)}.` : rune ? runeTitle(rune, heading) : `${heading}\nClick to choose a rune.`,
+                label = rune ? runeDef(rune).name.replace(/^Rune of (the )?/, "") : open ? "Choose a rune" : `Opens at level ${runeSlotLevel(i)}`;
+            let respec = `<span></span>`;
+            if (rune) {
+                const cost = runeRespecCost(i), armed = armedButton === `rune:${i}`,
+                    blocked = player.combatActive ? "Town only" : player.gold < cost ? `Not enough gold (${cost.toLocaleString()})` : "",
+                    tip = `Respec ${runeSlotName(i)} · ${cost.toLocaleString()} gold\n${blocked || (armed ? "Click again to respec." : i ? "Click twice: empties the slot to choose again." : "Click twice: empties the slot and rolls a fresh offer.")}`;
+                respec = `<button type="button" class="rune-row-respec${armed ? " confirming" : ""}" data-rune-respec-slot="${i}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${blocked ? "disabled" : ""}>${RUNE_RESPEC_ICON}</button>`
+            }
+            return `<div class="rune-row rune-row-${state}" data-rune-slot="${i}" data-tip="${escapeHtml(title)}"><span class="rune-row-icon">${runeIconSvg(rune, state)}</span><span class="rune-row-name">${escapeHtml(label)}</span>${respec}</div>`
+        }).join(""),
+        info = `Runic Supports: your skill's six-link.\nEach Milestone (every ${MILESTONE_EVERY} levels) opens a row.\nThe Core Rune (top row) is the engine of your skill: the slot offers ${RUNE_OFFERS} of your skill's Core Runes, and changing skill removes it. Reroll the offer for ${RUNE_REROLL_GOLD.map(cost => cost.toLocaleString()).join(", then ")} gold.\nSecondary Runes (the rows below) are your free choice from every rune, and work with any skill. Each one's power depends on your build: what your skill, Core Rune, tree, Path and items do.\nChase Runes are never offered: you find them, and they join your Rune Collection.\nRunes level up with you: their numbers grow from ${Math.round(RUNE_MIN_SCALE * 100)}% at level ${MILESTONE_EVERY} to full at level ${MAX_LEVEL}.\nRunic explosions hit the next pack for ${Math.round(RUNE_EXPLODE_SHARE * 100)}% of the slain pack's maximum Life.\nRespec a row with its ↻ (Town only): ${RUNE_RESPEC_GOLD.core.toLocaleString()} gold for the Core Rune, ${RUNE_RESPEC_GOLD.secondary.toLocaleString()} gold for each Secondary Rune.`;
+    return `<div class="doll-runes"><div class="rune-head"><b data-tip="${escapeHtml(skillTip)}" tabindex="0">${escapeHtml(name)}</b><span class="rune-info" data-tip="${escapeHtml(info)}" aria-label="${escapeHtml(info)}" tabindex="0">i</span></div>`
+        + `<div class="rune-rows">${rows}</div>`
+        + `<div class="rune-dock"><button type="button" class="rune-collection" data-rune-collection data-tip="Rune Collection: your chase runes, found and still to find">Collection</button></div></div>`
+}
+
+function openRuneWindow(slot = null, collection = false) {
+    hideItemTooltip(true);
+    runeWindow = { slot, collection, view: runeWindow.view, search: "" };
+    el("runeModal").hidden = false;
+    renderRuneWindow()
+}
+
+function closeRuneWindow() { el("runeModal").hidden = true }
+
+const runeCard = (key, action = "", extraClass = "", attrs = "") => `<article class="rune-card${runeDef(key).chase ? " chase" : ""}${extraClass}"${attrs}><h3>${escapeHtml(runeDef(key).name)}${runeDef(key).chase ? ` <span class="rune-tag">Chase</span>` : ""}</h3><ul>${runeLines(key).map(line => `<li>${keywordMarkup(escapeHtml(line))}</li>`).join("")}</ul>${action}</article>`;
+
+// The Rune Collection: every chase rune, found or not, by where it is found.
+function runeCollectionHtml() {
+    const found = chaseRuneKeys().filter(runeFound).length;
+    return `<p class="tiny">Chase Runes are never offered: you find them. Each find stays in this character's collection and can be socketed in any Secondary slot. ${found} of ${chaseRuneKeys().length} found.</p>`
+        + Object.entries(CHASE_FIND_TEXT).map(([kind, text]) => `<h3 class="rune-cat">${kind === "act" ? "The Act Zones" : "Boss Keys and the Labyrinth Depths"}</h3><p class="tiny">${text}</p><div class="rune-offers">${chaseRuneKeys().filter(key => secondaryRunes[key].find === kind).map(key => runeCard(key, runeFound(key) ? `<p class="rune-found">Found${player.runes.slots.includes(key) ? " · socketed" : ""}</p>` : `<p class="rune-found">Not found yet</p>`, runeFound(key) ? "" : " rune-unfound")).join("")}</div>`).join("")
+}
+
+function renderRuneWindow() {
+    if (!player || el("runeModal").hidden || (!runeWindow.collection && runeWindow.slot === null)) return;
+    const slots = player.runes.slots,
+        slotName = i => i ? runeSlotName(i) : `Core Rune · ${getSkillStats(player.skill).name}`;
+    let title, body;
+    if (runeWindow.collection) {
+        title = "Rune Collection";
+        body = runeCollectionHtml()
+    } else {
+        const i = runeWindow.slot,
+            rune = slots[i];
+        title = slotName(i);
+        ensureRuneOffers();
+        const cost = runeRerollCost(i), left = RUNE_REROLL_GOLD.length - player.runes.rerolls[i], armed = armedButton === `rune-reroll:${i}`,
+            blocked = cost === undefined ? "Respec this rune later to reset rerolls" : player.gold < cost ? "Not enough gold" : "",
+            reroll = `<div class="rune-reroll"><span class="tiny">${left ? `${left} of ${RUNE_REROLL_GOLD.length} rerolls left` : "No rerolls left"}</span><button type="button" data-rune-reroll="${i}" class="${armed ? "confirming" : ""}" ${blocked ? `disabled data-tip="${blocked}"` : `data-tip="Click twice: replaces this offer with ${RUNE_OFFERS} new runes"`}>${cost === undefined ? "Reroll" : armed ? "Confirm reroll?" : `Reroll · ${cost.toLocaleString()}g`}</button></div>`;
+        const choose = key => runeCard(key, `<button type="button" data-rune-pick="${key}" data-rune-pick-slot="${i}">Choose</button>`),
+            choices = i ? runeChoices(i) : [];
+        body = rune ? runeCard(rune) + `<p class="tiny">To change it, click its ↻ on the rune table twice (in Town).</p>` :
+            i ? runeChoiceHtml(i, choices) :
+            `<p class="tiny">Choose one. It stays until you respec it or change skill.</p><div class="rune-offers">${(player.runes.offers[i] || []).map(choose).join("")}</div>${reroll}`
+    }
+    el("runeModalTitle").textContent = title;
+    setHtml("runeWindowBody", body);
+    filterRuneChoices()
+}
+
+// A Secondary slot's choices: the search bar, the All Runes / Recommended Runes buttons on the window's side,
+// and the runes by category (All) or by what your skill and Core Rune do with them (Recommended).
+function runeChoiceHtml(i, choices) {
+    const recommended = runeWindow.view === "recommended",
+        searchText = key => [runeDef(key).name, ...runeLines(key), RUNE_CATEGORIES.find(([cat]) => cat === secondaryRunes[key].cat)?.[1] || ""].join(" ").toLowerCase(),
+        card = (key, note = "") => runeCard(key, `${note}<button type="button" data-rune-pick="${key}" data-rune-pick-slot="${i}">Choose</button>`, "", ` data-rune-search="${escapeHtml(searchText(key))}"`),
+        group = (label, note, cards) => cards.length ? `<section class="rune-group"><h3 class="rune-cat">${label}</h3><p class="tiny">${note}</p><div class="rune-offers">${cards.join("")}</div></section>` : "",
+        side = `<div class="rune-side" role="tablist" aria-label="Rune list">${[["all", "All Runes"], ["recommended", "Recommended Runes"]].map(([view, label]) =>
+            `<button type="button" role="tab" data-rune-view="${view}" class="${runeWindow.view === view ? "active" : ""}" aria-selected="${runeWindow.view === view}">${label}</button>`).join("")}</div>`,
+        search = `<div class="rune-search"><input id="runeSearch" type="search" placeholder="Search runes, stats, ailments…" value="${escapeHtml(runeWindow.search)}" autocomplete="off" spellcheck="false" aria-label="Search runes"></div>`;
+    let list;
+    if (recommended) {
+        const recs = runeRecommendations(i), coreKey = player.runes.slots[0],
+            gainNote = row => `<p class="rune-found">${row.gain >= 1 + RUNE_RECOMMEND_GAIN ? `About +${Math.round((row.gain - 1) * 100)}% damage for your build` : "Explodes packs your skill afflicts"}</p>`,
+            skillName = escapeHtml(getSkillStats(player.skill).name);
+        list = group(`For ${skillName}`, "Runes that raise your skill's damage, with your current gear and tree.", recs.skill.map(row => card(row.key, gainNote(row))))
+            + (coreKey ? group(`For ${skillName} with ${escapeHtml(runeDef(coreKey).name)}`, "Runes your Core Rune makes stronger.", recs.core.map(row => card(row.key, gainNote(row)))) : "")
+            || `<p class="tiny">No rune stands out for this skill yet. All Runes lists every choice.</p>`
+    } else list = RUNE_CATEGORIES.map(([cat, label, note]) => group(label, note, choices.filter(key => secondaryRunes[key].cat === cat).map(key => card(key)))).join("");
+    return side + search + `<p class="tiny">${recommended ? "Recommended picks for your skill, then for your skill with its Core Rune. Every rune still works with any setup." : "Choose any rune. Every one works with any skill and Core Rune, but how much it does depends on your build. It stays until you respec it."}</p>`
+        + list + `<p class="tiny rune-none" hidden>No rune matches your search.</p>`
+}
+
+// Hides the choices that don't match the search (name, stats, ailment or category), and empty groups.
+function filterRuneChoices() {
+    const words = runeWindow.search.toLowerCase().split(/\s+/).filter(Boolean),
+        body = el("runeWindowBody");
+    if (!body) return;
+    let shown = 0;
+    body.querySelectorAll("[data-rune-search]").forEach(cardEl => {
+        const match = words.every(word => cardEl.dataset.runeSearch.includes(word));
+        cardEl.hidden = !match;
+        if (match) shown++
+    });
+    body.querySelectorAll(".rune-group").forEach(groupEl => { groupEl.hidden = !groupEl.querySelector("[data-rune-search]:not([hidden])") });
+    const none = body.querySelector(".rune-none");
+    if (none) none.hidden = shown > 0 || !body.querySelector("[data-rune-search]")
+}
+
+// ----- Raise Army: the Minion Management panel under the paperdoll, and its See stats window -----
+// The panel folds up to its title plaque (the arrow on the plaque); remembered on this browser.
+let minionPanelFolded = false;
+try { minionPanelFolded = localStorage.getItem("gravewake-minion-panel-folded") === "1" } catch {}
+function toggleMinionPanel() {
+    minionPanelFolded = !minionPanelFolded;
+    try { localStorage.setItem("gravewake-minion-panel-folded", minionPanelFolded ? "1" : "0") } catch {}
+    renderMinionPanel()
+}
+
+function renderMinionPanel() {
+    const panel = el("minionPanel");
+    panel.hidden = !usingArmy();
+    if (panel.hidden) return;
+    panel.classList.toggle("folded", minionPanelFolded);
+    const plaque = `<button type="button" class="army-plaque" data-army-fold aria-expanded="${!minionPanelFolded}" data-tip="${minionPanelFolded ? "Show" : "Hide"} Minion Management"><span>Minion Management</span><i class="army-fold-arrow" aria-hidden="true"></i></button>`;
+    if (minionPanelFolded) return setHtml("minionPanel", plaque);
+    const army = player.minions,
+        reserved = getReservation(),
+        lock = player.combatActive ? ` disabled data-tip="Town only"` : "",
+        stepper = (step, edge) => `<button type="button" data-army-count="${step}" aria-label="${step < 0 ? "One minion fewer" : "One minion more"}"${edge ? " disabled" : lock}>${step < 0 ? "−" : "+"}</button>`;
+    setHtml("minionPanel", plaque
+        + `<div class="army-medals" role="group" aria-label="Minion type">${Object.entries(minionTypes).map(([key, type]) => `<div class="army-medal${army.type === key ? " active" : ""}">`
+            + `<button type="button" data-army-type="${key}" aria-pressed="${army.type === key}" aria-label="${type.name}"${lock}>${armyPortrait(key, army.element)}</button><span class="army-medal-name">${type.name}</span>`
+            + (key === "mages" ? `<span class="army-elements" role="group" aria-label="Mage element">${MINION_ELEMENTS.map(element => `<button type="button" data-army-element="${element}" class="army-${element.toLowerCase()}${army.element === element ? " active" : ""}" aria-pressed="${army.element === element}" data-tip="${element}" aria-label="${element}"${lock}></button>`).join("")}</span>` : `<span class="army-medal-sub">${type.element}</span>`)
+            + `</div>`).join("")}</div>`
+        + `<div class="army-count">${stepper(-1, armyCount() <= 1)}<span class="army-skulls" data-tip="${armyCount()} of ${minionCap()} ${minionWord(2)} raised">${Array.from({ length: minionCap() }, (_, i) => `<i class="${i < armyCount() ? "up" : ""}">${ARMY_SKULL}</i>`).join("")}</span>${stepper(1, armyCount() >= minionCap())}</div>`
+        + `<div class="army-foot"><span>${armyCount()} of ${minionCap()} ${minionWord(armyCount())} raised · Reserving <b>${Math.round(reserved.pct * 100)}%</b> of maximum Mana${reserved.es ? ", from Energy Shield first" : ""}${player.combatActive ? " · changes in Town only" : ""}</span><button type="button" class="army-see-stats" data-army-stats>See stats</button></div>`)
+}
+
+function openArmyStats() {
+    hideItemTooltip(true);
+    el("armyModal").hidden = false;
+    renderArmyStats()
+}
+
+function closeArmyStats() { el("armyModal").hidden = true }
+
+function renderArmyStats() {
+    if (!player || el("armyModal").hidden) return;
+    if (!usingArmy()) return closeArmyStats();
+    setHtml("armyWindowBody", armyStatsHtml())
+}
+
+// Vendor window: Rajan's stock, or your items and the Motes each breaks down into (Break Down).
+let vendorBreaking = false;
+
+function renderVendor() {
+    el("vendorStock").hidden = vendorBreaking;
+    el("vendorList").hidden = !vendorBreaking;
+    el("vendorBreakToggle").textContent = vendorBreaking ? "Back to Stock" : "Break Down";
+    el("vendorSummary").textContent = vendorBreaking ? "Rajan Hajhad breaks unwanted gear down into Motes. Better mods and higher item levels give more, and Uniques give a Relic Shard." :
+        `Gold ${player.gold.toLocaleString()} · ${vendorRefreshesForGold() ? "Every map tier is cleared: his stock now only refreshes for gold." : player.level >= MAX_LEVEL ? "His stock refreshes each time you clear a new map tier." : `His stock refreshes at level ${(Math.floor(player.level / VENDOR_REFRESH_LEVELS) + 1) * VENDOR_REFRESH_LEVELS}.`}`;
+    const offers = player.vendor.stock.map(({ item, price }) => {
+        const armed = armedButton === `buy:${item.id}`,
+            slot = `${slotLabels[item.slot]}${item.slot === "weapon" ? ` (${item.hands === 2 ? "2H" : "1H"})` : ""}${item.type && !["Ring", "Amulet", "Belt", "Boots", "Gloves", "Helmet"].includes(item.type) ? ` · ${escapeHtml(item.type)}` : ""}`;
+        return `<div class="vendor-offer"><article class="item ${item.rarity.toLowerCase()}"><strong class="item-name">${escapeHtml(item.name)}</strong>${uniqueBaseLine(item)}<span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel}${requiredLevel(item) > 1 ? ` · Req ${requiredLevel(item)}` : ""}${attributeRequirementText(item) ? ` · ${attributeRequirementText(item)}` : ""}</span><span class="item-slot">${slot}${basePercentileTag(item)}</span><div class="mods">${itemModsHtml(item)}${uniqueEffectHtml(item)}</div></article>${upgradeEstimateHtml(item)}<button data-vendor-buy="${item.id}" ${player.gold < price ? "disabled" : ""}${armed ? ` class="confirming"` : ""}>${armed ? "Confirm buy?" : `Buy ${price.toLocaleString()}g`}</button></div>`
+    }).join("");
+    setHtml("vendorStock", `${offers || `<p class="tiny">Rajan is sold out until his stock refreshes.</p>`}${vendorRefreshesForGold() ? `<button id="vendorRefreshButton" class="vendor-refresh${armedButton === "vendorRefresh" ? " confirming" : ""}" ${player.gold < VENDOR_GOLD_REFRESH ? "disabled" : ""}>${armedButton === "vendorRefresh" ? "Confirm refresh?" : `Refresh Stock ${VENDOR_GOLD_REFRESH.toLocaleString()}g`}</button>` : ""}`)
+}
+
+function renderTown() {
+    renderExpedition();
+    setHtml("townBar", townBarHtml());
+    setHtml("orbShopList", `<p class="tiny merchant-gold">Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · Shift-click to buy or mutate 10</p>` + Object.entries(orbShop).map(([type, orb]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${orb.name} <small>${formatCount(player.currencies[type])} held</small></span><button data-buy-orb="${type}" ${player.gold < orbPrice(type) ? "disabled" : ""}>Buy ${orbPrice(type).toLocaleString()}g</button></div>`).join("") + `<h3 class="vendor-section">Mote Mutation</h3>` + Object.entries(moteMutations).map(([type, costs]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${currencyNames[type]} <small>${formatCount(player.currencies[type])} held</small></span><button data-mutate-mote="${type}" ${canMutateMote(type) ? "" : "disabled"}>${Object.entries(costs).map(([cost, n]) => `<b class="cur-${cost}">${n} ${currencyNames[cost].replace(" Mote", "")}</b>`).join(", ")}</button></div>`).join(""));
+    // Break Down: worn gear isn't offered; locked items show but can't be broken down until unlocked.
+    const pack = player.inventory.filter(item => !equippedSlotForItem(item)),
+        pips = Array.from({ length: RELIC_SHARDS_PER_CASE }, (_, i) => `<i${i < player.relicShards ? ` class="on"` : ""}></i>`).join(""),
+        shards = `<div class="relic-shards" data-tip="Breaking down a Unique gives a Relic Shard. ${RELIC_SHARDS_PER_CASE} fuse into a Mended Relic Case (a Unique of Tier 2 or better)."><span>Relic Shards</span><span class="shard-pips">${pips}</span><b>${player.relicShards} / ${RELIC_SHARDS_PER_CASE}</b></div>`,
+        bulk = [["breakNormal", "Normal", "All Normal"], ["breakMagic", "Magic", "All Magic"], ["breakAll", "all", "Everything"]].map(([key, kind, label]) => {
+            const count = sellablePackItems(kind).length, armed = armedButton === key;
+            return `<button data-vendor-bulk="${key}" ${count ? "" : "disabled"}${armed ? ` class="confirming"` : ""}>${armed ? `Confirm ${count} item${count === 1 ? "" : "s"}?` : `Break Down ${label}`}</button>`
+        }).join(""),
+        rows = pack.map(item => {
+            const armed = armedButton === `break:${item.id}`;
+            return `<div class="vendor-row breakdown-row${item.locked ? " locked" : ""}" data-item-tile="${item.id}"><span class="rarity-${item.rarity.toLowerCase()}">${escapeHtml(item.name)}${item.unidentified ? ` <small>(unidentified)</small>` : ""}</span><span class="breakdown-yield">${breakdownText(breakdownYield(item), true)}</span>${item.locked ? `<button disabled data-tip="Unlock it in your Inventory to break it down">Locked</button>` : `<button data-vendor-break="${item.id}"${armed ? ` class="confirming"` : ""}>${armed ? "Confirm?" : "Break Down"}</button>`}</div>`
+        }).join("");
+    setHtml("vendorList", `<div class="vendor-bulk">${shards}${pack.length ? bulk : ""}</div>${rows || `<p class="tiny">Nothing to break down. Worn gear isn't listed.</p>`}`);
+    renderVendor()
+}
+
+// ----- Expedition Map -----
+// The world map in the Expedition tile: drag to pan, wheel or +/− to zoom, Reset for the home view, click a zone
+// to pick it. Maximize lifts it over the screen below the hero bar, keeping the same view.
+// Units are WORLD_MAP's 3600×2400; a node's dot sits WORLD_DOT above its label point. The image and the
+// corruption are drawn once; the nodes are redrawn only when what they show changes.
+const WORLD_ZOOM = [1, 4], WORLD_DOT = 62;
+// The home view (Johnathan's framing, Port Lyrel to the Labyrinth): this area in map units always fits the box.
+const WORLD_HOME = { x: 1917, y: 1020, width: 1800, height: 1368 };
+let worldView = { x: 0, y: 0, zoom: 1, home: true },
+    worldMapOpen = false,
+    worldCard = null, // the zone whose card is showing on the open map
+    worldNodesKey = "",
+    worldLabelsFit = false;
+
+const worldPoint = key => WORLD_MAP.zones[key] || WORLD_MAP[key];
+
+// The parts that never change: image, pulsing corruption, region and place names.
+function worldMapBase() {
+    const { width, height, image, pulses, places } = WORLD_MAP,
+        glow = (id, inner, outer, a) => `<radialGradient id="wm-${id}"><stop offset="0" stop-color="${inner}" stop-opacity="${a}"/><stop offset="1" stop-color="${outer}" stop-opacity="0"/></radialGradient>`;
+    return `<defs>${glow("blight", "#d04ae0", "#2a0530", .7)}${glow("core", "#ffb3ff", "#40054a", .8)}${glow("ember", "#ff8a3a", "#5a1000", .6)}${glow("rot", "#9ccf4a", "#203000", .45)}</defs>`
+        + `<image href="${image}" width="${width}" height="${height}"/>`
+        + `<g class="wm-pulses">${pulses.map(([x, y, r, kind, time, delay]) => `<circle class="wm-pulse" cx="${x}" cy="${y}" r="${r}" fill="url(#wm-${kind})" style="--t:${time}s;--d:${delay}s"/>`).join("")}</g>`
+        + `<text class="wm-realm" x="1899" y="1050">GRAVEWAKE</text><text class="wm-sea" x="140" y="2030">The Faeth Sea</text>`
+        + places.map(([name, x, y, anchor = "middle"]) => `<text class="wm-place"${WORLD_LORE[name] ? ` data-world-lore="${name}"` : ""} x="${x}" y="${y}" text-anchor="${anchor}">${name}</text>`).join("")
+        + `<g id="worldNodes"></g>`
+}
+
+// The route from Tarefall through the zones to the Labyrinth, and a labelled node for each stop.
+// A campaign boss sits halfway along the road it guards, as a skull. Only the next living boss shows ahead (grey until it can be fought).
+function worldNodesHtml() {
+    const labOpen = labyrinthOpen(),
+        stops = ["tarefall", ...Object.keys(zones), "labyrinth"],
+        dot = key => { const [x, y] = worldPoint(key); return [x, y - WORLD_DOT] },
+        gates = [],
+        road = ([ax, ay], [bx, by], lit) => `<path class="wm-route${lit ? " lit" : ""}" d="M${ax} ${ay} Q${(ax + bx) / 2 + 40} ${(ay + by) / 2 + 30} ${bx} ${by}"/>`,
+        route = stops.slice(1).map((key, i) => {
+            const a = dot(stops[i]), b = dot(key), lit = key === "labyrinth" ? labOpen : zoneOpen(key),
+                gate = Object.keys(gateBosses).find(gate => gateBosses[gate].next === key), at = WORLD_MAP.gates[gate];
+            if (!gate) return road(a, b, lit);
+            if (gateShown(gate)) gates.push(worldGateNode(gate, ...(at || [(a[0] + b[0]) / 2 + 20, (a[1] + b[1]) / 2 + 15])));
+            return at ? road(a, at, gateReady(gate)) + road(at, b, lit) : road(a, b, lit)
+        }).join(""),
+        node = (key, title, sub, cls, lore = title, far = false) => {
+            const [x, y] = worldPoint(key), click = key !== "tarefall";
+            title = escapeHtml(title);
+            if (far) return `<g class="wm-node wm-far ${cls}" data-world-node="${key}" tabindex="0" role="button" aria-label="${title}: ${sub}"><title>${title} · ${sub}</title>`
+                + `<path class="wm-lock-shackle" d="M${x - 13} ${y - WORLD_DOT - 2}v-12a13 13 0 0 1 26 0v12"/><rect class="wm-lock-body" x="${x - 22}" y="${y - WORLD_DOT - 4}" width="44" height="34" rx="6"/></g>`;
+            return `<g class="wm-node ${cls}"${click ? ` data-world-node="${key}" tabindex="0" role="button"` : ""}${WORLD_LORE[lore] ? ` data-world-lore="${lore}"` : ""} aria-label="${title}">`
+                + `<rect class="wm-plate" x="${x - 200}" y="${y - 34}" width="400" height="${sub ? 100 : 66}" rx="14"/>`
+                + (cls.includes("current") ? `<circle class="wm-ring" cx="${x}" cy="${y - WORLD_DOT}" r="34"/>` : "")
+                + `<circle class="wm-dot" cx="${x}" cy="${y - WORLD_DOT}" r="22"/><text x="${x}" y="${y}">${title}</text>`
+                + (sub ? `<text class="wm-sub" x="${x}" y="${y + 40}">${sub}</text>` : "") + `</g>`
+        };
+    const [tx, ty] = dot("tarefall"), [gx, gy] = dot("training");
+    return worldLandmarksHtml() + route + `<path class="wm-route lit" d="M${tx} ${ty} L${gx} ${gy}"/>` + gates.join("") + Object.entries(zones).map(([key, zone]) => {
+        const locked = !zoneOpen(key);
+        return node(key, zone.name.split(": ")[1], locked ? zoneLockText(key) : `Levels ${zone.min}–${zone.max}`, `${locked ? "locked" : ""}${key === player.zone ? " current" : ""}`, undefined, zone.min > player.level + 10)
+    }).join("")
+        + node("labyrinth", "The Labyrinth", labOpen ? "Endgame maps" : zoneLockText("labyrinth"), `labyrinth${labOpen ? "" : " locked"}`, undefined, !labOpen && MAP_UNLOCK_LEVEL > player.level + 10)
+        + node("tarefall", "Tarefall", "", "tarefall")
+        + node("training", "Training Grounds", "", "training")
+        + node("yarged", settlementName(), company ? `Expedition Company · Rank ${company.rank}` : rankRequirementMet(1) ? "Found the Expedition Company" : `Unlocks at level ${COMPANY_RANKS[1].level}`, `yarged${company || rankRequirementMet(1) ? "" : " locked"}`, "Ruins of Yarged", !company && COMPANY_RANKS[1].level > player.level + 10)
+}
+
+// Lore landmarks: an ink mark where Johnathan placed it, named below, lore on hover. Hidden until its Codex entry unlocks.
+const WORLD_GLYPHS = {
+    cairn: "M-22 22h44M-16 22c0-9 6-12 16-12s16 3 16 12M-11 10c0-8 4-11 11-11s11 3 11 11M-6-1c0-7 2-10 6-10s6 3 6 10",
+    grave: "M-26 22h52M-13 22v-24a13 13 0 0 1 26 0v24M0-14v18M-7-7h14",
+    arrows: "M-20 20L20-20M20 20L-20-20M20-20l-11 1M20-20l-1 11M-20-20l11 1M-20-20l1 11M-20 20l4-9M-20 20l9-4M20 20l-4-9M20 20l-9-4"
+};
+const worldLandmarksShown = () => WORLD_MAP.landmarks.filter(([id]) => getCodex().unlocked[id]);
+function worldLandmarksHtml() {
+    return worldLandmarksShown().map(([id, x, y, glyph, dy]) => {
+        const title = escapeHtml(CODEX[id].title);
+        return `<g class="wm-landmark" data-world-lore="${title}" aria-label="${title}"><path d="${WORLD_GLYPHS[glyph]}" transform="translate(${x} ${y}) scale(1.5)"/>`
+            + `<text class="wm-place" x="${x}" y="${y + dy}" text-anchor="middle">${title}</text></g>`
+    }).join("")
+}
+
+// A campaign boss's skull on the route: red while it can be fought and still lives, grey until then, bone once slain.
+function worldGateNode(key, x, y) {
+    const gate = gateBosses[key], slain = player.gateBosses.includes(key), ready = gateReady(key),
+        sub = slain ? "Slain" : ready ? `Boss · Level ${gate.level}` : gateLockText(key);
+    return `<g class="wm-node wm-gate${slain ? " slain" : ready ? " ready" : " locked"}" data-world-node="${key}" tabindex="0" role="button" aria-label="${escapeHtml(gate.name)}: ${sub}"><title>${escapeHtml(gate.name)} · ${sub}</title>`
+        + (ready && !slain ? `<circle class="wm-ring" cx="${x}" cy="${y}" r="30"/>` : "")
+        + `<circle class="wm-gate-dot" cx="${x}" cy="${y}" r="27"/>`
+        + `<path class="wm-skull" d="M${x - 13} ${y + 3}a13 13 0 1 1 26 0v5h-4v6h-18v-6h-4z"/>`
+        + `<circle class="wm-skull-eye" cx="${x - 5.5}" cy="${y - 1}" r="4"/><circle class="wm-skull-eye" cx="${x + 5.5}" cy="${y - 1}" r="4"/>`
+        + `<path class="wm-skull-eye" d="M${x} ${y + 4}l-2.5 4h5z"/></g>`
+}
+const gateShown = key => player.gateBosses.includes(key) || key === Object.keys(gateBosses).find(gate => !player.gateBosses.includes(gate));
+const gateReady = key => zoneOpen(gateBosses[key].zone) && player.level >= gateBosses[key].level;
+const gateLockText = key => !zoneOpen(gateBosses[key].zone) ? `Open ${zones[gateBosses[key].zone].name.split(": ")[1]} first` : `Requires level ${gateBosses[key].level}`;
+
+// A campaign boss's facts, shared by its strip (in Zones) and its card (over the Labyrinth).
+function worldGateFactsHtml(key) {
+    const gate = gateBosses[key], foe = createGateEnemy(key),
+        next = gate.next === "labyrinth" ? "The Labyrinth" : zones[gate.next].name.split(": ")[1],
+        types = (gate.elements || [gate.type]).map(type => `<span class="dmg-${type}">${damageTypeNames[type]}</span>`).join(" / "),
+        fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
+    return fact("Boss level", gate.level)
+        + fact("Boss power", `${foe.maxHp.toLocaleString()} Life · ${foe.damage.toLocaleString()} damage`)
+        + fact("Damage", gate.switchSeconds ? `${types}, turning every ${gate.switchSeconds}s` : gate.elements ? `${types}, alternating each attack` : types)
+        + fact("Guards", `${next}: slay it to go on`)
+        + fact("Dying", "As in its zone, and the boss heals")
+        + fact("Reward", "Pays out like a Rare pack")
+        + fact("Status", player.gateBosses.includes(key) ? "Slain · can be fought again" : "Alive")
+}
+const gateAction = (key, cls) => !gateReady(key) ? `<button class="${cls}" disabled>${gateLockText(key)}</button>`
+    : `<button class="primary ${cls}" data-fight-gate="${key}">${player.gateBosses.includes(key) ? "Fight Again" : "Fight"}</button>`;
+const worldGateKicker = key => `Boss · ${zones[gateBosses[key].zone].name.split(": ")[1]}`;
+
+// A zone's card on the open map: today's zone details with Begin Combat (which also picks the zone).
+// A zone's facts, shared by its card and the strip at the top of the map.
+function worldZoneFactsHtml(key) {
+    const zone = zones[key],
+        info = zoneInfo[key],
+        top = zone.max - zone.min,
+        foeType = zone.enemies.find(foe => foe.name === info.enemy)?.type || "physical",
+        fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
+    return fact("Monster level", `Your level, held to ${zone.min}–${zone.max}`)
+        + fact("Monster power", `${(zone.hp * ZONE_MONSTER_LIFE).toLocaleString()}–${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (1 + top * .12)).toLocaleString()} Life · ${zone.damage}–${Math.floor(zone.damage * (1 + top * .08))} damage`)
+        + fact("Scaling", "+12% Life and +8% damage per level above the first")
+        + fact("Resistances", zone.resPenalty ? `−${zone.resPenalty}% elemental${zone.chaosPenalty ? `, −${zone.chaosPenalty}% Chaos` : ""} while you fight here` : "No penalty")
+        + fact("Dying", zone.deathXpLoss ? `Lose ${Math.round(zone.deathXpLoss * 100)}% of a level's experience and 8% of your gold` : "Lose 8% of your gold")
+        + fact("Example enemy", `${info.enemy} <span class="dmg-${foeType}">(${damageTypeNames[foeType]})</span>`)
+        + fact("Example loot", info.loot)
+}
+const worldZoneKicker = key => `Zone ${Object.keys(zones).indexOf(key) + 1} · Levels ${zones[key].min}–${zones[key].max}`;
+
+// In Zones, the map always shows a small version of the zone card on top: your current zone, or the zone you clicked.
+// Your current zone's Begin Combat hangs under the strip; another zone's sits in the strip and the hanging one goes.
+function worldZoneStripHtml(key) {
+    if (gateBosses[key]) return `<div class="zone-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span></div>`
+        + `<div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "zone-strip-begin")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
+    const zone = zones[key], locked = !zoneOpen(key),
+        action = key === player.zone ? `<button class="primary zone-strip-go" data-begin-zone="${key}">Begin Combat</button>` : locked ? `<button class="zone-strip-begin" disabled>${zoneLockText(key)}</button>` : `<button class="primary zone-strip-begin" data-begin-zone="${key}">Begin Combat</button>`;
+    return `<div class="zone-strip" data-zone-theme="${key}"><div class="zone-strip-name"><h3>${zone.name.split(": ")[1]}</h3><span class="tile-kicker">${worldZoneKicker(key)}</span></div>`
+        + `<div class="zone-facts">${worldZoneFactsHtml(key)}</div>${action}${worldCard === key ? `<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button>` : ""}</div>`
+}
+
+function worldZoneCardHtml(key) {
+    if (gateBosses[key]) return `<div class="zone-detail" data-zone-theme="${gateBosses[key].zone}"><button class="wm-card-close" data-world-card-close aria-label="Close">✕</button>
+        <div class="zone-banner"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span><p>${gateBosses[key].blurb}</p></div>
+        <div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "begin-button")}</div>`;
+    const zone = zones[key],
+        info = zoneInfo[key],
+        locked = !zoneOpen(key);
+    return `<div class="zone-detail" data-zone-theme="${key}"><button class="wm-card-close" data-world-card-close aria-label="Close">✕</button>
+        <div class="zone-banner"><h3>${zone.name.split(": ")[1]}</h3><span class="tile-kicker">${worldZoneKicker(key)}</span><p>${info.blurb}</p></div>
+        <div class="zone-facts">${worldZoneFactsHtml(key)}</div>
+        ${locked ? `<button class="begin-button" disabled>${zoneLockText(key)}</button>` : `<button class="primary begin-button" data-begin-zone="${key}">${player.expeditionMode === "labyrinth" ? "Leave the Labyrinth · Begin Combat" : "Begin Combat"}</button>`}
+    </div>`
+}
+
+// The Training Grounds card: pick what to fight (see beginTraining).
+function worldTrainingCardHtml() {
+    const zone = zones[player.zone],
+        fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
+    return `<div class="zone-detail" data-zone-theme="training"><button class="wm-card-close" data-world-card-close aria-label="Close">✕</button>
+        <div class="zone-banner"><h3>Training Grounds</h3><span class="tile-kicker">Tarefall · No rewards, no death</span><p>Straw, steel and a few caged horrors on the edge of town. Try your build on the monsters of your current zone and see how it holds up.</p></div>
+        <div class="zone-facts">
+            ${fact("Monsters", `${zone.name.split(": ")[1]}, level ${Math.max(zone.min, Math.min(player.level, zone.max))}`)}
+            ${fact("Boss", `${BOSS_LIFE}× Life and ${BOSS_DAMAGE}× damage, like a map boss`)}
+            ${fact("Rewards", "No experience, gold or loot. On-kill effects still work")}
+            ${fact("Dying", "You can't: a lethal hit restores you and counts as a fall")}
+            ${fact("Results", "Measured DPS, average kill time and falls, on the enemy card")}
+        </div>
+        <div class="training-picks">${TRAINING_KINDS.map(kind => `<button class="begin-button training-${kind.toLowerCase()}" data-train="${kind}">${kind}</button>`).join("")}</div>
+    </div>`
+}
+
+// The Town bar under the map: Town Upgrades buy a rank per click, and the one you've put the most ranks into
+// flashes once your gold buys more than TOWN_FLASH_RANKS more ranks of it.
+const TOWN_FLASH_RANKS = 10;
+// Your gold beside the Tarefall upgrades: in full up to 9,999,999, then 12.3M / 4.56B (exact amount on hover).
+function townGoldHtml() {
+    const gold = Math.floor(player.gold), text = gold < 1e7 ? gold.toLocaleString("en-US") : formatBig(gold);
+    return `<span class="town-gold" data-tip="${gold.toLocaleString("en-US")} gold"><b>${text}</b> gold</span>`
+}
+// The Town Upgrades box over the map can be folded away (this browser remembers it); its arrow then waits above your gold.
+let townUpgradesHidden = false;
+try { townUpgradesHidden = localStorage.getItem("gravewake-town-upgrades-hidden") === "1" } catch {}
+function toggleTownUpgrades() {
+    townUpgradesHidden = !townUpgradesHidden;
+    try { localStorage.setItem("gravewake-town-upgrades-hidden", townUpgradesHidden ? "1" : "0") } catch {}
+    setHtml("townBar", townBarHtml())
+}
+// Small gold marks for the Town Upgrade rows and the Tarefall service links (Town bar + Labyrinth).
+const TOWN_GLYPHS = {
+    blacksmith: '<path d="M2 7h15c2.5 0 4.5 1 5 3h-6c-1.4 0-2.4 1-2.6 2.2L13 15h2.5v2h-9v-2H9l-.5-2.5C6 12 3.6 10.4 2 7z"/><path d="M5 19h14v2H5z"/>',
+    garden: '<path d="M12 22V9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 13c-4.5 0-7-2.5-7.5-6.5 4.2 0 7 2 7.5 6.5zM12 10.5c3.6 0 6-2 6.6-5.8-3.8.1-6.2 2-6.6 5.8zM12 17c3.2 0 5.4-1.6 6-4.6-3.3 0-5.5 1.6-6 4.6z"/>',
+    cult: '<path d="M12 2c2.4 3 2.6 5.2.9 6.8-.5.5-1.3.5-1.8 0C9.4 7.2 9.6 5 12 2z"/><path d="M8.5 10h7v10h-7z"/><path d="M5 20h14v2H5z"/>',
+    vendor: '<path d="M12 3v17M5 7h14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 7l-3 7h6zM19 7l-3 7h6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M1.8 14.2c.6 1.8 1.8 2.6 3.2 2.6s2.6-.8 3.2-2.6zM15.8 14.2c.6 1.8 1.8 2.6 3.2 2.6s2.6-.8 3.2-2.6zM8 20h8v1.6H8z"/>',
+    merchant: '<circle cx="11" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 10.4a3.4 3.4 0 0 1 3-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M19 2l.9 2.1L22 5l-2.1.9L19 8l-.9-2.1L16 5l2.1-.9z"/>',
+    bench: '<path d="M4.5 9.5l5-5 3.2 3.2-1.4 1.4 1.4 1.4-2.1 2.1-1.4-1.4-1.6 1.6z"/><path d="M10.8 11.8l8.6 8.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M2 21h9v1.4H2z"/>'
+};
+const townGlyph = key => `<svg class="town-glyph" viewBox="0 0 24 24" aria-hidden="true">${TOWN_GLYPHS[key]}</svg>`;
+// Vendor / Mote Merchant / Crafting Bench as baked gold links; the Labyrinth header uses the same row.
+function serviceLinksHtml() {
+    return [["vendor", 'data-open-window="vendorModal"', "Vendor", "V"], ["merchant", 'data-open-window="merchantModal"', "Mote Merchant", "B"], ["bench", "data-open-bench", "Crafting Bench", "G"]]
+        .map(([key, open, name, hotkey]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkey}">${townGlyph(key)}${name}<kbd>${hotkey}</kbd></button>`).join("")
+}
+function townBarHtml() {
+    const top = Math.max(...Object.keys(townUpgrades).map(key => player.town[key])),
+        effects = {
+            blacksmith: `+${townUpgrades.blacksmith.damage} Physical Damage to attacks per rank`,
+            garden: `Regenerate ${formatNumber(townUpgrades.garden.regenPct * 100)}% of maximum Life and ${formatNumber(townUpgrades.garden.esRegenPct * 100)}% of maximum Energy Shield per second per rank, in combat`,
+            cult: `+${townUpgrades.cult.damage} Spell Damage and +${townUpgrades.cult.manaRegen} Mana regenerated per second per rank, in combat`
+        },
+        // What your ranks give you now, on the row's second line.
+        totals = {
+            blacksmith: rank => `+${formatNumber(townUpgrades.blacksmith.damage * rank)} Physical Damage, attacks`,
+            garden: rank => `${formatNumber(townUpgrades.garden.regenPct * 100 * rank)}% Life regen per second`,
+            cult: rank => `+${formatNumber(townUpgrades.cult.damage * rank)} Spell Damage`
+        },
+        upgrade = key => {
+            const rank = player.town[key], maxed = isUpgradeMaxed(key), cost = upgradeCost(key), poor = !maxed && player.gold < cost,
+                flash = !maxed && rank === top && upgradeRanksAffordable(key) > TOWN_FLASH_RANKS,
+                tip = `${effects[key]}. ${maxed ? "Max rank." : poor ? `Rank ${rank + 1} costs ${cost.toLocaleString()} gold: you need ${(cost - Math.floor(player.gold)).toLocaleString()} more.` : `Click to buy rank ${rank + 1} for ${cost.toLocaleString()} gold.`}`;
+            return `<button class="town-bar-upgrade${flash ? " flash" : ""}${maxed ? " maxed" : ""}" data-upgrade="${key}" ${maxed || poor ? "disabled" : ""} data-tip="${tip}">${townGlyph(key)}`
+                + `<span class="tu-text"><span class="tu-name">${townUpgrades[key].name} <b>${rank}</b><small>/${TOWN_RANK_CAP}</small></span><span class="tu-effect">${totals[key](rank)}</span></span>`
+                + (maxed ? `<span class="tu-cost">Max</span>` : `<span class="tu-cost">${cost.toLocaleString("en-US")}<i></i></span>`) + `</button>`
+        };
+    return `<div class="town-bar-group"><span class="tile-kicker">Tarefall</span>${townGoldHtml()}</div>`
+        + (townUpgradesHidden ? `<button class="town-upgrades-show" data-town-upgrades-toggle data-tip="Show Town Upgrades" aria-label="Show Town Upgrades"></button>`
+            : `<div class="town-bar-upgrades"><div class="town-upgrades-title">Town Upgrades<button class="town-upgrades-hide" data-town-upgrades-toggle data-tip="Hide" aria-label="Hide Town Upgrades"></button></div>${Object.keys(townUpgrades).map(upgrade).join("")}</div>`)
+        + `<div class="town-bar-group town-bar-services">${serviceLinksHtml()}</div>`
+}
+
+function renderExpedition() {
+    const labShown = expeditionShowsLabyrinth();
+    if (!el("labServices").childElementCount) el("labServices").innerHTML = serviceLinksHtml();
+    el("seeWorldMapButton").disabled = Boolean(player.mapRun);
+    el("seeWorldMapButton").dataset.tip = player.mapRun ? "Finish or abandon your map first" : "";
+    if (labShown) worldMapOpen = false;
+    const svg = el("worldMapSvg");
+    if (!svg.childElementCount) svg.innerHTML = worldMapBase();
+    const key = [player.zone, player.level, player.gateBosses.join(), company?.rank, settlementName(), rankRequirementMet(1), worldLandmarksShown().length].join();
+    if (key !== worldNodesKey) { worldNodesKey = key; el("worldNodes").innerHTML = worldNodesHtml(); worldLabelsFit = false }
+    el("townExpedition").classList.toggle("map-open", worldMapOpen);
+    el("worldMapBackdrop").hidden = !worldMapOpen;
+    if (labShown) worldCard = null;
+    const inZones = player.expeditionMode !== "labyrinth", stripZone = inZones ? (worldCard && worldCard !== "training" ? worldCard : player.zone) : null,
+        cardShown = worldCard && (!inZones || worldCard === "training"); // in Zones a clicked zone fills the strip instead of a card
+    setHtml("worldZoneStrip", stripZone ? worldZoneStripHtml(stripZone) : "");
+    el("worldZoneStrip").hidden = !stripZone;
+    setHtml("worldZoneCard", !cardShown ? "" : worldCard === "training" ? worldTrainingCardHtml() : worldZoneCardHtml(worldCard));
+    el("worldZoneCard").hidden = !cardShown;
+    applyWorldView()
+}
+
+function setWorldMapOpen(open) {
+    worldMapOpen = open;
+    if (open) el("townExpedition").style.setProperty("--map-top", `${Math.max(16, layoutRect(el("game").querySelector(".hero-bar")).bottom + 8)}px`);
+    renderAll();
+    applyWorldView() // again once the map is on screen: opened from the Labyrinth, it was still hidden above
+}
+
+// Fits the viewBox to the box: zoom 1 shows the whole map; the home view (until you pan or zoom) frames WORLD_HOME.
+function applyWorldView() {
+    const svg = el("worldMapSvg"), box = svg.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    if (!worldLabelsFit) fitWorldLabels();
+    const { width, height } = WORLD_MAP;
+    if (worldView.home) worldView = { x: WORLD_HOME.x, y: WORLD_HOME.y, home: true,
+        zoom: clamp(Math.min(box.width / WORLD_HOME.width, box.height / WORLD_HOME.height) / Math.min(box.width / width, box.height / height), ...WORLD_ZOOM) };
+    const scale = Math.min(box.width / width, box.height / height) * worldView.zoom, w = box.width / scale, h = box.height / scale;
+    worldView.x = clamp(worldView.x, Math.min(w / 2, width / 2), Math.max(width - w / 2, width / 2));
+    worldView.y = clamp(worldView.y, Math.min(h / 2, height / 2), Math.max(height - h / 2, height / 2));
+    svg.setAttribute("viewBox", `${Math.round(worldView.x - w / 2)} ${Math.round(worldView.y - h / 2)} ${Math.round(w)} ${Math.round(h)}`)
+}
+
+// Map units per screen pixel at the current zoom.
+function worldUnitsPerPixel() {
+    const box = el("worldMapSvg").getBoundingClientRect();
+    return 1 / (Math.min(box.width / WORLD_MAP.width, box.height / WORLD_MAP.height) * worldView.zoom)
+}
+
+// Each label's box takes the width of its longest line (measured once the map is on screen).
+function fitWorldLabels() {
+    el("worldNodes").querySelectorAll(".wm-node:not(.wm-far, .wm-gate)").forEach(node => {
+        const plate = node.querySelector(".wm-plate"), texts = [...node.querySelectorAll("text")],
+            width = Math.max(...texts.map(text => text.getComputedTextLength())) + 70;
+        plate.setAttribute("x", Number(texts[0].getAttribute("x")) - width / 2);
+        plate.setAttribute("width", width)
+    });
+    worldLabelsFit = true
+}
+
+function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))) }
+
+// Describes one passive stat, e.g. formatPassiveStat("lifePct", .04) → "+4% Maximum Life".
+function formatPassiveStat(stat, value) {
+    const def = passiveStatLabels[stat];
+    if (!def) return `${value > 0 ? "+" : ""}${formatNumber(value)} ${stat}`;
+    if (def.kind === "flag") return def.label;
+    const shown = def.kind === "pct" ? value * 100 : value;
+    return def.label.replace("{v}", `${shown >= 0 ? "+" : "−"}${formatNumber(Math.abs(shown))}`).replace("{u}", formatNumber(Math.abs(shown)))
+}
+
+function describePassiveStats(stats, rank = 1) {
+    return Object.entries(stats).map(([stat, value]) => formatPassiveStat(stat, value * rank))
+}
+
+// A web node's name: Notables, Keystones and the Heart have titles; small nodes are named after their stat.
+function passiveNodeTitle(node) { return node.title || formatPassiveStat(...Object.entries(node.stats)[0]) }
+
+// held → allocated (or the Heart); available → touches what you hold and can be taken now;
+// reachable → touches what you hold, but no points or the Keystone limit; locked → not connected yet.
+function passiveNodeState(key) {
+    if (key === getClassTree().heart || getPassiveRank(key)) return "held";
+    if (canAllocatePassive(key)) return "available";
+    return nodeRequirementsMet(key) ? "reachable" : "locked"
+}
+
+// What a change to your allocation does for your build: DPS and Effective Life with `apply` done, against
+// with it undone (falls back to regen / mana / Energy Shield). `adding`: apply is the gain (else it's the loss).
+function allocationImpact(apply, undo, adding = true) {
+    const snapshot = () => ({ dps: getDpsEstimate(), ehp: getEffectiveHp(), regen: getLifeRegen(), mana: getManaRegen(), es: getMaxEs() }),
+        current = snapshot();
+    apply();
+    invalidateStats();
+    const changed = snapshot();
+    undo();
+    invalidateStats();
+    const [without, withIt] = adding ? [current, changed] : [changed, current],
+        percent = (a, b) => a > 0 ? (b - a) / a * 100 : (b > 0 ? 100 : 0),
+        dps = percent(without.dps, withIt.dps),
+        ehp = percent(without.ehp, withIt.ehp),
+        parts = [],
+        add = (value, text) => parts.push({ text: `${value > 0 ? "+" : ""}${text}`, good: value > 0 });
+    if (Math.abs(dps) >= .1) add(dps, `${dps.toFixed(1)}% DPS`);
+    if (Math.abs(ehp) >= .1) add(ehp, `${ehp.toFixed(1)}% Effective Life`);
+    if (!parts.length) {
+        const regen = withIt.regen - without.regen, mana = withIt.mana - without.mana, es = withIt.es - without.es;
+        if (Math.abs(regen) >= .1) add(regen, `${regen.toFixed(1)} Life Regen/s`);
+        if (Math.abs(mana) >= .1) add(mana, `${mana.toFixed(1)} Mana Regen/s`);
+        if (Math.abs(es) >= 1) add(es, `${Math.round(es)} Energy Shield`)
+    }
+    return { text: parts.length ? parts.map(part => part.text).join(" · ") : "no effect on your current build", parts, gain: adding ? Math.max(dps, ehp) : 0, label: dps >= ehp ? "DPS" : "Life" }
+}
+
+// What taking the path to a web node (or, for a node you hold, losing it) does for your build.
+function webNodeImpact(key) {
+    if (getPassiveRank(key)) return { ...allocationImpact(() => delete player.passives[key], () => player.passives[key] = 1, false), held: true };
+    const path = passivePath(key) || [];
+    return allocationImpact(() => path.forEach(step => player.passives[step] = 1), () => path.forEach(step => delete player.passives[step]))
+}
+
+// The passive web is drawn by PixiJS (js/web-pixi.js) in the page: drag to pan, wheel or +/− to zoom, Reset for the home view (the Heart).
+// Maximize lifts it over the screen below the hero bar, keeping the same view. webView is the view:
+// its centre (x, y) in web units and its zoom, where 1 fits the whole web in the box. webHover is the node
+// under the pointer: its path is lit and the hover card describes it.
+const WEB_ZOOM = [1, 4],
+    WEB_READABLE = .8, // screen pixels per web unit a search jump zooms in to, at least
+    WEB_HOME_HEIGHT = 720, // web units the home view shows from top to bottom, centred on the Heart
+    WEB_NODE_SIZE = { heart: 30, keystone: 24, notable: 18, minor: 11 },
+    WEB_LABEL_SIZE = { notable: 18, keystone: 22 };
+let webView = { x: 0, y: 0, zoom: 1, home: true },
+    webOpen = false,
+    webHover = null;
+
+// Node colours follow the game's stat colours: a node takes the colour of its first stat (Fire, Cold and
+// Lightning together count as Elemental). Region glows use the same colours.
+const WEB_FAMILY_COLOURS = {
+    physical: "#d8cfc6", fire: "var(--c-fire)", cold: "var(--c-cold)", lightning: "var(--c-lightning)", chaos: "var(--c-chaos)",
+    elemental: "var(--c-elemental)", spell: "var(--c-int)", crit: "#ffd372", speed: "var(--c-dex)", life: "var(--c-life)",
+    mana: "var(--c-mana)", es: "var(--c-es)", armour: "var(--c-armour)", evasion: "var(--c-evasion)",
+    str: "var(--c-str)", dex: "var(--c-dex)", int: "var(--c-int)"
+};
+const WEB_STAT_FAMILY = Object.fromEntries(Object.entries({
+    physical: ["physical", "damage", "twoHandDamage", "oneHandDamage", "bowDamage", "executeDamage", "lowLifeDamage"],
+    fire: ["fire"], cold: ["cold"], lightning: ["lightning"], chaos: ["chaos", "chaosAsRandom", "chaosRes"],
+    elemental: ["elemental", "elementalRes", "maxRes"], spell: ["spell", "spellDamage", "castSpeed", "doubleCast"],
+    crit: ["crit", "spellCrit", "critMulti"], speed: ["attackSpeed", "dualWieldSpeed", "dualWield", "doubleStrike"],
+    life: ["life", "lifePct", "regen", "regenPct", "leech", "leechIncreased", "lifeOnKillPct"],
+    mana: ["mana", "manaPct", "manaRegen", "manaOnKillPct", "manaShield", "manaCostReduction"],
+    es: ["energyShield", "energyShieldPct", "esLeech"],
+    armour: ["armour", "armourPct", "block", "damageReduction", "armourVsElemental", "blockToArmour"],
+    evasion: ["evasion", "evasionPct"], str: ["str"], dex: ["dex"], int: ["int"]
+}).flatMap(([family, stats]) => stats.map(stat => [stat, family])));
+
+function webNodeFamily(node) {
+    const stats = Object.keys(node.stats).filter(stat => node.stats[stat] > 0);
+    if (["fire", "cold", "lightning"].filter(stat => stats.includes(stat)).length > 1) return "elemental";
+    return stats.map(stat => WEB_STAT_FAMILY[stat]).find(Boolean) || ""
+}
+
+// Where every Notable and Keystone name and each region's title sits, worked out once per class. A region's
+// title goes past its Keystone. Each name tries 24 directions around its node at three distances and keeps the
+// one that covers no node, link or other name, preferring the sides across its region's line. Text widths are
+// estimated, so the layout is the same on every screen.
+const webLayouts = {};
+function webLayout(tree = getClassTree()) { return webLayouts[tree.heart] ||= layoutWeb(tree) }
+function layoutWeb(tree) {
+    const nodes = Object.values(tree.nodes),
+        edges = Object.entries(tree.adjacent).flatMap(([a, list]) => list.filter(b => a < b).map(b => [tree.nodes[a], tree.nodes[b]])),
+        boxes = [],
+        labels = {},
+        pad = 5,
+        width = (text, size, bold) => text.length * size * (bold ? .6 : .55),
+        unit = (x, y) => { const length = Math.hypot(x, y) || 1; return { x: x / length, y: y / length } };
+    const hitsNode = (box, node) => Math.hypot(node.x - clamp(node.x, box.x0, box.x1), node.y - clamp(node.y, box.y0, box.y1)) < WEB_NODE_SIZE[node.kind] + pad;
+    const hitsEdge = (box, [a, b]) => { // Liang–Barsky: does the segment a→b cross the box?
+        let t0 = 0, t1 = 1;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        for (const [p, q] of [[-dx, a.x - box.x0], [dx, box.x1 - a.x], [-dy, a.y - box.y0], [dy, box.y1 - a.y]]) {
+            if (!p) { if (q < 0) return false; continue }
+            const t = q / p;
+            if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+            if (t0 > t1) return false
+        }
+        return true
+    };
+    const overlaps = (a, b) => a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
+    // A w×h box whose near edge sits d units from node in direction u.
+    const boxAt = (node, u, d, w, h) => {
+        const reach = Math.min(Math.abs(u.x) > 1e-6 ? w / 2 / Math.abs(u.x) : Infinity, Math.abs(u.y) > 1e-6 ? h / 2 / Math.abs(u.y) : Infinity),
+            cx = node.x + u.x * (d + reach), cy = node.y + u.y * (d + reach);
+        return { cx, cy, x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 }
+    };
+    const clashes = box => nodes.filter(node => hitsNode(box, node)).length + edges.filter(edge => hitsEdge(box, edge)).length + boxes.filter(other => overlaps(box, other)).length;
+    const titles = tree.regions.map(region => {
+        const keystone = tree.nodes[region.keys.at(-1)],
+            box = boxAt(keystone, unit(keystone.x, keystone.y), WEB_NODE_SIZE.keystone + 26, Math.max(width(region.title, 30, true), width(region.text, 16)), 58);
+        boxes.push(box);
+        return { title: region.title, text: region.text, x: Math.round(box.cx), y: Math.round(box.y0 + 26) }
+    });
+    const named = Object.entries(tree.nodes).filter(([, node]) => WEB_LABEL_SIZE[node.kind]).sort(([, a], [, b]) => (b.kind === "keystone") - (a.kind === "keystone"));
+    named.forEach(([key, node]) => {
+        const size = WEB_LABEL_SIZE[node.kind], w = width(passiveNodeTitle(node), size, node.kind === "keystone"), h = size * 1.15,
+            axis = unit(node.x, node.y);
+        let best = null;
+        [2, 18, 36].forEach(gap => {
+            const d = WEB_NODE_SIZE[node.kind] + pad + gap;
+            for (let i = 0; i < 24; i++) {
+                const u = { x: Math.cos(i * Math.PI / 12), y: Math.sin(i * Math.PI / 12) },
+                    box = boxAt(node, u, d, w, h),
+                    cost = 1000 * clashes(box) + 40 * Math.abs(u.x * axis.x + u.y * axis.y) + d;
+                if (!best || cost < best.cost) best = { ...box, cost }
+            }
+        });
+        boxes.push(best);
+        labels[key] = { x: Math.round(best.cx), y: Math.round(best.cy + size * .35), clash: best.cost >= 1000 }
+    });
+    const xs = [...nodes.map(node => node.x), ...boxes.flatMap(box => [box.x0, box.x1])],
+        ys = [...nodes.map(node => node.y), ...boxes.flatMap(box => [box.y0, box.y1])],
+        margin = 30,
+        bounds = { x: Math.min(...xs) - margin, y: Math.min(...ys) - margin };
+    bounds.width = Math.max(...xs) + margin - bounds.x;
+    bounds.height = Math.max(...ys) + margin - bounds.y;
+    return { labels, titles, bounds }
+}
+
+// The impact lines of a node tooltip: gains in green, losses in red.
+function impactHtml(impact, heading) {
+    const parts = impact.parts.length ? impact.parts.map(part => `<span class="${part.good ? "tip-gain" : "tip-loss"}">${escapeHtml(part.text)}</span>`).join(" · ") : `<span class="tiny">no effect on your current build</span>`;
+    return `<p class="tip-impact">${heading ? `<span class="tiny">${heading}:</span> ` : ""}${parts}</p>`
+}
+
+// The hover card of a web node: name, kind and region, what it does, its DPS / Life impact and what a click does.
+function webTipHtml(key) {
+    const tree = getClassTree(),
+        node = tree.nodes[key];
+    if (!node) return "";
+    const region = tree.regions.find(r => r.key === node.region),
+        kind = node.kind === "heart" ? "Start" : node.kind === "keystone" ? "Keystone" : node.kind === "notable" ? "Notable" : "Small node",
+        lines = Object.entries(node.stats).map(([stat, value]) => {
+            const level = passiveStatLevel(stat), dormant = player.level < level;
+            return `<li${dormant ? ` class="tip-dormant"` : ""}>${escapeHtml(formatPassiveStat(stat, value))}${level ? ` <span class="tiny">(${dormant ? "active from" : "from"} level ${level})</span>` : ""}</li>`
+        }).join(""),
+        head = `<h3 class="tip-title kind-${node.kind}">${escapeHtml(passiveNodeTitle(node))}</h3><span class="tiny">${kind}${region ? ` · ${escapeHtml(region.title)}` : node.kind !== "heart" ? " · Road" : ""}</span>${lines ? `<ul>${lines}</ul>` : ""}`;
+    if (node.kind === "heart") return head + `<p class="tiny">Every path starts here.</p>`;
+    const impact = webNodeImpact(key),
+        path = passivePath(key) || [],
+        reason = passiveBlockedReason(key),
+        refund = respecCostPerPoint();
+    if (impact.held) return head + impactHtml(impact, "It gives you") + `<p class="tiny">${canRefundPassive(key) ? `Allocated. Click or right-click to refund${refund ? ` (${refund} gold)` : ""}.` : "Allocated. Nodes further out depend on it."}</p>`;
+    return head + impactHtml(impact, path.length > 1 ? `Path of ${path.length} points` : "Taking it")
+        + `<p class="tiny">${reason ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${path.length > 1 ? `all ${path.length} points` : "it"}.`}</p>`
+}
+
+// Node hover card: appears WEB_TIP_DELAY ms after the pointer settles on a node, just below the pointer,
+// and follows it. Once one is showing, moving to the next node swaps the card at once (no second wait).
+const WEB_TIP_DELAY = 800,
+    WEB_TIP_WARM = 400; // ms after a card hides during which the next one shows at once
+let webTip = { key: null, timer: 0, shownAt: 0, hiddenAt: 0, x: 0, y: 0 };
+
+function webTipElement() {
+    let tip = document.getElementById("webTip");
+    if (!tip) {
+        tip = document.createElement("div");
+        tip.id = "webTip";
+        tip.className = "web-tip";
+        tip.setAttribute("role", "tooltip");
+        tip.hidden = true;
+        document.body.appendChild(tip)
+    }
+    return tip
+}
+
+// key: "web:<node>" or "brl:<node>". at: {x, y} in client pixels (the pointer, or under the node on touch).
+function scheduleWebTip(key, at, now = false) {
+    clearTimeout(webTip.timer);
+    Object.assign(webTip, { x: at.x, y: at.y });
+    webTip.key = key;
+    const warm = !webTipElement().hidden || performance.now() - webTip.hiddenAt < WEB_TIP_WARM;
+    if (now || warm) showWebTip();
+    else webTip.timer = setTimeout(showWebTip, WEB_TIP_DELAY)
+}
+
+function showWebTip() {
+    const tip = webTipElement(),
+        [kind, key] = (webTip.key || "").split(":"),
+        html = kind === "web" ? webTipHtml(key) : kind === "brl" ? brillianceTipHtml(key) : "";
+    if (!html) return hideWebTip();
+    tip.innerHTML = html;
+    tip.hidden = false;
+    placeWebTip()
+}
+
+// Below and slightly right of the pointer; flipped above it, or nudged left, when it would leave the window.
+function placeWebTip(at) {
+    const tip = webTipElement();
+    if (at) Object.assign(webTip, { x: at.x, y: at.y });
+    if (tip.hidden) return;
+    const gap = 18,
+        width = tip.offsetWidth,
+        height = tip.offsetHeight,
+        x = webTip.x / uiZoom, y = webTip.y / uiZoom, // webTip holds screen pixels
+        left = clamp(x + 8, 8, viewW() - width - 8),
+        top = y + gap + height > viewH() - 8 ? y - gap - height : y + gap;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${Math.max(8, top)}px`
+}
+
+function hideWebTip() {
+    clearTimeout(webTip.timer);
+    const tip = document.getElementById("webTip");
+    if (tip && !tip.hidden) { tip.hidden = true; webTip.hiddenAt = performance.now() }
+    webTip.key = null
+}
+
+// Lights the path to a node.
+function setWebHover(key) {
+    if (key === webHover) return;
+    webHover = key;
+    drawWeb()
+}
+
+function renderPassiveTree() {
+    if (!player) return;
+    const available = getPassivePointsAvailable(),
+        spent = getPassivePointsSpent(),
+        refundCost = respecCostPerPoint(),
+        keystones = keystoneCount(player.passives);
+    el("passiveSummary").innerHTML = `<b>${available}</b> point${available === 1 ? "" : "s"} available · ${spent} / ${getTotalPassivePoints()} spent · ${keystones} / ${keystoneLimit()} Keystone${keystoneLimit() === 1 ? "" : "s"}${keystoneLimit() < MAX_KEYSTONES ? ` (next at level ${KEYSTONE_LEVELS[keystoneLimit()]})` : ""} · Refunds ${refundCost ? `cost ${refundCost} gold per point` : "are free until level 10"}${brillianceOpen() ? ` · <b class="brilliance-count">${getBrillianceMotesAvailable()}</b> Brilliance Mote${getBrillianceMotesAvailable() === 1 ? "" : "s"}` : ""}`;
+    el("resetPassivesButton").disabled = !spent || player.gold < spent * refundCost;
+    el("resetPassivesButton").textContent = spent && refundCost ? `Reset Tree (${(spent * refundCost).toLocaleString()}g)` : "Reset Tree";
+    // The web's frame is built once; PixiJS draws the web into its canvas (or a notice shows, without WebGL).
+    if (!el("webFrame")) el("passiveTree").innerHTML = `<div id="passiveTop"></div><div id="webFrame" class="web-frame">${pixiSupported() ? "" : PIXI_NO_WEBGL}<div id="webControls" class="web-zoom"></div></div><div id="passiveBottom"></div>`;
+    if (pixiSupported()) {
+        const stage = webStage();
+        if (!stage.canvas.isConnected) { stage.canvas.setAttribute("role", "img"); stage.canvas.setAttribute("aria-label", "Passive web"); el("webFrame").prepend(stage.canvas) }
+    }
+
+    const bonuses = Object.entries(getPassiveStats()).filter(([stat, value]) => value && passiveStatLabels[stat]).map(([stat, value]) => `<li>${escapeHtml(formatPassiveStat(stat, value))}</li>`).join("");
+    setHtml("passiveTop", renderMilestones() + `${treeNotice ? `<p class="tree-notice" role="status">${escapeHtml(treeNotice)}</p>` : ""}`
+        + ``);
+    setHtml("webControls", `<button type="button" data-web-zoom="in" aria-label="Zoom in">+</button><button type="button" data-web-zoom="out" aria-label="Zoom out">−</button><button type="button" data-web-zoom="reset" data-tip="Back to the home view, centred on the Heart">Centre</button>`
+        + (webOpen ? `<button type="button" data-web-zoom="close">Minimize</button>` : `<button type="button" data-web-zoom="open">Maximize</button>`));
+    setHtml("passiveBottom", renderBrillianceRow()
+        + `<details class="tree-bonuses"><summary>Total bonuses from your passive tree</summary>${bonuses ? `<ul>${bonuses}</ul>` : `<p class="tiny">No points allocated yet.</p>`}</details>`);
+    el("passiveView").querySelector(".content-panel").classList.toggle("web-open", webOpen);
+    el("passiveBackdrop").hidden = !webOpen;
+    drawWeb();
+    drawBrilliance();
+    applyPassiveSearch();
+    applyWebView();
+    if (webTip.key && !webTipElement().hidden) showWebTip()
+}
+
+// Screen pixels per web unit when the whole web fits the box (zoom 1).
+function webFitScale() {
+    const box = el("passiveTree").querySelector(".web-svg")?.getBoundingClientRect(), bounds = webLayout().bounds;
+    return box?.width && box.height ? Math.min(box.width / bounds.width, box.height / bounds.height) : 0
+}
+const webUnitsPerPixel = () => 1 / (webFitScale() * webView.zoom);
+
+// Fits the view to the box: the home view is centred on the Heart; otherwise it pans and zooms inside the web's bounds.
+function applyWebView() {
+    const canvas = el("passiveTree").querySelector(".web-svg"), fit = webFitScale();
+    if (!fit) return;
+    const box = canvas.getBoundingClientRect(), bounds = webLayout().bounds;
+    if (webView.home) webView = { x: 0, y: 0, zoom: webHomeZoom(box, fit), home: true };
+    else {
+        webView.zoom = clamp(webView.zoom, ...WEB_ZOOM);
+        const w = box.width / (fit * webView.zoom), h = box.height / (fit * webView.zoom),
+            middle = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        webView.x = clamp(webView.x, Math.min(bounds.x + w / 2, middle.x), Math.max(bounds.x + bounds.width - w / 2, middle.x));
+        webView.y = clamp(webView.y, Math.min(bounds.y + h / 2, middle.y), Math.max(bounds.y + bounds.height - h / 2, middle.y))
+    }
+    placeWeb(webView.x, webView.y, fit * webView.zoom)
+}
+
+// The home view shows about WEB_HOME_HEIGHT web units, centred on the Heart (a tall frame, like Maximize, keeps the
+// same scale and so shows more, not less). It eases out a little (at most 30%) until no region title is cut by the
+// frame's edge: each title is either fully in view or fully out.
+function webHomeZoom(box, fit) {
+    const base = Math.min(box.height, box.width / 3) / WEB_HOME_HEIGHT / fit, titles = webLayout().titles || [];
+    for (let step = 0; step <= 15; step++) {
+        const zoom = base * (1 - step * .02), halfW = box.width / (fit * zoom) / 2, halfH = box.height / (fit * zoom) / 2,
+            cut = titles.some(t => {
+                const w = Math.max(t.title.length * 17, (t.text || "").length * 8) / 2, x0 = t.x - w, x1 = t.x + w, y0 = t.y - 26, y1 = t.y + 36;
+                const inX = x1 > -halfW && x0 < halfW, inY = y1 > -halfH && y0 < halfH;
+                return inX && inY && (x0 < -halfW || x1 > halfW || y0 < -halfH || y1 > halfH)
+            });
+        if (!cut) return zoom
+    }
+    return base
+}
+
+// Moves or zooms the web without rebuilding it ({ home: true } returns to the home view).
+function setWebView(view) {
+    webView = { ...webView, home: false, ...view };
+    applyWebView()
+}
+
+// Maximizes the web over the page (or puts it back), keeping the same view.
+function setWebOpen(open) {
+    webOpen = open;
+    hideWebTip();
+    if (open) el("passiveView").querySelector(".content-panel").style.setProperty("--web-top", `${Math.max(16, layoutRect(el("game").querySelector(".hero-bar")).bottom + 8)}px`);
+    renderPassiveTree()
+}
+
+// Passive search: outlines every web and Brilliance node whose name or text contains the query (any case).
+// Returns the matches, name matches first. Runs again after every re-render so the outline stays put.
+let passiveSearchFlash = null, // { key, at }: the node last jumped to (it flashes, js/web-pixi.js)
+    passiveSearchHits = new Set();
+const PASSIVE_SEARCH_FLASH_MS = 1500;
+function passiveSearchEntries() {
+    const web = Object.entries(getClassTree().nodes).filter(([, node]) => node.kind !== "heart").map(([key, node]) => {
+        const title = passiveNodeTitle(node);
+        return { key, title, text: `${title} ${describePassiveStats(node.stats).join(" ")}` }
+    });
+    if (!brillianceOpen() || !player.brilliancePath) return web;
+    return web.concat(Object.values(getBrillianceNodes()).filter(node => node.pathKey === player.brilliancePath).map(node => ({
+        key: node.key,
+        title: node.kind === "path" ? `${node.title} (path)` : node.title,
+        text: `${node.title} ${node.kind === "end" ? `${brillianceText(node)} ${brillianceText(node, "downside")}` : brillianceStatsText(node)}`
+    })))
+}
+function applyPassiveSearch() {
+    const query = el("passiveSearch").value.trim().toLowerCase(),
+        matches = query ? passiveSearchEntries().filter(entry => entry.text.toLowerCase().includes(query)).map(entry => ({ key: entry.key, title: entry.title, named: entry.title.toLowerCase().includes(query) })) : [],
+        hits = new Set(matches.map(match => match.key));
+    if (hits.size !== passiveSearchHits.size || matches.some(match => !passiveSearchHits.has(match.key))) {
+        passiveSearchHits = hits;
+        drawWeb();
+        drawBrilliance()
+    }
+    return matches.sort((a, b) => b.named - a.named)
+}
+function showPassiveSearchList(matches) {
+    el("passiveSearchList").innerHTML = matches.length
+        ? matches.map(match => `<li><button type="button" data-search-node="${match.key}">${escapeHtml(match.title)}</button></li>`).join("")
+        : `<li class="tiny">No nodes found</li>`;
+    el("passiveSearchList").hidden = false
+}
+// Centres the web on a node, zoomed in enough to read (or scrolls to a Brilliance node), and flashes it.
+function jumpToPassiveNode(key) {
+    const node = getClassTree().nodes[key], fit = webFitScale();
+    if (!node && !getBrillianceNodes()[key]) return;
+    passiveSearchFlash = { key, at: Date.now() };
+    applyPassiveSearch();
+    if (node) setWebView({ x: node.x, y: node.y, zoom: Math.max(webView.zoom, fit ? WEB_READABLE / fit : 1) });
+    else el("passiveTree").querySelector(".brilliance-stage")?.scrollIntoView({ behavior: "smooth", block: "center" })
+}
+
+// Milestones bar: fills with your level; a node every MILESTONE_EVERY levels lights up once reached.
+function renderMilestones() {
+    if (infiniteUnlocked()) return renderInfiniteBar();
+    const count = getMilestones(),
+        bonus = Math.round(milestoneBonus() * 100),
+        each = Math.round(MILESTONE_BONUS * 100),
+        progress = player.level >= MAX_LEVEL ? 1 : (player.level + player.xp / Math.max(1, player.xpNext)) / MAX_LEVEL,
+        nodes = Array.from({ length: Math.floor(MAX_LEVEL / MILESTONE_EVERY) }, (_, i) => {
+            const level = (i + 1) * MILESTONE_EVERY,
+                tip = `Level ${level} Milestone${player.level >= level ? " (reached)" : ""}: +${each}% increased maximum Life and Energy Shield, +${each}% increased Damage, +${MILESTONE_POINTS} passive points`;
+            return `<span class="milestone-node${player.level >= level ? " reached" : ""}" style="left:${level / MAX_LEVEL * 100}%" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${level}</span>`
+        }).join("");
+    return `<div class="milestones"><div class="milestone-head"><b>Milestones</b><span class="tiny">${count ? `+${bonus}% increased maximum Life, Energy Shield and Damage · +${count * MILESTONE_POINTS} passive points` : `First Milestone at level ${MILESTONE_EVERY}`}</span></div>`
+        + `<div class="milestone-track"><div class="milestone-fill" style="width:${Math.min(100, progress * 100).toFixed(1)}%"></div>${nodes}</div></div>`
+}
+
+// After the Tier 10 boss the Milestones bar becomes the Infinite Tier bar: progress to the next rank.
+function renderInfiniteBar() {
+    const rank = getInfiniteRank(),
+        into = player.infiniteKills % INFINITE_KILLS_PER_RANK,
+        tip = `Each rank: +${Math.round(INFINITE_RANK_MORE * 100)}% more Life, Energy Shield, Armour, Evasion and Damage, and +${INFINITE_RANK_YIELD}% Item Quantity and Rarity in Infinite maps. Every ${INFINITE_REWARD_EVERY} ranks: a reward. Infinite monsters scale too, but slower.`;
+    return `<div class="milestones" data-tip="${escapeHtml(tip)}"><div class="milestone-head"><b>Infinite Tier · Rank ${rank}</b><span class="tiny">×${formatNumber(infiniteMore())} more Life, Energy Shield, Armour, Evasion and Damage · +${INFINITE_RANK_YIELD * rank}% Quantity and Rarity in Infinite maps · ${(INFINITE_KILLS_PER_RANK - into).toLocaleString()} packs to rank ${rank + 1} · Next reward at rank ${(Math.floor(rank / INFINITE_REWARD_EVERY) + 1) * INFINITE_REWARD_EVERY} · Level Milestones +${Math.round(milestoneBonus() * 100)}%</span></div>`
+        + `<div class="milestone-track"><div class="milestone-fill" style="width:${(into / INFINITE_KILLS_PER_RANK * 100).toFixed(1)}%"></div></div></div>`
+}
+
+// A Brilliance end node's text (or downside) with its numbers filled in.
+function brillianceText(node, field = "text") { return (node[field] || "").replace(/\{(\w+)\}/g, (_, name) => node.values?.[name]?.join("/") ?? name) }
+
+// A home or pathing node's small stats, e.g. "+3% Attack Speed, 0.2% of hit damage leeched as Life".
+const brillianceStatsText = node => describePassiveStats(node.stats || {}).join(", ");
+
+// Stackers: the live bonus a soft-scaling end node gives (or would give) your character now.
+function brillianceStackerText(node) {
+    if (!node.stacker) return "";
+    const stat = brillianceStackerStat(node.stacker),
+        bonus = node.values.k[0] / 100 * Math.sqrt(Math.max(0, stat) / node.values.unit[0]);
+    return `With your current ${formatBig(Math.round(stat))}: ${Math.round(bonus * 100)}% more.`
+}
+
+// One Path's tree, drawn by PixiJS (js/web-pixi.js): your Path live under the web (own), or a still preview in the Path picker.
+function renderBrillianceTree(pathKey, own) {
+    if (!pixiSupported()) return PIXI_NO_WEBGL;
+    const label = `aria-label="Path of the ${escapeHtml(getBrilliancePath(player.classKey, pathKey).title)}" style="aspect-ratio:${brillianceAspect(pathKey)}"`;
+    return own ? `<div class="brilliance-stage" role="img" ${label}></div>` : `<canvas class="brl-preview" data-path="${pathKey}" role="img" ${label}></canvas>`
+}
+
+// What taking a Brilliance node (and the nodes before it) or losing it (and the nodes beyond it) does for your build.
+function brillianceImpact(key) {
+    const nodes = getBrillianceNodes();
+    if (brillianceRank(key)) {
+        const branch = brillianceBranch(key), saved = { ...player.brilliance };
+        return { ...allocationImpact(() => branch.forEach(step => delete player.brilliance[step]), () => player.brilliance = saved, false), held: true, count: branch.length }
+    }
+    const steps = [];
+    for (let step = key; step && !brillianceRank(step); step = nodes[step].after) steps.push(step);
+    return { ...allocationImpact(() => steps.forEach(step => player.brilliance[step] = 1), () => steps.forEach(step => delete player.brilliance[step])), count: steps.length }
+}
+
+// The hover card of a Brilliance node (`own`: on your chosen Path, so it shows the impact and what a click does).
+function brillianceTipHtml(key) {
+    const node = getBrillianceNodes()[key];
+    if (!node) return "";
+    const path = getBrilliancePath(player.classKey, node.pathKey),
+        own = player.brilliancePath === node.pathKey,
+        kind = node.kind === "home" ? "Home node · take it first" : node.kind === "end" ? `End node · ${escapeHtml(node.title)} avenue` : `Pathing node · ${escapeHtml(node.title)} avenue`,
+        body = node.kind === "end"
+            ? `<p class="tip-text">${escapeHtml(brillianceText(node))}</p><p class="tip-loss">${escapeHtml(brillianceText(node, "downside"))}</p>${node.stacker ? `<p class="tiny">${escapeHtml(brillianceStackerText(node))}</p>` : ""}`
+            : `<ul>${describePassiveStats(node.stats).map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+        head = `<h3 class="tip-title kind-${node.kind === "end" ? "keystone" : "notable"}">${escapeHtml(node.kind === "home" ? `Path of the ${path.title}` : node.title)}</h3><span class="tiny">${kind}</span>${body}`;
+    if (!own) return head + `<p class="tiny">${player.brilliancePath ? "Another Path's node." : "Preview: choose this Path to take its nodes."}</p>`;
+    const held = brillianceRank(key) > 0,
+        reason = held ? "" : brillianceBlockedReason(key),
+        impact = brillianceOpen() ? brillianceImpact(key) : null,
+        refund = respecCostPerPoint();
+    if (held) return head + (impact ? impactHtml(impact, impact.count > 1 ? `It and the ${impact.count - 1} node${impact.count === 2 ? "" : "s"} beyond it give you` : "It gives you") : "") + `<p class="tiny">Allocated. Click or right-click to refund${impact?.count > 1 ? ` it and the nodes beyond it` : ""}${refund ? ` (${formatBig(refund * (impact?.count || 1))} gold)` : ""}.</p>`;
+    const blocked = reason && !reason.startsWith("Path to it first");
+    return head + (impact ? impactHtml(impact, impact.count > 1 ? `Path of ${impact.count} Motes` : "Taking it") : "")
+        + `<p class="tiny">${blocked ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${impact?.count > 1 ? `all ${impact.count} nodes` : "it"} (one Brilliance Mote each).`}</p>`
+}
+
+// The Brilliance section under the web: locked until the first Labyrinth boss, then a Path choice, then your Path's tree.
+function renderBrillianceRow() {
+    const open = brillianceOpen(),
+        path = getBrilliancePath(),
+        motes = getBrillianceMotes(),
+        free = getBrillianceMotesAvailable(),
+        status = !open ? "Opens with your first Labyrinth boss kill" : `${free} Mote${free === 1 ? "" : "s"} unspent · ${motes} / ${MAX_MAP_TIER} earned from Labyrinth bosses`;
+    let body;
+    if (!open) body = `<p class="tiny brilliance-rules">Defeat a Labyrinth boss to open Brilliance and choose one of your class's three Paths.</p>`;
+    else if (!path) body = `<p class="tiny brilliance-rules">Choosing is free; changing later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.</p><div class="brilliance-actions"><button type="button" data-path-picker>Choose your Path</button></div>`;
+    else body = `<p class="tiny brilliance-rules">Each node costs one Brilliance Mote, earned from each first Labyrinth boss kill.</p>`
+        + renderBrillianceTree(path.key, true)
+        + `<div class="brilliance-actions"><button type="button" data-path-picker>View other Paths</button></div>`;
+    return `<section class="brilliance${open ? "" : " locked"}"><header class="tier-head"><h3>✦ Brilliance${path ? ` · Path of the ${escapeHtml(path.title)}` : ""}</h3><span class="tiny">${status}</span></header>${body}</section>`
+}
+
+// The Path picker: all three Paths side by side with hoverable trees (like PoE's Ascendancy choice).
+function openPathPicker(unlocked) {
+    if (!player || !brillianceOpen()) return;
+    el("pathPickerTitle").textContent = unlocked === true ? "Brilliance Tree Unlocked! Select Path?" : "Paths of Brilliance";
+    el("pathPickerText").textContent = player.brilliancePath ? `You walk the Path of the ${getBrilliancePath().title}. Changing it costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold and refunds every Brilliance Mote.` : `Hover the nodes to see what each Path offers. Choosing is free, but changing your Path later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.`;
+    el("pathPickerList").innerHTML = brilliancePaths[player.classKey].map(path => {
+        const current = player.brilliancePath === path.key;
+        return `<article class="path-card${current ? " current" : ""}"><h3>Path of the ${escapeHtml(path.title)}</h3><p class="tiny">${escapeHtml(path.text)}</p>${renderBrillianceTree(path.key, false)}`
+            + `<button type="button" data-path-choose="${path.key}"${current ? " disabled" : ""}>${current ? "Your Path" : player.brilliancePath ? `Change to the ${escapeHtml(path.title)} (${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold)` : `Choose Path of the ${escapeHtml(path.title)}`}</button></article>`
+    }).join("");
+    el("pathPickerModal").hidden = false;
+    if (pixiSupported()) drawBrilliancePreviews()
+}
+
+function closePathPicker() {
+    el("pathPickerModal").hidden = true;
+    hideWebTip()
+}
+
+// Shows the "keep or discard" modal for the first queued item, or hides it when the queue is empty.
+function updateLootModal() {
+    const incoming = lootQueue[0];
+    el("fullInventoryModal").hidden = !incoming;
+    if (!incoming) return;
+    const waiting = lootQueue.length - 1;
+    el("pendingItem").innerHTML = `<strong>Incoming ${incoming.rarity}: ${escapeHtml(incoming.name)}</strong><br><span class="tiny">${[...formatBaseMods(incoming), ...modsBySide(incoming.mods).map(({ mod }) => formatMod(mod))].join(" · ")}</span>${uniqueEffectHtml(incoming)}${waiting ? `<br><span class="tiny">${waiting} more item${waiting === 1 ? "" : "s"} waiting after this one.</span>` : ""}`;
+    // Worn and locked items are never offered (as with bulk sells); a tile is discarded on its second click.
+    const discardable = sellablePackItems();
+    el("fullInventoryList").innerHTML = discardable.length ?
+        discardable.map(item => `<div class="bench-tile roamer-tile discard-tile${armedButton === `discard:${item.id}` ? " armed" : ""}" data-discard-existing="${item.id}">${renderItemTile(item, true).replace(` draggable="true"`, "")}</div>`).join("") :
+        `<p class="discard-none">Everything you carry is locked. Unlock an item in your Inventory, or discard the incoming one.</p>`
+}
+
+// A skill pick's estimate line; other skills show how their pack damage compares with your current skill's.
+function skillPreviewText(key) {
+    const preview = skillPreview(key);
+    if (!preview) return "";
+    const current = skillPreview(player.skill),
+        change = key !== player.skill && current?.pack ? Math.round((preview.pack / current.pack - 1) * 100) : null,
+        delta = change === null ? "" : ` <b class="${change > 0 ? "up" : change < 0 ? "down" : "same"}">${change > 0 ? "+" : ""}${change}%</b>`;
+    return `<span class="skill-est" data-tip="Estimated with your current gear and passives. Packs average ${(PACK_MIN + PACK_MAX) / 2} monsters; Area and Chain skills also hit the others.">≈ ${preview.dps.toLocaleString()} DPS single target · ${preview.pack.toLocaleString()} vs a pack${delta}</span>`
+}
+
+function renderSkillTraining() {
+    const cost = skillSwapCost(),
+        costText = cost ? `${cost.toLocaleString()} gold` : "free",
+        // A swap waiting for its confirm click (it would remove the Core Rune) keeps its skill picked.
+        picked = armedButton?.startsWith("skillSwap:") ? armedButton.slice(10) : player.skill,
+        core = player.runes.slots[0];
+    setHtml("townSkillTraining", `<article class="town-upgrade">${core ? `<p class="tiny rune-swap-warning">Changing skill removes your Core Rune (${escapeHtml(runeDef(core).name)}). The new skill offers its own Core Runes for free.</p>` : ""}<input type="hidden" id="townSkillSelect" value="${picked}"><div class="skill-picks">${skillsForClass(player.classKey).map(([key,skill])=>`<button class="skill-pick ${picked===key?"selected":""}" data-pick-skill="${key}" data-class="${skillClass(skill)}" data-tip="${escapeHtml(`${skill.description} ${skillTargetText(skill)}.`)}" ${player.skill!==key && !skillWeaponReady(key)?`aria-disabled="true"`:""}>${skill.name} <small>${skill.tags.join(", ")}${skillWeaponReady(key) ? "" : ` (needs ${skillWeaponLabel(skill)})`}</small>${skillPreviewText(key)}</button>`).join("")}</div><button id="townSkillSwapButton" style="width:100%;margin-top:10px" ${player.gold<cost||player.combatActive?"disabled":""}>${picked!==player.skill?`Confirm: change skill${cost?` for ${costText}`:""}${core?` and remove ${escapeHtml(runeDef(core).name)}`:""}`:`Change Skill (${costText}${cost&&player.gold<cost?", not enough gold":""})`}</button></article>`)
+}
+
+// Currency counts: 999 stays as is, 1,234 shows as 1.2k, 1,250,000 as 1.3m.
+function formatCount(value) {
+    if (value < 1000) return String(value);
+    if (value < 1e6) return `${Number((value / 1000).toFixed(value < 1e4 ? 1 : 0))}k`;
+    return `${Number((value / 1e6).toFixed(1))}m`
+}
+
+// Big combat numbers: up to 99,999 shown in full, then 452k, 1.23M, 4.5B.
+function formatBig(value) {
+    value = Math.floor(value);
+    if (Math.abs(value) < 1e5) return value.toLocaleString();
+    const [div, unit] = Math.abs(value) < 1e6 ? [1e3, "k"] : Math.abs(value) < 1e9 ? [1e6, "M"] : [1e9, "B"];
+    return `${Number((value / div).toPrecision(3))}${unit}`
+}
+
+// Seconds as "1h 5m" or "4m 12s" (company.js has its own formatDuration for milliseconds).
+function formatSeconds(seconds) {
+    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60);
+    return h ? `${h}h ${m}m` : `${m}m ${Math.floor(seconds % 60)}s`
+}
+
+function renderGlobalStats() {
+    const panel = el("globalStatsPanel");
+    if (panel.hidden) return;
+    const life = player.lifetime,
+        n = value => Math.round(value).toLocaleString(),
+        row = (label, value, cls = "") => `<div class="gstat-row ${cls}"><span>${label}</span><b>${value}</b></div>`,
+        section = (title, rows) => `<section><h4>${title}</h4>${rows.join("")}</section>`;
+    setHtml("globalStatsBody", [
+        section("Character", [row("Class", classTitle()), row("Level", player.level), row("Time in combat", formatSeconds(life.combatSeconds)), row("Created", new Date(life.createdAt).toLocaleDateString())]),
+        section("Combat", [row("Packs slain", n(life.kills)), row("Magic packs slain", n(life.magicKills)), row("Rare packs slain", n(life.rareKills)), row("Labyrinth bosses slain", n(life.bossKills)), row("Deaths", n(life.deaths)), row("Damage dealt", n(life.damageDealt)), row("Highest hit", n(life.highestHit)), row("Critical strikes", n(life.crits)), row("Damage taken", n(life.damageTaken)), row("Hits evaded", n(life.hitsEvaded)), row("Hits blocked", n(life.hitsBlocked))]),
+        section("Loot", [row("Items looted", n(life.itemsLooted)), row("Uniques found", n(life.uniquesFound)), row("Maps found", n(life.mapsFound)), row("Items sold", n(life.itemsSold)), row("Gold earned", n(life.goldEarned)), row("Gold spent", n(life.goldSpent)), row("Gold lost to death", n(life.goldLost))]),
+        section("Currency (found / used)", CURRENCY_KEYS.map(type => row(currencyNames[type], `${n(life.currencyFound[type])} / ${n(life.currencyUsed[type])}`, `cur-${type}`))),
+        section("Endless Labyrinth", [row("Maps completed", n(life.mapsCompleted)), row("Maps failed", n(life.mapsFailed)), row("Highest tier reached", player.level >= MAP_UNLOCK_LEVEL || life.mapsCompleted ? `Tier ${player.labyrinth.frontier}` : "—"), row("Bosses defeated", `${player.labyrinth.bossesDefeated.length} / ${MAX_MAP_TIER}`)])
+    ].join(""))
+}
+
+function renderAll() {
+    if (!player) return;
+    enforcePassiveBudget();
+    ["stashButton", "changeSkillButton"].forEach(id => {
+        el(id).disabled = player.combatActive;
+        el(id).dataset.tip = player.combatActive ? "Town only: use Return to Town / Pause" : ""
+    });
+    el("equippedSkillName").textContent = getSkillStats(player.skill).name;
+    renderPlayer();
+    renderDetailedStats();
+    renderEnemy();
+    renderExpeditionPanel();
+    renderInventory();
+    renderSkillTraining();
+    renderTown();
+    renderMapBanner();
+    renderLabyrinth();
+    renderGlobalStats();
+    renderHoard();
+    renderBench();
+    renderCustomFilter();
+    renderRuneWindow();
+    renderArmyStats();
+    renderCompany();
+    renderCodexButton();
+    renderCodex();
+    if (!el("passiveView").hidden) renderPassiveTree()
+}
