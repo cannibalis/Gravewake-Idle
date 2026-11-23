@@ -21,7 +21,7 @@ const BENCH_CRAFT_SCALE = [.90, .95],
 const benchModDemand = {
     fireRes: 0, coldRes: 0, lightningRes: 0, armour: 0, evasion: 0, str: 0, dex: 0, int: 0, mana: 0, manaRegen: 0, regen: 0,
     life: .2, chaosRes: .2, elementalRes: .4, energyShield: .4, block: .4, localDefencePct: .4,
-    fire: .6, cold: .6, lightning: .6, chaos: .6, crit: .6, castSpeed: .7, damage: .7, spellDamage: .7,
+    fire: .6, cold: .6, lightning: .6, chaos: .6, attackElemental: .6, crit: .6, castSpeed: .7, damage: .7, spellDamage: .7,
     speed: 1, physical: 1, localPhys: 1, localPhysPct: 1, localSpellPct: 1, spell: 1, critMulti: 1,
     physAsChaos: .4, physAsFire: .4, physAsCold: .4, physAsLightning: .4, chaosAsFire: .6, chaosAsCold: .6, chaosAsLightning: .6, chaosAsPhysical: .6
 };
@@ -698,38 +698,169 @@ function keepVitalsProportional(change) {
     player.es = Math.min(player.es, getMaxEs())
 }
 
-// Message shown inside the passive tree window.
-let treeNotice = "";
+// Tree errors (a blocked node, a refund that can't be made, not enough gold) show as a brief toast inside the
+// window they came from, so an open or maximized tree never hides them: the passive web, the Brilliance tree or
+// the Path picker. One toast at a time; a new one replaces it.
+const TREE_TOAST_MS = 3000,
+    TREE_TOAST_HOSTS = {
+        web: () => el("webFrame"),
+        brilliance: () => el("passiveTree")?.querySelector(".brilliance"),
+        path: () => el("pathPickerModal")?.querySelector(".modal-card")
+    };
+function showTreeNotice(text, where = "web") {
+    const host = TREE_TOAST_HOSTS[where]?.();
+    if (!host) return notice(text);
+    let lane = host.querySelector(":scope > .tree-toasts");
+    if (!lane) {
+        lane = document.createElement("div");
+        lane.className = "tree-toasts";
+        lane.setAttribute("aria-live", "polite");
+        host.append(lane)
+    }
+    const toast = document.createElement("div");
+    toast.className = "toast notice";
+    toast.innerHTML = `<small>${escapeHtml(text)}</small>`;
+    lane.replaceChildren(toast);
+    setTimeout(() => {
+        toast.classList.add("leaving");
+        toast.addEventListener("animationend", () => toast.remove())
+    }, TREE_TOAST_MS)
+}
 
-function showTreeNotice(text) {
-    treeNotice = text;
+// Pending changes (as in PoE): clicks on the tree change a draft of your passives, Mastery picks and Brilliance;
+// nothing reaches your character until Apply (under Passives Available, or Enter). Discard (Backspace), or leaving
+// the tree, drops the draft; Ctrl+click applies at once. The tree's drawing, cards and clicks run inside
+// withTreeDraft, which lends the draft to `player` for that moment, so every tree helper reads it while combat and
+// saves only ever see the applied tree. Respec mode lets a click on a node you hold mark it, and every node that
+// depends on it, for refund in the same draft; Apply pays the refunds' gold. The draft is never saved.
+let passiveRespecMode = false, treeDraft = null, treeDraftDepth = 0;
+const TREE_DRAFT_PARTS = ["passives", "masteries", "brilliance"];
+// The draft, dropped once it no longer sits on this character's applied tree (another character, a Reset,
+// a Path change or lost Player Level).
+function liveTreeDraft() {
+    if (treeDraft && !treeDraftDepth && (treeDraft.owner !== player || TREE_DRAFT_PARTS.some(part => treeDraft.base[part] !== player[part]))) treeDraft = null;
+    return treeDraft
+}
+// Runs `view` with the draft standing in for the applied tree (just runs it without a draft, or when already inside).
+function withTreeDraft(view) {
+    const draft = !treeDraftDepth && liveTreeDraft();
+    if (!draft) return view();
+    TREE_DRAFT_PARTS.forEach(part => player[part] = draft[part]);
+    treeDraftDepth++;
+    invalidateStats();
+    try { return view() }
+    finally {
+        treeDraftDepth--;
+        TREE_DRAFT_PARTS.forEach(part => { draft[part] = player[part]; player[part] = draft.base[part] });
+        invalidateStats()
+    }
+}
+// Makes one change to the draft (started on first use): `edit` runs inside it and returns true if it changed
+// something. A draft back where it started is dropped. Returns whether it changed.
+function editTreeDraft(edit) {
+    if (treeDraftDepth) return Boolean(edit());
+    if (!liveTreeDraft()) treeDraft = { owner: player, base: Object.fromEntries(TREE_DRAFT_PARTS.map(part => [part, player[part]])), passives: { ...player.passives }, masteries: { ...(player.masteries || {}) }, brilliance: { ...(player.brilliance || {}) } };
+    const changed = Boolean(withTreeDraft(edit));
+    if (!treeDraftChanges()) treeDraft = null;
+    else if (changed) treeDraft.impact = null; // Apply's card works it out again
+    renderPassiveTree();
+    return changed
+}
+// How a node stands in the draft: "add" (taken, not applied yet), "refund" (held, marked for refund) or "".
+function treeChange(part, key) {
+    const draft = liveTreeDraft();
+    if (!draft) return "";
+    const now = (treeDraftDepth ? player : draft)[part]?.[key] > 0, was = draft.base[part]?.[key] > 0;
+    return now === was ? "" : now ? "add" : "refund"
+}
+// Whether a Mastery's pick in the draft isn't applied yet.
+function masteryPending(key) {
+    const draft = liveTreeDraft(), now = (treeDraftDepth ? player : draft)?.masteries?.[key];
+    return Boolean(draft) && now !== undefined && draft.base.masteries?.[key] !== now
+}
+// What the draft changes ({ count, refunds, gold, added }), or null without changes. Refunds cost the usual respec
+// gold per point; changing a Mastery's earlier pick costs MASTERY_CHANGE_GOLD (a first pick, or one switched off
+// by its weapon, is free). `added`: the nodes and Masteries Apply would light up.
+function treeDraftChanges(draft = liveTreeDraft()) {
+    if (!draft) return null;
+    const now = treeDraftDepth ? player : draft, base = draft.base,
+        held = (part, from) => Object.keys(from[part] || {}).filter(key => from[part][key] > 0),
+        added = part => held(part, now).filter(key => !(base[part]?.[key] > 0)),
+        refunded = part => held(part, base).filter(key => !(now[part]?.[key] > 0)).length,
+        masteries = [...new Set([...Object.keys(base.masteries || {}), ...Object.keys(now.masteries || {})])].filter(key => base.masteries?.[key] !== now.masteries?.[key]),
+        repicked = masteries.filter(key => { const needs = masteryRequirement(key); return base.masteries?.[key] !== undefined && now.masteries?.[key] !== undefined && (!needs || needs.met()) }).length,
+        lit = [...added("passives"), ...added("brilliance"), ...masteries.filter(key => now.masteries?.[key] !== undefined)],
+        refunds = refunded("passives") + refunded("brilliance"),
+        count = added("passives").length + added("brilliance").length + refunds + masteries.length;
+    return count ? { count, refunds, gold: respecCost(refunds) + repicked * MASTERY_CHANGE_GOLD, added: lit } : null
+}
+const respecCost = count => count * respecCostPerPoint();
+// Apply: pays the draft's gold and makes it your tree (each new node clicks into place). Ends Respec mode.
+function applyTreeDraft() {
+    const draft = liveTreeDraft(), changes = treeDraftChanges(draft);
+    if (!changes) return;
+    if (player.gold < changes.gold) return showTreeNotice(`These changes cost ${changes.gold.toLocaleString()} gold; you have ${player.gold.toLocaleString()}.`);
+    if (changes.gold) spendGold(changes.gold);
+    treeDraft = null;
+    passiveRespecMode = false;
+    keepVitalsProportional(() => {
+        TREE_DRAFT_PARTS.forEach(part => player[part] = draft[part]);
+        pruneMasteries()
+    });
+    validateEquipment().forEach(name => notice(`${name} was unequipped (it needs a passive you refunded).`));
+    renderAll();
+    renderPassiveTree();
+    playApplyBurst(changes.added)
+}
+// Discard (and leaving the tree): drops the draft and ends Respec mode.
+function discardTreeDraft() {
+    treeDraft = null;
+    passiveRespecMode = false
+}
+// The Respec button: Respec mode on or off. Marks already made stay in the draft.
+function pressRespec() {
+    passiveRespecMode = !passiveRespecMode;
     renderPassiveTree()
 }
 
-// Clicking a node takes it and every node on the shortest path to it; clicking a node you hold refunds it.
+// Clicking a node takes it and every node on the shortest path to it; clicking a node you hold takes it back
+// (markPassiveRefund). Clicking a Mastery opens its choice of effects. Returns whether the draft changed.
 function allocatePassive(key) {
-    if (!getClassTree().nodes[key] || key === getClassTree().heart) return;
-    if (getPassiveRank(key)) return refundPassive(key);
-    const reason = passiveBlockedReason(key);
-    if (reason) return showTreeNotice(reason);
-    treeNotice = "";
-    keepVitalsProportional(() => passivePath(key).forEach(step => player.passives[step] = 1));
-    renderAll();
-    renderPassiveTree()
-}
-
-function refundPassive(key) {
     const node = getClassTree().nodes[key];
-    if (!node || getPassiveRank(key) < 1) return;
-    if (!canRefundPassive(key)) return showTreeNotice(`Can't refund ${node.title || formatPassiveStat(...Object.entries(node.stats)[0])}: nodes further out depend on it.`);
-    const cost = respecCostPerPoint();
-    if (player.gold < cost) return showTreeNotice(`Refunding a passive point costs ${cost} gold; you have ${player.gold}.`);
-    treeNotice = "";
-    spendGold(cost);
-    keepVitalsProportional(() => delete player.passives[key]);
-    validateEquipment().forEach(name => notice(`${name} was unequipped (dual wielding is no longer unlocked).`));
-    renderAll();
-    renderPassiveTree()
+    if (!node || key === getClassTree().heart || node.kind === "reserved") return false;
+    return editTreeDraft(() => {
+        const reason = passiveBlockedReason(key);
+        if (node.kind === "mastery") return reason ? showTreeNotice(reason) : openMasteryPicker(key), false;
+        if (getPassiveRank(key)) return markPassiveRefund(key);
+        if (reason) return showTreeNotice(reason), false;
+        passivePath(key).forEach(step => player.passives[step] = 1);
+        return true
+    })
+}
+// Inside the draft: takes back a node and every node that only reaches the Heart through it. A pending node goes
+// back for free; one you had applied needs Respec mode and is marked for refund (click it again to keep it).
+function markPassiveRefund(key) {
+    if (!passiveRespecMode && treeChange("passives", key) !== "add") return showTreeNotice("Turn on Respec in the tree to refund passives."), false;
+    passiveRefundSet(key).forEach(step => delete player.passives[step]);
+    pruneMasteries();
+    return true
+}
+// Right-click: the same take-back.
+const refundPassive = key => getClassTree().nodes[key] ? editTreeDraft(() => getPassiveRank(key) > 0 && markPassiveRefund(key)) : false;
+
+// Chooses effect `index` of a Mastery in the draft: free the first time, MASTERY_CHANGE_GOLD on Apply to change an
+// earlier pick. Each effect of a Mastery type can be held by only one Mastery on the tree.
+function chooseMastery(key, index) {
+    const node = getClassTree().nodes[key];
+    if (node?.kind !== "mastery" || !passiveMasteries[node.mastery].effects[index]) return false;
+    return editTreeDraft(() => {
+        if (passiveBlockedReason(key)) return showTreeNotice(passiveBlockedReason(key)), false;
+        if (masteryChoice(key) === index) return closeMasteryPicker(), false;
+        if (masteryEffectHolder(node.mastery, index, key)) return showTreeNotice(`Another ${node.title} already holds that effect.`), false;
+        player.masteries[key] = index;
+        closeMasteryPicker();
+        return true
+    })
 }
 
 function resetPassives() {
@@ -737,38 +868,31 @@ function resetPassives() {
         cost = spent * respecCostPerPoint();
     if (!spent) return;
     if (player.gold < cost) return showTreeNotice(`Resetting the passive tree costs ${cost} gold; you have ${player.gold}.`);
-    treeNotice = "";
     if (!window.confirm(`Refund all ${spent} passive points${cost ? ` for ${cost} gold` : ""}?`)) return;
     spendGold(cost);
-    keepVitalsProportional(() => player.passives = {});
+    keepVitalsProportional(() => { player.passives = {}; player.masteries = {} });
     validateEquipment().forEach(name => notice(`${name} was unequipped (dual wielding is no longer unlocked).`));
     renderAll();
     renderPassiveTree()
 }
 
-// Brilliance Paths. Clicking a node takes it and the nodes before it on its avenue (and the home node);
-// clicking a node you hold refunds it and every node reached through it, outermost first.
+// Brilliance Paths (in the same draft as the web). Clicking a node takes it and the nodes before it on its avenue
+// (and the home node); clicking a node you hold takes it back with every node reached through it.
 function allocateBrilliance(key) {
-    const nodes = getBrillianceNodes(),
-        node = nodes[key];
-    if (!node) return;
-    if (brillianceRank(key)) return refundBrillianceFrom(key);
-    const steps = [];
-    for (let step = key; step && !brillianceRank(step); step = nodes[step].after) steps.unshift(step);
-    const before = { ...player.brilliance };
-    let reason = "";
-    for (const step of steps) {
-        if ((reason = brillianceBlockedReason(step))) break;
-        player.brilliance[step] = 1
-    }
-    const after = player.brilliance;
-    player.brilliance = before;
-    if (reason) return showTreeNotice(reason);
-    treeNotice = "";
-    keepVitalsProportional(() => player.brilliance = after);
-    validateEquipment().forEach(name => notice(`${name} was unequipped.`));
-    renderAll();
-    renderPassiveTree()
+    const nodes = getBrillianceNodes();
+    if (!nodes[key]) return false;
+    return editTreeDraft(() => {
+        if (brillianceRank(key)) return markBrillianceRefund(key);
+        const steps = [], before = { ...player.brilliance };
+        for (let step = key; step && !brillianceRank(step); step = nodes[step].after) steps.unshift(step);
+        let reason = "";
+        for (const step of steps) {
+            if ((reason = brillianceBlockedReason(step))) break;
+            player.brilliance[step] = 1
+        }
+        if (reason) return player.brilliance = before, showTreeNotice(reason, "brilliance"), false;
+        return true
+    })
 }
 
 // Every held node reached through `key` (itself included), outermost first.
@@ -780,41 +904,26 @@ function brillianceBranch(key) {
     return branch.reverse()
 }
 
-// Refunds a node and everything beyond it, each for the usual respec gold per Mote.
-function refundBrillianceFrom(key) {
-    const branch = brillianceBranch(key),
-        cost = respecCostPerPoint() * branch.length;
-    if (player.gold < cost) return showTreeNotice(`Refunding ${branch.length === 1 ? "this Brilliance node" : `these ${branch.length} Brilliance nodes`} costs ${formatBig(cost)} gold; you have ${formatBig(player.gold)}.`);
-    branch.forEach(refundBrilliance)
+// Inside the draft: takes back a Brilliance node and everything beyond it (free if pending; otherwise Respec mode
+// marks it for refund, and clicking it again keeps it).
+function markBrillianceRefund(key) {
+    if (!passiveRespecMode && treeChange("brilliance", key) !== "add") return showTreeNotice("Turn on Respec in the tree to refund Brilliance nodes.", "brilliance"), false;
+    brillianceBranch(key).forEach(step => delete player.brilliance[step]);
+    return true
 }
-
-// Refunding a Brilliance node returns its Mote for the usual respec gold.
-function refundBrilliance(key) {
-    const node = getBrillianceNodes()[key];
-    if (!node || brillianceRank(key) < 1) return;
-    const blocker = brillianceRefundBlocker(key);
-    if (blocker) return showTreeNotice(`Can't refund ${node.title}: ${getBrillianceNodes()[blocker].title} is reached through it. Refund that first.`);
-    const cost = respecCostPerPoint();
-    if (player.gold < cost) return showTreeNotice(`Refunding a Brilliance node costs ${cost} gold; you have ${player.gold}.`);
-    treeNotice = "";
-    spendGold(cost);
-    keepVitalsProportional(() => delete player.brilliance[key]);
-    validateEquipment().forEach(name => notice(`${name} was unequipped (it needs ${node.title}).`));
-    renderAll();
-    renderPassiveTree()
-}
+// Right-click: the same take-back.
+const refundBrillianceFrom = key => editTreeDraft(() => brillianceRank(key) > 0 && markBrillianceRefund(key));
 
 // Picking your first Path is free; changing it costs BRILLIANCE_PATH_CHANGE_GOLD and refunds every Mote.
 function chooseBrilliancePath(pathKey) {
     const path = getBrilliancePath(player.classKey, pathKey);
     if (!path || !brillianceOpen() || player.brilliancePath === pathKey) return;
     if (player.brilliancePath) {
-        if (player.gold < BRILLIANCE_PATH_CHANGE_GOLD) return showTreeNotice(`Changing your Path costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold; you have ${formatBig(player.gold)}.`);
+        if (player.gold < BRILLIANCE_PATH_CHANGE_GOLD) return showTreeNotice(`Changing your Path costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold; you have ${formatBig(player.gold)}.`, "path");
         if (!window.confirm(`Change to the Path of the ${path.title} for ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold? Every Brilliance Mote is refunded.`)) return;
         spendGold(BRILLIANCE_PATH_CHANGE_GOLD)
     }
     else if (!window.confirm(`Walk the Path of the ${path.title}? Choosing is free, but changing it later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.`)) return;
-    treeNotice = "";
     keepVitalsProportional(() => {
         player.brilliancePath = pathKey;
         player.brilliance = {}
@@ -832,8 +941,8 @@ const TOWN_RANK_CAP = 50,
     TOWN_VERSION = 2;
 const townUpgrades = {
     blacksmith: { name: "Blacksmith", costStep: 35, damage: 1.2 },
-    garden: { name: "Herb Garden", costStep: 28, regenPct: .0003, esRegenPct: .0005 }, // 0.03% of maximum Life and 0.05% of maximum Energy Shield per second per rank
-    cult: { name: "Cult", costStep: 32, damage: 1.2, manaRegen: .48 }
+    garden: { name: "Herb Garden", costStep: 28, regenPct: .0003, manaRegen: .48 }, // 0.03% of maximum Life and 0.48 Mana per second per rank
+    cult: { name: "Cult", costStep: 32, damage: 1.2, esRegenPct: .0005 } // 0.05% of maximum Energy Shield per second per rank
 };
 
 function upgradeCost(type, ranks = player.town[type]) { const n = ranks + 1; return Math.round(townUpgrades[type].costStep * n * (1 + n / 10)) }
@@ -950,10 +1059,11 @@ function armyChanged() {
 function setArmyType(type) {
     const army = player.minions;
     if (!minionTypes[type] || type === army.type || !armyTownOnly()) return;
-    army.cores[army.type] = { rune: player.runes.slots[0], offer: player.runes.offers[0] };
+    army.cores[army.type] = { rune: player.runes.slots[0], offer: player.runes.offers[0], choice: player.runes.coreChoice };
     const core = army.cores[type] || {};
     player.runes.slots[0] = core.rune || null;
     player.runes.offers[0] = core.offer || null;
+    player.runes.coreChoice = !core.rune && core.choice === true;
     delete army.cores[type];
     army.type = type;
     armyChanged()

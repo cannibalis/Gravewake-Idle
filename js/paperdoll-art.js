@@ -10,15 +10,15 @@
   const cell = (c0, r0, c1 = c0, r1 = r0) => [COLS[c0][0], ROWS[r0][0], COLS[c1][1], ROWS[r1][1]];
   const PANELS = [
     { r: cell(0, 0, 0, 1), art: "moon" }, { r: cell(1, 0), art: "eye" }, { r: cell(2, 0) }, { r: cell(3, 0) },
-    { r: cell(4, 0, 4, 1), art: "sentinel" }, { r: cell(1, 1) }, { r: cell(2, 1, 2, 2), art: "seal" }, { r: cell(3, 1) },
+    { r: cell(4, 0, 4, 1), art: "colossus" }, { r: cell(1, 1) }, { r: cell(2, 1, 2, 2), art: "seal" }, { r: cell(3, 1) },
     { r: cell(0, 2) }, { r: cell(1, 2), art: "sentinel", m: -1 }, { r: cell(3, 2, 3, 3) }, { r: cell(4, 2) },
-    { r: cell(0, 3) }, { r: cell(1, 3) }, { r: cell(2, 3) }, { r: cell(4, 3), art: "plaque" }
+    { r: cell(0, 3) }, { r: cell(1, 3) }, { r: cell(2, 3) }, { r: cell(4, 3) }
   ];
   // Slot rects (the styles.css insets, in 1024x344 px), for effects drawn over worn items.
   const SLOTS = {
     weapon: [14, 9, 208, 168], helmet: [422, 9, 616, 89], amulet: [625, 9, 819, 89], offhand: [828, 9, 1012, 168],
     ring: [218, 95, 413, 169], armor: [424, 94, 614, 251], ring2: [625, 95, 819, 169], gloves: [14, 175, 208, 254],
-    runes: [626, 176, 818, 336], boots: [828, 175, 1012, 254], heirloom: [14, 262, 208, 336], heirloom2: [218, 262, 411, 336], belt: [422, 262, 615, 336]
+    runes: [626, 176, 818, 336], boots: [828, 175, 1012, 254], heirloom: [14, 262, 208, 336], heirloom2: [218, 262, 411, 336], belt: [422, 262, 615, 336], aura: [828, 262, 1012, 336]
   };
   const T = { stone: [50, 44, 38], stoneVar: 24, well: [26, 22, 19], wellVar: 10, hi: "rgba(232,205,160,.15)", lo: "rgba(0,0,0,.78)",
     carve: [66, 58, 49], ink: "rgba(201,160,110,.30)", webs: "rgba(232,224,206,.8)" };
@@ -195,6 +195,57 @@
       ctx.fillStyle = "rgba(201,140,80,.5)";
       for (const [y, rr] of [[-0.44, 0.017], [-0.15, 0.014]]) { ctx.beginPath(); ctx.ellipse(...P(0, y), rr * u, rr * u, 0, 0, Math.PI * 2); ctx.fill(); }
     },
+    // The Colossus: only its vast head rises out of the dark at the back of the recess, cut off at the neck by the floor.
+    // One great eye, a brass crown of spikes and a gear. It peers in from behind the outer wall, turned toward the doll.
+    colossus(ctx, t, s, x0, y0, x1, y1) {
+      const V = { k: .4, ox: .26, tilt: -.2, eye: -.22, lift: .85, dark: .5, lum: .78 };
+      const w = x1 - x0, h = y1 - y0, r = Math.min(w * V.k, h * V.k * .47), ry = r * 1.02;
+      const cx = (x0 + x1) / 2 + V.ox * w, cy = y1 - ry * V.lift - r * .18;
+      const [cr, cg, cb] = t.carve, tone = k => `rgb(${Math.min(255, cr * k * V.lum) | 0},${Math.min(255, cg * k * V.lum) | 0},${Math.min(255, cb * k * V.lum) | 0})`;
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+      ctx.translate(cx, cy); ctx.rotate(V.tilt);
+      const mass = (draw, top, bottom, k0, k1) => {
+        ctx.save();
+        ctx.translate(1.4 * s, 2 * s); ctx.fillStyle = "rgba(0,0,0,.6)"; draw(); ctx.fill();
+        ctx.translate(-2.2 * s, -2.8 * s); ctx.fillStyle = t.hi; draw(); ctx.fill();
+        ctx.translate(.8 * s, .8 * s);
+        const gr = ctx.createLinearGradient(0, top, 0, bottom); gr.addColorStop(0, tone(k0)); gr.addColorStop(1, tone(k1));
+        ctx.fillStyle = gr; draw(); ctx.fill(); ctx.restore();
+      };
+      const line = (draw, lw = 1) => carve(ctx, t, s, () => { ctx.beginPath(); draw(); }, lw * s);
+      // the neck, running down into the floor
+      mass(() => { ctx.beginPath(); ctx.moveTo(-r * .55, r * .6); ctx.quadraticCurveTo(-r * .5, r * 1.6, -r * .62, r * 3); ctx.lineTo(r * .62, r * 3); ctx.quadraticCurveTo(r * .5, r * 1.6, r * .55, r * .6); ctx.closePath(); }, 0, r * 2, .8, .45);
+      // crown: gear behind, spikes, band
+      const gear = () => { ctx.beginPath(); for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, rr = (i % 2 ? .2 : .26) * r; ctx.lineTo(Math.cos(a) * rr, -ry * 1.22 + Math.sin(a) * rr); } ctx.closePath(); };
+      mass(gear, -ry * 1.5, -ry * .95, 1.05, .7);
+      const spikes = () => { ctx.beginPath(); for (let i = 0; i < 7; i++) { const k = i / 6 - .5, x = k * r * 1.45, b = -ry * .8 - Math.cos(k * 2.2) * r * .12, hh = r * (.62 - Math.abs(k) * .7); if (i === 3) continue; ctx.moveTo(x - r * .07, b); ctx.lineTo(x, b - hh); ctx.lineTo(x + r * .07, b); ctx.closePath(); } };
+      mass(spikes, -ry * 1.4, -ry * .75, 1.1, .75);
+      // the dome
+      const dome = () => { ctx.beginPath(); ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI * 2); };
+      mass(dome, -ry, ry, 1.15, .55);
+      const band = () => { ctx.beginPath(); ctx.ellipse(0, -ry * .78, r * .82, r * .17, 0, Math.PI, 0); ctx.ellipse(0, -ry * .66, r * .86, r * .17, 0, 0, Math.PI, true); ctx.closePath(); };
+      mass(band, -ry * .95, -ry * .5, 1.25, .85);
+      // the great eye: a deep socket with a dull ember
+      const ex = V.eye * r, ey = r * .08;
+      ctx.fillStyle = "rgba(6,5,4,.92)"; ctx.beginPath(); ctx.ellipse(ex, ey, r * .42, r * .44, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = t.hi; ctx.lineWidth = 1.4 * s; ctx.beginPath(); ctx.ellipse(ex, ey, r * .45, r * .47, 0, .2, Math.PI - .2); ctx.stroke();
+      const em = ctx.createRadialGradient(ex, ey, 0, ex, ey, r * .2); em.addColorStop(0, "rgba(214,150,80,.55)"); em.addColorStop(1, "rgba(214,150,80,0)");
+      ctx.fillStyle = em; ctx.beginPath(); ctx.arc(ex, ey, r * .2, 0, Math.PI * 2); ctx.fill();
+      line(() => {
+        ctx.moveTo(ex + r * .2, ey); ctx.ellipse(ex, ey, r * .2, r * .2, 0, 0, Math.PI * 2);          // iris ring
+        ctx.moveTo(ex - r * .62, ey - r * .42); ctx.quadraticCurveTo(ex, ey - r * .7, ex + r * .62, ey - r * .42); // heavy brow over the eye
+        ctx.moveTo(-r * .62, -ry * .55); ctx.lineTo(-r * .72, -r * .3); ctx.lineTo(-r * .66, -r * .2); ctx.lineTo(-r * .82, r * .05); // cracked seam
+        for (let i = 0; i < 6; i++) { const x = (-.6 + i * .24) * r; ctx.moveTo(x + r * .03, -ry * .72); ctx.arc(x, -ry * .72, r * .03, 0, Math.PI * 2); } // rivets on the band
+        ctx.moveTo(r * .07, -ry * 1.22); ctx.arc(0, -ry * 1.22, r * .07, 0, Math.PI * 2);              // gear hub
+      }, 1);
+      ctx.restore();
+      // the dark it rises from: a soft scrim up from the floor, so the neck fades out
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+      const top = cy - ry * .2, gr = ctx.createLinearGradient(0, top, 0, y1);
+      gr.addColorStop(0, "rgba(14,12,10,0)"); gr.addColorStop(1, `rgba(14,12,10,${V.dark + .3})`);
+      ctx.fillStyle = gr; ctx.fillRect(x0, top, w, y1 - top);
+      ctx.restore();
+    },
     // Circle seal with a hexagram and a rune band (armour recess)
     seal(ctx, t, s, x0, y0, x1, y1) {
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = Math.min(x1 - x0, y1 - y0) * 0.42;
@@ -205,16 +256,6 @@
         for (let i = 0; i < 6; i++) { const a = -Math.PI / 2 + i * Math.PI / 3; ring(ctx, cx + Math.cos(a) * R * 0.91, cy + Math.sin(a) * R * 0.91, R * 0.075, R * 0.075); }
       }, 1.5 * s);
       carve(ctx, t, s, () => { ctx.beginPath(); for (let i = 0; i < 18; i++) { if (i % 3 === 0) continue; const a = -Math.PI / 2 + i * Math.PI / 9; runeGlyph(ctx, cx + Math.cos(a) * R * 0.91, cy + Math.sin(a) * R * 0.91, R * 0.04, i); } }, 1 * s);
-    },
-    // Raised plaque for the average item level
-    plaque(ctx, t, s, x0, y0, x1, y1, sx, sy) {
-      const px0 = 926 * sx - 54 * s, py0 = 298 * sy - 18 * s, px1 = 926 * sx + 54 * s, py1 = 298 * sy + 18 * s; // its own shape at any paperdoll size
-      ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(px0 + 2 * s, py0 + 3 * s, px1 - px0, py1 - py0);
-      ctx.fillStyle = `rgb(${t.carve.join(",")})`; ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
-      bevel(ctx, px0 + 0.5, py0 + 0.5, px1 - 0.5, py1 - 0.5, 1.2 * s, t.hi, t.lo, false);
-      ctx.fillStyle = "rgba(10,9,8,.9)"; ctx.fillRect(px0 + 7 * s, py0 + 6 * s, px1 - px0 - 14 * s, py1 - py0 - 12 * s);
-      bevel(ctx, px0 + 7 * s, py0 + 6 * s, px1 - 7 * s, py1 - 6 * s, 1 * s, t.hi, t.lo, true);
-      for (const [x, y] of [[px0 + 3.5 * s, py0 + 3.5 * s], [px1 - 3.5 * s, py0 + 3.5 * s], [px0 + 3.5 * s, py1 - 3.5 * s], [px1 - 3.5 * s, py1 - 3.5 * s]]) rivet(ctx, x, y, 1.6 * s);
     }
   };
 

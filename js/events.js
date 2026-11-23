@@ -12,6 +12,7 @@ document.addEventListener("click", event => { const button = event.target.closes
 function showTab(tab) {
     if (tab === "town" && player?.combatActive) tab = "combat";
     activeTab = tab;
+    if (tab !== "passive") discardTreeDraft(); // leaving the tree drops changes not applied
     hideItemTooltip(true);
     hideWebTip();
     if (webOpen && tab !== "passive") setWebOpen(false);
@@ -23,7 +24,6 @@ function showTab(tab) {
     el("inventoryButton").classList.toggle("active", tab === "inventory");
     el("passiveView").hidden = tab !== "passive";
     if (tab === "passive") renderPassiveTree();
-    else treeNotice = "";
     if (tab !== "town") closeTownWindows();
     worldMapOpen = false;
     worldCard = null;
@@ -84,17 +84,22 @@ document.addEventListener("click", event => { if (!event.target.closest("#sellMe
 // Top buttons. Passives toggles the tree (Back also leaves it); Stash and Change Skill are Town only.
 const leavePassives = () => showTab(player.combatActive ? "combat" : "town");
 el("passivesButton").addEventListener("click", () => activeTab === "passive" ? leavePassives() : showTab("passive"));
-el("closePassivesButton").addEventListener("click", leavePassives);
 el("stashButton").addEventListener("click", openHoard);
 el("changeSkillButton").addEventListener("click", () => openTownWindow("skillModal"));
 const setOptionsOpen = open => { el("optionsList").hidden = !open; el("optionsButton").setAttribute("aria-expanded", open) };
 el("optionsButton").addEventListener("click", () => setOptionsOpen(el("optionsList").hidden));
-el("optionsList").addEventListener("click", () => setOptionsOpen(false));
+el("optionsList").addEventListener("click", event => { if (!event.target.closest("#autoResumeOption")) setOptionsOpen(false) });
+el("autoResumeToggle").checked = autoResumeOn();
+el("autoResumeToggle").addEventListener("change", event => setAutoResume(event.target.checked));
 document.addEventListener("click", event => { if (!event.target.closest(".options-menu")) setOptionsOpen(false) });
 el("mainMenuButton").addEventListener("click", returnToMainMenu);
 el("exitButton").addEventListener("click", exitGame);
 el("welcomeOk").addEventListener("click", () => el("welcomeModal").hidden = true);
 el("firstDropOk").addEventListener("click", () => { el("firstDropModal").hidden = true; showFirstDrop() });
+el("tomeRefillDismiss").addEventListener("click", dismissTomeRefill);
+// Full-Inventory return (returnOverburdened): See Inventory opens it, Dismiss just closes.
+el("overburdenedSee").addEventListener("click", () => { el("overburdenedModal").hidden = true; showTab("inventory") });
+el("overburdenedDismiss").addEventListener("click", () => { el("overburdenedModal").hidden = true });
 // Town windows: open from a [data-open-window] button, close with Close, Escape or a click outside.
 document.addEventListener("click", event => {
     const opener = event.target.closest("[data-open-window]");
@@ -113,6 +118,18 @@ document.addEventListener("keydown", event => {
     else if (!windowOpen && player && worldMapOpen) setWorldMapOpen(false);
     else if (!windowOpen && player && webOpen) setWebOpen(false)
 });
+// Mastery picker: choose an effect, close with ✕, Escape or a click elsewhere.
+document.addEventListener("click", event => {
+    const picker = el("masteryPicker");
+    if (!picker || picker.hidden) return;
+    const choice = event.target.closest("[data-mastery-choose]");
+    if (choice) { const [key, index] = choice.dataset.masteryChoose.split(":"); return chooseMastery(key, Number(index)) }
+    if (event.target.closest("[data-mastery-close]") || !event.target.closest("#masteryPicker, #passiveTree canvas")) closeMasteryPicker()
+});
+document.addEventListener("keydown", event => {
+    const picker = el("masteryPicker");
+    if (event.key === "Escape" && picker && !picker.hidden) { closeMasteryPicker(); event.stopImmediatePropagation() }
+}, true);
 el("worldMapBackdrop").addEventListener("click", () => setWorldMapOpen(false));
 el("passiveBackdrop").addEventListener("click", () => setWebOpen(false));
 // Expedition Map nodes take Enter and Space like buttons.
@@ -163,8 +180,8 @@ el("worldMapView").addEventListener("wheel", event => {
     setWorldView({ zoom, x: px - (px - worldView.x) * keep, y: py - (py - worldView.y) * keep })
 }, { passive: false });
 window.addEventListener("resize", () => { if (player) { applyWorldView(); applyWebView() } });
-// Passive web and Brilliance (PixiJS canvases, js/web-pixi.js): click a node to take it and its path (or refund it
-// if held); on touch the first tap shows the path and the node's card. Drag to pan, wheel or the +/− buttons to zoom,
+// Passive web and Brilliance (PixiJS canvases, js/web-pixi.js): click a node to take it and its path (or, in Respec
+// mode, refund it and the nodes beyond it if held); on touch the first tap shows the path and the node's card. Drag to pan, wheel or the +/− buttons to zoom,
 // Maximize to fill the screen (same view). Hovering a node opens its card after a moment (scheduleWebTip in windows.js).
 let webDrag = null, webDragged = false;
 // The node under the pointer: { tip: "web:<key>" | "brl:<key>", web, brilliance, at } or null.
@@ -172,8 +189,9 @@ function passiveNodeAt(event) {
     const canvas = event.target.closest?.("canvas.web-svg, canvas.brilliance-canvas, canvas.brl-preview");
     if (!canvas) return null;
     const onWeb = canvas.matches(".web-svg"),
-        web = onWeb ? webNodeAt(event.clientX, event.clientY) : null,
-        brilliance = onWeb ? null : brillianceNodeAt(canvas, event.clientX, event.clientY);
+        disc = onWeb ? heartBrillianceAt(event.clientX, event.clientY) : null,
+        web = onWeb && !disc ? webNodeAt(event.clientX, event.clientY) : null,
+        brilliance = disc ? disc.key : onWeb ? null : brillianceNodeAt(canvas, event.clientX, event.clientY);
     if (!web && !brilliance) return null;
     return { tip: web ? `web:${web}` : `brl:${brilliance}`, web, brilliance, own: !canvas.matches(".brl-preview"), at: web && event.pointerType === "touch" ? webNodeScreen(web) : { x: event.clientX, y: event.clientY } }
 }
@@ -182,7 +200,7 @@ function hoverPassiveNode(event) {
     if (event.pointerType === "touch" || webDragged) return;
     const hit = passiveNodeAt(event);
     if (event.target.matches?.("canvas.web-svg")) setWebHover(hit?.web || null);
-    if (event.target.matches?.("canvas")) event.target.style.cursor = hit ? "var(--cur-point)" : "";
+    if (event.target.matches?.("canvas")) event.target.style.cursor = hit || (event.target.matches("canvas.web-svg") && heartBrillianceAt(event.clientX, event.clientY)?.button) ? "var(--cur-point)" : "";
     if (!hit) return webTip.key && hideWebTip();
     if (hit.tip !== webTip.key) scheduleWebTip(hit.tip, hit.at, !hit.own);
     else placeWebTip(hit.at)
@@ -199,22 +217,29 @@ el("passiveTree").addEventListener("click", event => {
     if (zoom === "reset") return setWebView({ home: true });
     if (zoom) return setWebOpen(zoom === "open");
     if (event.target.closest("[data-path-picker]")) return openPathPicker();
+    if (event.target.closest("#passiveRespecButton")) return pressRespec();
+    if (event.target.closest("#passiveApplyButton")) return applyTreeDraft();
+    if (event.target.closest("#passiveDiscardButton")) return discardTreeDraft(), renderPassiveTree();
+    const discButton = event.target.matches?.("canvas.web-svg") && heartBrillianceAt(event.clientX, event.clientY)?.button;
+    if (discButton) return discButton === "paths" ? openPathPicker() : setBrillianceView(false);
     const hit = passiveNodeAt(event);
     if (!hit) return;
     if (event.pointerType === "touch" && (webTip.key !== hit.tip || webTipElement().hidden)) {
         if (hit.web) setWebHover(hit.web);
         return scheduleWebTip(hit.tip, hit.at, true)
     }
-    if (hit.web && hit.web !== getClassTree().heart) allocatePassive(hit.web);
-    if (hit.brilliance) allocateBrilliance(hit.brilliance)
+    if (hit.web === getClassTree().heart) { if (brillianceOpen()) player.brilliancePath ? setBrillianceView(true) : openPathPicker() }
+    // Ctrl+click takes the node (and the path to it) and applies at once.
+    else if (hit.web) { if (allocatePassive(hit.web) && event.ctrlKey) applyTreeDraft() }
+    if (hit.brilliance && allocateBrilliance(hit.brilliance) && event.ctrlKey) applyTreeDraft()
 });
-// Right-click a node to refund it (a Brilliance node refunds it and the nodes beyond it).
+// Right-click a node to take it back with the nodes beyond it (free if not applied yet; a held node needs Respec mode).
 el("passiveTree").addEventListener("contextmenu", event => {
     const hit = passiveNodeAt(event);
     if (!hit) return;
     event.preventDefault();
     if (hit.web) { if (hit.web !== getClassTree().heart) refundPassive(hit.web) }
-    else if (brillianceRank(hit.brilliance)) refundBrillianceFrom(hit.brilliance)
+    else refundBrillianceFrom(hit.brilliance)
 });
 el("passiveTree").addEventListener("pointermove", hoverPassiveNode);
 el("passiveTree").addEventListener("pointerout", leavePassiveCanvas);
@@ -281,6 +306,14 @@ el("passiveSearchList").addEventListener("click", event => {
 });
 document.addEventListener("click", event => { if (!event.target.closest(".tree-search")) el("passiveSearchList").hidden = true });
 el("resetPassivesButton").addEventListener("click", resetPassives);
+// In the tree, Enter applies its pending changes and Backspace discards them (not while typing, or with a window open).
+document.addEventListener("keydown", event => {
+    if (!["Enter", "Backspace"].includes(event.key) || activeTab !== "passive" || !player || event.repeat || event.ctrlKey || event.metaKey || event.altKey
+        || event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector(".modal:not([hidden])") || !treeDraftChanges()) return;
+    event.preventDefault();
+    if (event.key === "Enter") applyTreeDraft();
+    else { discardTreeDraft(); renderPassiveTree() }
+});
 el("returnTownButton").addEventListener("click", returnToTown);
 // The rune list under Equipped Skill folds away behind an arrow; open, the hero column scrolls to show it all.
 el("skillRunesToggle").addEventListener("click", event => {
@@ -350,15 +383,57 @@ onInventory("mouseout", event => {
 onInventory("click", event => {
     const bag = event.target.closest("[data-bag]");
     if (bag) return showBag(bag.dataset.bag);
+    const mapTab = event.target.closest("[data-map-tab]");
+    if (mapTab) {
+        mapStashTab = Number(mapTab.dataset.mapTab) || mapTab.dataset.mapTab;
+        return renderMapStash()
+    }
     // Detailed Stats | Loot share the Inventory's left column.
     const side = event.target.closest("[data-inv-side]");
-    if (side) {
-        side.parentNode.querySelectorAll("button").forEach(button => button.classList.toggle("active", button === side));
-        return void (side.closest(".doll-row").dataset.side = side.dataset.invSide)
-    }
+    if (side) return showInvSide(side.dataset.invSide)
     const lock = event.target.closest("[data-lock]");
     if (lock) toggleItemLock(Number(lock.dataset.lock))
 });
+function showInvSide(name) {
+    const row = el("inventoryView").querySelector(".doll-row");
+    row.querySelectorAll("[data-inv-side]").forEach(button => button.classList.toggle("active", button.dataset.invSide === name));
+    row.dataset.side = name
+}
+// Offence, Defence and Resistances on the quick stats (Town hero, combat) open Detailed Stats, whose column pulses for 2s.
+// A Treasure toast does the same for the Loot column's Treasures section (pulseSection).
+function pulseSection(node) {
+    node.classList.remove("ds-pulse");
+    void node.offsetWidth; // restart the pulse on a second click
+    node.classList.add("ds-pulse")
+}
+function openDetailedStats() {
+    showTab("inventory");
+    showInvSide("stats");
+    pulseSection(el("inventoryView").querySelector(".stats-side"))
+}
+function openTreasureList() {
+    showTab("inventory");
+    showInvSide("loot");
+    pulseSection(el("treasureList").closest(".loot-card"))
+}
+// Treasure toasts: right-click opens one of that Treasure while the toast is up, a click shows the Treasures section.
+const treasureToast = event => event.target.closest?.('#toastStack .toast[data-key^="treasure|"]');
+el("toastStack").addEventListener("click", event => { if (treasureToast(event)) openTreasureList() });
+el("toastStack").addEventListener("contextmenu", event => {
+    const toast = treasureToast(event);
+    if (!toast) return;
+    event.preventDefault();
+    const key = toast.dataset.key.slice(9), had = player.treasures[key] || 0;
+    openTreasure(key);
+    if ((player.treasures[key] || 0) >= had) return; // nothing opened (no room in the Inventory)
+    const count = Number(toast.dataset.count || 1) - 1;
+    if (count < 1) return void toast.remove();
+    toast.dataset.count = count;
+    if (count > 1) toast.querySelector(".toast-count").textContent = `×${count}`;
+    else toast.querySelector(".toast-count")?.remove()
+});
+document.addEventListener("click", event => { if (event.target.closest?.("[data-detailed-stats]")) openDetailedStats() });
+document.addEventListener("animationend", event => { if (event.animationName === "ds-pulse") event.target.classList.remove("ds-pulse") });
 // The card follows the pointer: it closes once the pointer is off the tile, the card and the
 // comparison, even when the grid re-rendered under it (which skips mouseout).
 let tooltipLeaving = false;
@@ -444,6 +519,7 @@ onInventory("drop", event => {
         slot = event.target.closest("[data-doll-slot]"),
         bag = event.target.closest("#inventoryGrid");
     document.querySelectorAll(".drop-ok").forEach(target => target.classList.remove("drop-ok"));
+    draggedItemId = null; // the re-render can detach the dragged tile, so its dragend may never arrive
     if (!item) return;
     event.preventDefault();
     const current = equippedSlotForItem(item);
@@ -487,12 +563,16 @@ el("townExpedition").addEventListener("click", event => {
         return renderAll()
     }
     if (labList) { labListTab = labList.dataset.labList; return renderAll() }
-    if (event.target.closest("#autoRunToggle") || event.target.closest("#labHideHoard")) return;
+    if (event.target.closest("#autoRunToggle") || event.target.closest("#tomeAutoFillToggle") || event.target.closest("#labHideHoard")) return;
     handleItemAction(event)
 });
 el("townExpedition").addEventListener("change", event => {
     if (event.target.id === "labHideHoard") {
         labHideHoard = event.target.checked;
+        return renderAll()
+    }
+    if (event.target.id === "tomeAutoFillToggle") {
+        if (event.target.checked || !player.mapRun) player.tomeAutoFill = event.target.checked;
         return renderAll()
     }
     if (event.target.id !== "autoRunToggle") return;
@@ -526,6 +606,7 @@ el("townExpedition").addEventListener("drop", event => {
     const slot = dropSlot(event);
     if (!slot) return;
     event.preventDefault();
+    dragKind = null;
     slot.classList.remove("drag-over");
     const data = event.dataTransfer.getData("text/plain");
     if (data.startsWith("tome:")) return slotTome(data.slice(5), Number(slot.dataset.tomeSlot));
@@ -546,6 +627,8 @@ el("lootFilterList").addEventListener("click", event => {
     if (pick) { player.lootFilter = pick.dataset.lootFilter; renderAll() }
 });
 document.addEventListener("click", event => { if (!event.target.closest(".loot-filter-menu")) setLootFilterOpen(false) });
+document.addEventListener("click", event => { if (auraPickerOpen && !event.target.closest("[data-aura-slot], .aura-window")) setAuraPickerOpen(false) });
+document.addEventListener("keydown", event => { if (event.key === "Escape" && auraPickerOpen) setAuraPickerOpen(false) });
 el("customFilterButton").addEventListener("click", openCustomFilter);
 el("identifyAllButton").addEventListener("click", identifyAll);
 el("zoneUnlockYes").addEventListener("click", () => answerZoneUnlock(true));
@@ -830,6 +913,12 @@ wireCodexEvents();
 
 // Runic Supports: a row of the paperdoll rune table opens its window (pick or reroll), its ↻ respecs that slot.
 el("paperdoll").addEventListener("click", event => {
+    // Aura socket: click to open the Auras window; pick an aura there to hold it (Release Aura holds none), ✕ or the veil closes it.
+    const auraPick = event.target.closest("[data-aura-pick]");
+    if (auraPick) { if (!auraPick.classList.contains("blocked") && !auraPick.disabled) { auraPickerOpen = false; setAura(auraPick.dataset.auraPick || null) } return }
+    if (event.target.closest("[data-aura-close]")) return setAuraPickerOpen(false);
+    if (event.target.closest("[data-aura-slot]")) return setAuraPickerOpen(!auraPickerOpen);
+    if (event.target.closest(".aura-window")) return;
     const respec = event.target.closest("[data-rune-respec-slot]"), row = event.target.closest("[data-rune-slot]");
     if (respec) { if (!respec.disabled && confirmTwice(`rune:${respec.dataset.runeRespecSlot}`)) respecRune(Number(respec.dataset.runeRespecSlot)); return }
     if (row && runeSlotOpen(Number(row.dataset.runeSlot))) return openRuneWindow(Number(row.dataset.runeSlot));

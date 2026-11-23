@@ -116,7 +116,8 @@ function lootFilterAlert(item) {
     return filter.upgradeNotify && isDefiniteUpgrade(item) ? "Upgrade" : ""
 }
 
-// A full bag discards monster drops and combat goes on, under a critical message that stays until room is made.
+// A full bag in combat sends the hero to Tarefall at the next tick, once the kill has played out (returnOverburdened, combat.js); the drop is lost.
+// Out of combat (e.g. Hoarded Spoils released) it's discarded under a critical message that stays until room is made.
 // Rewards (force) still wait in the Keep or Discard window.
 
 function receiveItem(item, force = false) {
@@ -129,7 +130,8 @@ function receiveItem(item, force = false) {
         return false
     }
     if (!force && packCount() >= INVENTORY_LIMIT) {
-        showCritical("bagfull", "Inventory full", "New drops are discarded until you make room");
+        if (player.combatActive) overburdenPending = true;
+        else showCritical("bagfull", "Inventory full", "New drops are discarded until you make room");
         return false
     }
     if (lootQueue.length || packCount() >= INVENTORY_LIMIT) {
@@ -436,7 +438,9 @@ function heartbeat() {
 
 function toggleSpeed() {
     gameSpeed = gameSpeed === 1 ? 2 : 1;
-    el("speedButton").setAttribute("aria-pressed", gameSpeed === 2)
+    const button = el("speedButton");
+    button.setAttribute("aria-pressed", gameSpeed === 2);
+    button.textContent = `${gameSpeed}X Speed`
 }
 
 // Frenzied Hunt, Immovable and Archmage: you always have maximum charges (kept topped up so the Buffs pane shows them).
@@ -450,6 +454,10 @@ function keepPathCharges() {
 }
 
 function gameTick() {
+    if (overburdenPending) {
+        overburdenPending = false;
+        return returnOverburdened()
+    }
     if (!player || !player.combatActive || lootQueue.length) return;
     track("combatSeconds");
     if (player.mapRun) player.mapRun.seconds = (player.mapRun.seconds || 0) + 1;
@@ -458,11 +466,12 @@ function gameTick() {
     tickBuffs();
     keepPathCharges();
     player.hp = Math.min(getLifeCap(), player.hp + getLifeRegen());
+    tickRecoup();
     if (tickHeartstone()) return renderAll();
     tickLeech();
     player.mana = Math.min(getMaxMana(), player.mana + getManaRegen());
     const maxEs = getMaxEs();
-    if (maxEs > 0) player.es = Math.min(maxEs, player.es + maxEs * esRecoveryRate(player.esHit));
+    if (maxEs > 0) player.es = Math.min(maxEs, player.es + maxEs * esRecoveryRate(player.esHit) + getOathEsRegen());
     // Wellspring Ward: Mana Regeneration also regenerates Energy Shield.
     if (maxEs > 0 && brillianceRank("brl_wellspringWard")) player.es = Math.min(maxEs, player.es + getManaRegen());
     // Raise Army: this second's upkeep decides how many minions strike.
@@ -483,26 +492,38 @@ function gameTick() {
         }
     }
     tickEnemyEffects();
-    const enemyAtStart = enemy,
-        skill = getSkillStats(player.skill),
+    const skill = getSkillStats(player.skill),
         actionPoints = getActionPointsPerTick(skill),
         // Warped Timepiece: each attack costs half or double the usual Action Points.
         nextCost = () => ACTION_COST * (player.nextAttackScale || 1),
         rollScale = () => { player.nextAttackScale = uniqueStat("warped") ? (Math.random() < .5 ? .5 : 2) : 1 };
-    // A new monster strikes first: its first attack lands before your first hit of the fight.
-    const opening = enemy && !enemy.struckFirst;
-    if (opening) {
-        enemy.struckFirst = true;
-        performEnemyAttack();
-        if (!player?.combatActive || enemy !== enemyAtStart || !enemy || enemy.hp <= 0) return renderAll()
-    }
-    let attacks = 0;
+    let attacks = 0, current = enemy;
     player.attackMeter += actionPoints;
-    while (enemy === enemyAtStart && player.attackMeter >= nextCost() && attacks < MAX_ATTACKS_PER_TICK) { player.attackMeter -= nextCost(); rollScale(); const result = performPlayerAttack(); if (result === "empty") { player.attackMeter = 0; break } attacks += 1; if (result === "killed") break }
+    const run = player.mapRun, stage = run?.depths?.stage;
+    while (enemy === current && player.attackMeter >= nextCost() && attacks < MAX_ATTACKS_PER_TICK) {
+        player.attackMeter -= nextCost();
+        rollScale();
+        const result = performPlayerAttack();
+        if (result === "empty") { player.attackMeter = 0; break }
+        attacks += 1;
+        // Leftover swings carry into the next pack, after PACK_STRIDE to reach it.
+        if (result !== "killed") continue;
+        if (attacks >= MAX_ATTACKS_PER_TICK || player.attackMeter < PACK_STRIDE + nextCost() || !carriesInto(enemy, run, stage)) break;
+        player.attackMeter -= PACK_STRIDE;
+        current = enemy
+    }
     // Don't bank unlimited attacks when the per-tick cap is hit.
     player.attackMeter = Math.min(player.attackMeter, nextCost());
-    if (!opening && enemy === enemyAtStart && enemy && enemy.hp > 0) performEnemyAttack();
+    // You strike first: a monster still standing answers once at the end of the second.
+    if (player?.combatActive && enemy === current && enemy && enemy.hp > 0) performEnemyAttack();
     renderAll()
+}
+
+// A kill's leftover swings only carry into an ordinary pack of the same fight: never a boss, gate, Echo,
+// training dummy, a new map or Depths tile, or past a full Inventory.
+function carriesInto(foe, run, stage) {
+    return Boolean(foe) && !foe.boss && !foe.gate && !foe.echo && !foe.depthsBoss && !training && !lootQueue.length
+        && player.combatActive && player.mapRun === run && player.mapRun?.depths?.stage === stage
 }
 
 function selectZone(key) {
@@ -589,7 +610,7 @@ function offhandAllowedWith(weapon, offhand) {
 // Gear needs character level (item level - 3) to wear, capped at the level cap. Uniques can be worn at any level.
 function requiredLevel(item) { return item.rarity === "Unique" ? 1 : clamp((item.itemLevel || 1) - 3, 1, MAX_LEVEL) }
 
-// Class armour bases (body armour, helmets, gloves, boots and shields) also need their class's attribute,
+// Class bases (every slot, weapons included) also need their class's attribute,
 // as in PoE: 20 on the lowest bases, rising with the base's level to 46 on level 48 bases. Bases shared by
 // several classes need none. Uniques follow their base, or their class when their base isn't a regular one.
 const CLASS_ATTRIBUTE = { marauder: "str", ranger: "dex", witch: "int" },
@@ -598,10 +619,11 @@ const CLASS_ATTRIBUTE = { marauder: "str", ranger: "dex", witch: "int" },
     ATTRIBUTE_REQ_START = 17; // level 1 bases: every class starts with 17 of its attribute
 
 function attributeRequirement(item) {
-    if (!["armor", "helmet", "gloves", "boots"].includes(item.slot) && item.type !== "Shield") return null;
     const base = equipmentBases[item.slot]?.find(def => def.name === item.baseName),
         classes = base?.classes || (item.rarity === "Unique" ? uniqueDefs[item.uniqueKey]?.classes : null);
-    // A base can set its own requirements instead (Champion Kite Shield: Str and Int).
+    // A base can set its own requirements instead (Champion Kite Shield: Str and Int), and so can a unique (attribute stackers).
+    const own = item.rarity === "Unique" ? uniqueDefs[item.uniqueKey]?.requires : null;
+    if (own) return Object.entries(own).map(([stat, value]) => ({ stat, value }));
     if (base?.requires) return Object.entries(base.requires).map(([stat, value]) => ({ stat, value }));
     if (!classes || classes.length !== 1) return null;
     const level = clamp(base?.level ?? 1, 1, ATTRIBUTE_REQ_TOP_BASE);
@@ -670,7 +692,7 @@ function equipItem(id, targetSlot = null) {
         renderAll();
         return
     }
-    if (slot === "offhand" && !canGoInOffhand(item)) return;
+    if (slot === "offhand" && !canGoInOffhand(item)) return renderAll();
     // Gravewake Ichor: no off-hand and no two-handed weapon while it's worn.
     if (uniqueStat("noOffhand") && !HEIRLOOM_SLOTS.includes(slot) && (slot === "offhand" || item.hands === 2)) {
         notice(`You can't wield ${slot === "offhand" ? "an off-hand" : "a two-handed weapon"} while wearing ${ichorItem().name}.`);

@@ -1,5 +1,7 @@
 // ----- Start screens: title art, New Game (Mode → Class with skill sidebar → Confirm) and Tutorials -----
 // Everything drawn here reuses the battleground art (bgArt): backdrops, hero sprites, monsters and skill effects.
+// Every class card shows the same rows, in this order (classes[key].card in data.js).
+const NG_CLASS_ROWS = [["signature", "Signature"], ["strength", "Strength"], ["weakness", "Weakness"]];
 const NG_MODE_TEXT = {
     standard: "The normal game. Dying costs 8% of your gold (from Zone 3 on, also 5% of a level's experience) and sends you back to Tarefall.",
     hardcore: "One life. When your character dies it is deleted for good. If it was your last Hardcore character, the Hardcore War Chest is deleted too.",
@@ -27,7 +29,7 @@ function ngFit(canvas, logicalH) {
 function ngSprite(ctx, k, draw, x, y, { h = 60, scale = 1, flip = false } = {}) {
     if (canvasLost(ng.scratch)) ng.scratch = document.createElement("canvas"); // the browser dropped it while hidden
     const px = Math.ceil(Math.max(160, h * 2.2) * scale * k), s = ng.scratch, sc = s.getContext("2d");
-    if (s.width < px) s.width = s.height = px;
+    if (s.width < px || s.height < px) s.width = s.height = px; // a fresh canvas starts 300x150, not square
     sc.setTransform(1, 0, 0, 1, 0, 0);
     sc.globalCompositeOperation = "source-over";
     sc.clearRect(0, 0, px, px);
@@ -187,7 +189,7 @@ function ngRender() {
         el("ngClasses").innerHTML = Object.entries(classes).map(([key, c]) => `<button class="ng-class${ng.cls === key ? " selected" : ""}" data-class="${key}">
             <span class="ng-stone"><canvas class="ng-class-art" data-art="${key}"></canvas>${ngSigil(key)}</span>
             <span class="ng-class-name">${c.name}</span>
-            <span class="ng-class-desc">${c.description}</span>
+            <span class="ng-class-desc">${NG_CLASS_ROWS.map(([key, label]) => `<span class="ng-class-row"><b>${label}.</b> ${c.card[key]}</span>`).join("")}</span>
             <span class="ng-class-stats"><span><b>${c.str}</b>Strength</span><span><b>${c.dex}</b>Dexterity</span><span><b>${c.int}</b>Intelligence</span><span><b>${c.life}</b>Life</span><span><b>${c.mana}</b>Mana</span><span><b>${c.crit}%</b>Crit</span></span></button>`).join("");
         root.classList.toggle("ng-sidebar-open", Boolean(ng.cls));
         if (ng.cls) ngRenderSkills()
@@ -202,7 +204,7 @@ function ngRenderSkills() {
         const s = skills[key];
         return `<button class="ng-skill${ng.skill === key ? " selected" : ""}" data-skill="${key}"><canvas class="ng-skill-icon" width="88" height="88" data-icon="${key}"></canvas>
             <span class="ng-skill-body"><span class="ng-skill-name">${s.name}</span><span class="ng-skill-tags">${s.tags.join(" · ")}</span><span class="ng-skill-desc">${s.description}</span>
-            <span class="ng-skill-meta">${Math.round(1000 / s.cooldown * 100) / 100} uses/sec · ${s.mana} Mana · ${skillWeaponLabel(s)}</span></span></button>`
+            <span class="ng-skill-meta">${fmtNum(1000 / s.cooldown)} uses/sec · ${s.mana} Mana · ${skillWeaponLabel(s)}</span></span></button>`
     }).join("");
     el("ngSkills").querySelectorAll("[data-icon]").forEach(c => ngDrawDemo(c, c.dataset.icon, cls, 0, { icon: true }));
     el("ngContinue").disabled = !ng.skill
@@ -258,17 +260,64 @@ el("startButton").addEventListener("click", () => { selectedClass = ng.cls; sele
 const tutArticles = [...document.querySelectorAll("#tutReader article")], tutName = a => a.querySelector("h3").innerHTML;
 el("tutDirectory").innerHTML = tutArticles.map(a => `<button class="tut-topic" data-tut="${a.id}"><span class="tut-topic-name">${tutName(a)}</span><span class="tut-topic-sum">${a.dataset.summary}</span></button>`).join("");
 el("tutRail").innerHTML = `<button data-tut="">All Topics</button>` + tutArticles.map(a => `<button data-tut="${a.id}">${tutName(a)}</button>`).join("");
+// Search: while it holds text, every topic that mentions it stacks in the reader with each hit marked, and the rail
+// keeps only those topics (one can still be opened alone). All Topics, Esc or an empty box goes back to the directory.
+const tutQuery = () => el("tutSearch").value.trim();
+function tutMark(article, re) {
+    const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode);
+    nodes.forEach(node => {
+        const parts = node.nodeValue.split(re);
+        if (parts.length < 2) return;
+        node.replaceWith(...parts.map((text, i) => {
+            if (i % 2 === 0) return text;
+            const mark = document.createElement("mark");
+            mark.className = "tut-hit";
+            mark.textContent = text;
+            return mark
+        }))
+    })
+}
+function tutUnmark() {
+    el("tutReader").querySelectorAll("mark.tut-hit").forEach(mark => { const parent = mark.parentNode; mark.replaceWith(mark.textContent); parent.normalize() })
+}
 function openTutorial(id = "") {
-    el("tutorials").classList.toggle("tut-open", Boolean(id));
-    el("tutDirectory").hidden = Boolean(id);
-    el("tutRail").hidden = el("tutReader").hidden = !id;
-    tutArticles.forEach(a => a.hidden = a.id !== id);
-    el("tutRail").querySelectorAll("[data-tut]").forEach(b => b.classList.toggle("selected", b.dataset.tut === id));
+    const q = tutQuery(), needle = q.toLowerCase(), reading = Boolean(id || q);
+    const found = q ? tutArticles.filter(a => a.textContent.toLowerCase().includes(needle)) : tutArticles;
+    el("tutorials").classList.toggle("tut-open", reading);
+    el("tutDirectory").hidden = reading;
+    el("tutRail").hidden = el("tutReader").hidden = !reading;
+    tutArticles.forEach(a => a.hidden = id ? a.id !== id : !(q && found.includes(a)));
+    el("tutRail").querySelectorAll("[data-tut]").forEach(b => {
+        b.classList.toggle("selected", b.dataset.tut === id);
+        b.hidden = Boolean(b.dataset.tut) && !found.includes(el(b.dataset.tut))
+    });
+    el("tutNoMatch").hidden = !q || found.length > 0;
+    el("tutNoMatch").textContent = `Nothing in the Tutorials mentions “${q}”.`;
+    tutUnmark();
+    if (q) {
+        const re = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+        found.forEach(a => tutMark(a, re))
+    }
     el("tutorials").scrollTop = el("tutReader").scrollTop = 0
 }
-el("tutorials").addEventListener("click", event => { const b = event.target.closest("[data-tut]"); if (b) openTutorial(b.dataset.tut) });
+el("tutorials").addEventListener("click", event => {
+    const b = event.target.closest("[data-tut]");
+    if (!b) return;
+    if (!b.dataset.tut) el("tutSearch").value = "";
+    openTutorial(b.dataset.tut)
+});
+el("tutSearch").addEventListener("input", () => openTutorial());
+el("tutSearch").addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !el("tutSearch").value) return;
+    event.preventDefault();
+    event.stopPropagation();
+    el("tutSearch").value = "";
+    openTutorial()
+});
 // Tutorials open from the title screen, or over the game (top right, next to the Codex) without leaving it.
 function showTutorials(inGame = false) {
+    el("tutSearch").value = "";
     openTutorial();
     el("tutorials").classList.toggle("in-game", inGame);
     el("tutBackButton").textContent = inGame ? "Back to Game" : "Main Menu";

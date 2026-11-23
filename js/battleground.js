@@ -22,47 +22,38 @@ const BG_MIN_H = 215, // logical stage height (a taller stage gets more room, no
     BG_MOD_LINE = 10, // height of one row of monster mods over a nameplate
     BG_FRAME = 1000 / 60; // the frame cap (Uncapped frame rate draws every frame the screen shows)
 
-// Each skill's look. shot: the projectile it throws (n of them, gap ms apart, wobble px, trail particle colour),
+// Each skill's look. shot: the projectile it throws (one per bolt; wobble px, trail particle colour),
 // or cast: an effect that starts on release and lands lead ms later; hit: the effect where it lands; shake: a jolt
-// of the stage on landing. Effects and projectiles are drawn in battleground-art.js (FX, shot). A skill missing here
+// of the stage on landing (halved 2026-11-18; the Battleground's "No screen shake" setting turns it off). Effects and projectiles are drawn in battleground-art.js (FX, shot). A skill missing here
 // throws a plain orb or arrow, or swings a plain slash, in its damage colour.
 const BG_SKILL_LOOK = {
-    spark: { color: "#b9a6ff", shot: "spark", n: 3, gap: 45, wobble: 8, trail: "#b9a6ff", hit: "zap" },
+    spark: { color: "#fff59a", shot: "spark", wobble: 4, trail: "#fff59a", hit: "zap" },
     frostbolt: { color: "#9fdcff", shot: "frostbolt", trail: "#e6f6ff", hit: "frostBurst" },
-    arc: { color: "#fff59a", cast: "arc", lead: 40, hit: "zap" },
-    fireball: { color: "#ff7a2c", shot: "fireball", trail: "#ff9a3c", hit: "explode", shake: 1.5 },
-    voidBlast: { color: "#a35cff", shot: "void", trail: "#6a2aa0", hit: "implode" },
-    glacialSpike: { color: "#9fdcff", shot: "iceSpike", trail: "#cfefff", hit: "shatter", shake: 1.5 },
-    incinerate: { color: "#ff8a2c", cast: "flames", lead: 60, hit: "embers" },
+    fireball: { color: "#ff7a2c", shot: "fireball", trail: "#ff9a3c", hit: "explode", shake: .75 },
     essenceDrain: { color: "#7dff9a", shot: "wisp", wobble: 6, trail: "#9a5cff", hit: "siphon" },
-    rimeNova: { color: "#9fdcff", cast: "frostOrb", lead: 260, hit: "novaBurst", shake: 2 },
-    firestorm: { color: "#ff7a2c", cast: "meteors", lead: 240, hit: "fireBlasts", shake: 2 },
+    freezeSnap: { color: "#9fdcff", cast: "frostOrb", lead: 260, hit: "novaBurst", shake: 1 },
+    firestorm: { color: "#ff7a2c", cast: "meteors", lead: 240, hit: "fireBlasts", shake: 1 },
     plagueNova: { color: "#8fdc5a", cast: "plague", lead: 150 },
-    stormLance: { color: "#8cc8ff", cast: "lance", lead: 45, hit: "zap", shake: 1 },
+    stormLance: { color: "#8cc8ff", cast: "lance", lead: 45, hit: "zap", shake: .5 },
     frenzy: { color: "#5fd36f", shot: "arrow", trail: "#5fd36f", hit: "pop" },
-    puncturingShot: { color: "#e04a3a", shot: "arrow", trail: "#e04a3a", hit: "pierce" },
     lightningArrow: { color: "#fff59a", shot: "boltArrow", trail: "#fff59a", hit: "skyBolts" },
     tornadoShot: { color: "#d8e4f0", shot: "arrow", trail: "#d8e4f0", hit: "tornado" },
-    snipe: { color: "#fff2c0", cast: "tracer", lead: 30, shake: 1 },
-    heavyShot: { color: "#f4e2a8", shot: "heavyArrow", trail: "#f4e2a8", hit: "shockwave", shake: 2 },
+    hoarfrostArrow: { color: "#cfefff", shot: "iceArrow", trail: "#e6f6ff", hit: "shatter", shake: .5 },
     toxicRain: { color: "#8fdc5a", cast: "rain", lead: 260, hit: "spores" },
     iceShot: { color: "#9fdcff", shot: "iceArrow", trail: "#cfefff", hit: "iceCone" },
-    barrage: { color: "#e8e0d0", shot: "arrow", n: 4, gap: 50, trail: "#e8e0d0", hit: "pop" },
+    arrowhail: { color: "#e8e0d0", shot: "arrow", trail: "#e8e0d0", hit: "pop" },
     viperStrike: { color: "#7fdc5a", hit: "fangs" },
     whirlingBlades: { color: "#e6ecf4", hit: "whirl" },
-    phantomLash: { color: "#8fd8ff", hit: "phantom" },
-    heavyStrike: { color: "#fff0c8", hit: "cleave", shake: 2 },
+    rendingSlice: { color: "#e8dcc0", hit: "lacerate" },
+    heavyStrike: { color: "#fff0c8", hit: "cleave", shake: 1 },
     boneRend: { color: "#e8dcc0", hit: "rake" },
-    shieldBash: { color: "#ffe9a8", hit: "bash", shake: 2 },
-    moltenStrike: { color: "#ff7a2c", hit: "magma", shake: 1 },
-    sunder: { color: "#ffc070", cast: "fissure", lead: 200, hit: "eruption", shake: 3 },
-    earthshatter: { color: "#d8c8a8", hit: "spikes", shake: 3 },
-    infernalBlow: { color: "#ff7a2c", hit: "inferno", shake: 2 },
-    glacialHammer: { color: "#9fdcff", hit: "iceSlam", shake: 2 },
+    shieldBash: { color: "#ffe9a8", hit: "bash", shake: 1 },
+    moltenStrike: { color: "#ff7a2c", hit: "magma", shake: .5 },
+    sunder: { color: "#ffc070", cast: "fissure", lead: 200, hit: "eruption", shake: 1.5 },
+    frostquakeSlam: { color: "#cfefff", hit: "spikes", shake: 1.5 },
+    glacialHammer: { color: "#9fdcff", hit: "iceSlam", shake: 1 },
     riposte: { color: "#ffd76a", hit: "riposte" },
-    lacerate: { color: "#e0303a", hit: "lacerate" },
-    bloodfireSlam: { color: "#ff5a3a", hit: "bloodfire", shake: 3 },
-    bonecrusher: { color: "#efe6cc", hit: "crush", shake: 3 }
+    bloodfireSlam: { color: "#ff5a3a", hit: "bloodfire", shake: 1.5 }
 };
 
 const bg = {
@@ -129,7 +120,8 @@ function bgApply() {
     el("bgSettings").querySelectorAll("input").forEach(box => box.checked = Boolean(bg.prefs[box.name]));
     bg.backdropKey = "";
     bgReset();
-    bgWake()
+    bgWake();
+    if (typeof globesApply === "function") globesApply() // the combat globes show only while the Battleground is on
 }
 
 function bgResize() {
@@ -248,7 +240,8 @@ function bgFloat(layerId, text, kind) {
             struck = life.map((value, i) => value < view.hook[i] - 1e-6 ? i : -1).filter(i => i >= 0);
         view.hook = life;
         view.pending++;
-        bgSchedule(() => (kind === "" || kind === "crit" ? bgStrike : bgPackWords)(view, life, struck, text, kind));
+        const bolt = castBolt;
+        bgSchedule(() => (kind === "" || kind === "crit" ? bgStrike : bgPackWords)(view, life, struck, text, kind, bolt));
         return
     }
     const snap = { hp: player.hp, es: player.es, mana: player.mana },
@@ -292,7 +285,8 @@ function bgSettled(view, fn) { view.pending > 0 ? bgLater(40, () => bgSettled(vi
 
 const bgTagColor = (text, fallback = "#ecd9a0") => BG_TAGS[(text.match(/\{([a-z]+):/) || [])[1]] || fallback;
 
-function bgStrike(view, life, struck, text, kind) {
+// bolt: which bolt of the cast this hit is. Later bolts fly from the same swing instead of starting a new one.
+function bgStrike(view, life, struck, text, kind, bolt = 0) {
     const style = bgHeroStyle(), crit = kind === "crit", own = BG_SKILL_LOOK[player.skill],
         look = own || { color: bgTagColor(text), shot: { bow: "arrow", spell: "orb" }[style], hit: style === "melee" ? "cleave" : "pop" },
         color = look.color,
@@ -307,25 +301,24 @@ function bgStrike(view, life, struck, text, kind) {
         };
     if (style === "army") return bgArmyVolley(view, target, bgTagColor(text), land);
     const dur = bgSwingDur();
-    bg.hero.anim = { style, start: bg.now, dur, color };
-    bgLater(dur * (style === "melee" ? .45 : .5), () => bgCast(look, view, struck.length ? struck : [target], crit, land))
+    if (!bolt) bg.hero.anim = { style, start: bg.now, dur, color };
+    bgLater(dur * (style === "melee" ? .45 : .5), () => bgCast(look, view, struck.length ? struck : [target], crit, land, bolt))
 }
 
 // Releases a skill's look: its projectiles or cast effect, then its hit effect and jolt where it lands.
-function bgCast(look, view, hit, crit, land) {
+// Multi-bolt skills (Spark, Barrage) come through here once per bolt (bolt = its index in the cast):
+// each bolt is one projectile, the bolts fan out over the struck monsters, and only the first bursts on all of them.
+function bgCast(look, view, hit, crit, land, bolt = 0) {
+    if (bolt) hit = [hit[bolt % hit.length]];
     const e = { from: bgHeroHand(), hero: bgHeroChest(), pts: hit.map(i => bgChest(view, i)), feet: hit.map(i => bgSpot(view, i)), c: bgCenter(view), h: Math.max(36, view.art.h), s: crit ? 1.3 : 1, color: look.color, ramp: enemy?.beam || 1 },
         impact = () => {
             land();
             if (look.hit) bgFx(look.hit, e);
-            if (look.shake && !bg.prefs.motion) bg.shake = { at: bg.now, mag: look.shake * e.s }
+            if (look.shake && !bg.prefs.motion && !bg.prefs.noShake) bg.shake = { at: bg.now, mag: look.shake * e.s }
         };
     if (look.cast) { bgFx(look.cast, e); return bgLater(look.lead || 0, impact) }
     if (!look.shot) return impact();
-    // Extra projectiles (Spark, Barrage) fan out over the struck monsters, each with its own small hit.
-    for (let n = 0; n < (look.n || 1); n++) {
-        const i = n % hit.length, extra = () => look.hit && bgFx(look.hit, { ...e, pts: [e.pts[i]], feet: [e.feet[i]] });
-        bgLater(n * (look.gap || 0), () => bgShot(e.from, () => bgChest(view, hit[i]), look.shot, look.color, n ? extra : impact, look))
-    }
+    bgShot(e.from, () => bgChest(view, hit[0]), look.shot, look.color, impact, look)
 }
 
 function bgFx(name, e) {
@@ -501,7 +494,8 @@ function bgSync() {
             bgApplyLife(view, life);
             view.hook = life
         }
-        if (view.state === "waiting" && !bg.packs.some(other => other !== view && other.state === "alive")) { view.state = "alive"; view.enterAt = now }
+        // A pack walks in once per spawn: one seen before the stage was hidden (a window over it) stands in place on return.
+        if (view.state === "waiting" && !bg.packs.some(other => other !== view && other.state === "alive")) { view.state = "alive"; view.enterAt = bg.entered === view.foe ? -1e9 : now; bg.entered = view.foe }
         if (view.state === "alive" && !current && !view.killed && !view.pending) { view.state = "leaving"; view.leaveAt = now }
         view.members.forEach((m, i) => m.bar += ((view.life[i] || 0) / view.share - m.bar) * .25);
         if (view.state === "dying" && view.members.every(m => m.dead && now - m.dieAt > bgDeathDur())) view.state = "gone";
@@ -604,9 +598,9 @@ function bgDraw() {
     bgDrawFx(false);
     bgDrawRings();
     bgDrawParts();
+    top.translate(-sx, -sy); // text and bars hold still while the scene shakes
     bgDrawFloats(); // under names, bars, drop labels and barks
-    bg.packs.forEach(bgDrawPackBars);
-    bgDrawHeroBars();
+    bg.packs.forEach(bgDrawPackBars); // your Life, Mana and Energy Shield show on the combat globes
     const placed = [];
     bg.drops.forEach(d => bgArt.dropLabel(top, d, bgDropPos(d), now, placed));
     bgDrawBark();
@@ -844,14 +838,6 @@ function bgDrawPackBars(view) {
 }
 const bgModRows = foe => Math.ceil((foe?.mods?.length || 0) / 2);
 
-function bgDrawHeroBars() {
-    const s = bg.hero.shown, x = bg.hero.x, y = bgGround() + 6;
-    if (!s) return;
-    bgBar(x, y, 40, 3.5, s.hp / getMaxHp(), "#d4473f");
-    if (getMaxEs() > 0) bgBar(x, y - 4, 40, 2, s.es / getMaxEs(), "#8fe3e8");
-    bgBar(x, y + 5, 40, 2, s.mana / Math.max(1, getMaxMana()), "#5c86e0")
-}
-
 function bgDrawFloats() {
     const ctx = bg.top, now = bg.now;
     ctx.textAlign = "left";
@@ -912,12 +898,12 @@ function bgDrawOverlay() {
         return
     }
     if (player.combatActive) {
-        // A full Inventory throws drops away, so the stage says so for as long as it lasts.
+        // A full Inventory sends the hero to Tarefall on the next drop, so the stage says so for as long as it lasts.
         if (packCount() >= INVENTORY_LIMIT && !getLootFilter().toShack) {
             ctx.font = "italic 11px Georgia, serif";
             ctx.textAlign = "center";
             ctx.fillStyle = "#e0453a";
-            ctx.fillText("Inventory full: new drops are discarded", bg.w / 2, 22)
+            ctx.fillText("Inventory full: the next drop sends your hero to Tarefall", bg.w / 2, 22)
         }
         return
     }

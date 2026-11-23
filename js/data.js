@@ -1,8 +1,11 @@
-const GAME_VERSION = "1.2",
+const GAME_VERSION = "1.3.5",
     MAX_LEVEL = 50,
     INVENTORY_LIMIT = 24, // carried items; worn gear doesn't count (see packCount)
     MAX_ATTACKS_PER_TICK = 4,
     ACTION_COST = 1000, // Action Points (AP) every skill use costs
+    // After a kill, Action Points left that second carry into the next pack, less PACK_STRIDE (the walk to it).
+    // A pack waiting at the start of a second costs nothing, so builds at one pack a second or slower play as before.
+    PACK_STRIDE = 500,
     XP_CURVE_VERSION = 2,
     // Global pacing knobs: every kill's experience and every gold gain (kills and selling) is scaled by these.
     XP_GAIN_RATE = .49,
@@ -36,10 +39,19 @@ const TORMENT_DROPS = .5,
     TORMENT_MONSTER_END = .40;
 const tormentScale = value => modeInfo().tormented ? value : 1;
 const tormentMonsterPower = level => modeInfo().tormented ? 1 + TORMENT_MONSTER_START + (TORMENT_MONSTER_END - TORMENT_MONSTER_START) * (Math.min(Math.max(level, 1), MAX_LEVEL + 1) - 1) / MAX_LEVEL : 1;
+// Class intrinsics.
+// RANGER_GRAZE: a hit the Ranger fails to Evade still deals less damage, RANGER_GRAZE x the chance to Evade, counting
+// Evade only up to GRAZE_EVADE_CAP (at .5 and 60: at most 30% less). Hits that can't be Evaded ignore it.
+// WITCH_ES_LIFE_REGEN: the Witch regenerates this share of her maximum Energy Shield as Life per second, at most
+// WITCH_ES_REGEN_MAX of her maximum Life. Only real Life regeneration: Zealot's Oath and Glutton's Maw never see it.
+const RANGER_GRAZE = .5,
+    GRAZE_EVADE_CAP = 60,
+    WITCH_ES_LIFE_REGEN = .01,
+    WITCH_ES_REGEN_MAX = .10;
 const classes = {
-    marauder: { name: "Marauder", description: "A brutal survivor of physical blows and deep life reserves, who deals 20% more damage.", str: 17, dex: 5, int: 3, life: 175, damageMore: .2, mana: 35, minDamage: 5, maxDamage: 10, crit: 5, armour: 10, armourPerLevel: 5, evasion: 0, evasionPerLevel: 0, starterWeapon: "Spiked Mace", starterArmor: "Chain Vest", starterOffhand: "Kite Shield" },
-    witch: { name: "Witch", description: "A caster who turns Intelligence, Mana, and elemental power into ruin.", str: 3, dex: 5, int: 17, life: 100, mana: 100, minDamage: 2, maxDamage: 5, crit: 6, armour: 0, armourPerLevel: 1, evasion: 0, evasionPerLevel: 0, starterWeapon: "Ashen Wand", starterArmor: "Scholar Robe", starterOffhand: "Bone Focus" },
-    ranger: { name: "Ranger", description: "A swift hunter with Dexterity, critical strikes, and rapid attacks, who regenerates 2% of maximum Life per second.", str: 5, dex: 17, int: 5, life: 110, lifeRegenPct: .02, mana: 55, minDamage: 4, maxDamage: 8, crit: 12, armour: 5, armourPerLevel: 3, evasion: 25, evasionPerLevel: 5, starterWeapon: "Hunter Bow", starterArmor: "Leather Jerkin", starterOffhand: "Buckler" }
+    marauder: { name: "Marauder", card: { signature: "Deals 17% more damage, regenerates 3% of maximum Life per second, and gains Fortify from Melee hits without a shield, or from Blocks with one.", strength: "The most Life and Armour of the three, built to stand in the press and take the blows.", weakness: "Slow, heavy weapons and no Evasion: every hit lands, and packs fall slower." }, str: 17, dex: 5, int: 3, life: 175, lifePerLevel: 18, lifeRegenPct: .03, damageMore: .17, mana: 35, minDamage: 5, maxDamage: 10, crit: 5, armour: 10, armourPerLevel: 5, evasion: 0, evasionPerLevel: 0, starterWeapon: "Spiked Mace", starterArmor: "Chain Vest", starterOffhand: "Kite Shield" },
+    witch: { name: "Witch", card: { signature: `Her robes, foci and shields carry Energy Shield, a second pool over Life, she regenerates Life equal to ${+(WITCH_ES_LIFE_REGEN * 100).toFixed(2)}% of her maximum Energy Shield per second (at most ${+(WITCH_ES_REGEN_MAX * 100).toFixed(1)}% of her maximum Life), and she starts with the deepest Mana.`, strength: "The widest choice of all: Fire, Cold, Lightning, Chaos and Minion spells, each a different build.", weakness: "The least Life of the three, fragile early until Energy Shield and passives catch up." }, str: 3, dex: 5, int: 17, life: 100, lifePerLevel: 10, esLifeRegen: WITCH_ES_LIFE_REGEN, mana: 100, minDamage: 2, maxDamage: 5, crit: 6, armour: 0, armourPerLevel: 1, evasion: 0, evasionPerLevel: 0, starterWeapon: "Ashen Wand", starterArmor: "Scholar Robe", starterOffhand: "Bone Focus" },
+    ranger: { name: "Ranger", card: { signature: `Regenerates 2% of maximum Life per second and leeches 1% of damage dealt as Life, damage over time included. Graze: Hits that aren't Evaded deal less damage, by ${+(RANGER_GRAZE * 100).toFixed(1)}% of the chance to Evade (counting up to ${GRAZE_EVADE_CAP}%).`, strength: "The fastest attacks and the highest Critical Strike Chance, with Evasion to slip blows.", weakness: "Less Life and Armour than a Marauder; a hit that is not dodged is felt." }, str: 5, dex: 17, int: 5, life: 110, lifePerLevel: 12, lifeRegenPct: .02, leech: .01, graze: RANGER_GRAZE, mana: 55, minDamage: 4, maxDamage: 8, crit: 12, armour: 5, armourPerLevel: 3, evasion: 25, evasionPerLevel: 5, starterWeapon: "Hunter Bow", starterArmor: "Leather Jerkin", starterOffhand: "Buckler" }
 };
 // Weapon types each skill can be used with (the main-hand weapon's type).
 const STRENGTH_MELEE = ["Sword", "Mace", "Axe", "Maul"],
@@ -53,87 +65,72 @@ const STRENGTH_MELEE = ["Sword", "Mace", "Axe", "Maul"],
 // `weapons`: the main hand must hold one of these types to use the skill.
 // `effects` gives each skill its mechanic (see "Skill mechanics"); `mastered` replaces values from level 40.
 const skills = {
-    // Marauder / Strength (Physical, Fire)
-    heavyStrike: { name: "Heavy Strike", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 1.42, flat: 7, cooldown: 1000, mana: 0, element: "Physical", weapons: STRENGTH_MELEE, effects: { stagger: .25 },
-        description: "A crushing blow (weapon damage + 1.42 × Strength + 7) with a 25% chance to Stagger: the enemy loses its next attack. Costs no Mana.", mastered: { coefficient: 2.51, flat: 19, cooldown: 850 } },
-    boneRend: { name: "Bone Rend", tags: ["Attack", "Duration", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .86, flat: 4, cooldown: 700, mana: 2, element: "Physical", weapons: STRENGTH_MELEE, effects: { rend: { perStack: .06, max: 5, duration: 4 } },
-        description: "A swift, jagged gash. Each hit adds a Rend stack (up to 5, 4 seconds): the enemy takes 6% more Physical damage per stack.", mastered: { coefficient: 1.47, flat: 12, cooldown: 550, mana: 2 } },
-    shieldBash: { name: "Shield Bash", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .89, flat: 7, cooldown: 1100, mana: 3, element: "Physical", weapons: STRENGTH_MELEE, effects: { armourDamage: .02, shieldMore: .25, shieldStagger: .20 },
-        description: "Adds 2% of your Armour as damage. With a shield equipped it deals 25% more damage and has a 20% chance to Stagger.", mastered: { coefficient: 1.39, flat: 16, cooldown: 950, mana: 3 } },
-    moltenStrike: { name: "Molten Strike", tags: ["Attack", "Chaining", "Duration", "Fire", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 1.7, flat: 8, cooldown: 950, mana: 5, target: "chain", element: "Fire", weapons: STRENGTH_MELEE, effects: { ignite: { chance: 1, perSecond: .25, duration: 3 } },
-        description: "A fiery smash that always Ignites the first monster it hits: the enemy burns for 25% of the hit each second for 3 seconds (only the strongest burn applies).", mastered: { coefficient: 3.2, flat: 19, cooldown: 800, mana: 4 } },
-    sunder: { name: "Sunder", tags: ["Attack", "AoE", "Duration", "Physical", "Slam", "Melee"], type: "attack", stat: "str", coefficient: 1.02, flat: 6, cooldown: 1200, mana: 5, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { stance: { duration: 3 } },
-        description: "A shockwave into the enemy's stance. Broken stance (3 seconds): the enemy deals 20% less damage and takes 10% more.", mastered: { coefficient: 1.61, flat: 13, cooldown: 1000, mana: 4 } },
-    earthshatter: { name: "Earthshatter", tags: ["Attack", "AoE", "Duration", "Physical", "Slam", "Melee"], type: "attack", stat: "str", coefficient: 1.16, flat: 9, cooldown: 1400, mana: 7, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { aftershock: { share: .40, delay: 2 } },
-        description: "A slow fissure strike. Two seconds later an Aftershock erupts for 40% of the hit's damage.", mastered: { coefficient: 1.83, flat: 16, cooldown: 1200, mana: 6 } },
-    infernalBlow: { name: "Infernal Blow", tags: ["Attack", "Fire", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 1.88, flat: 17, cooldown: 1700, mana: 10, element: "Fire", weapons: STRENGTH_MELEE, effects: { execute: 1, explode: .10 },
-        description: "An execute: deals up to 100% more damage the lower the enemy's Life. Packs it kills explode for 10% of their maximum Life into the next pack.", mastered: { coefficient: 3.36, flat: 35, cooldown: 1450, mana: 9 } },
-    glacialHammer: { name: "Glacial Hammer", tags: ["Attack", "Duration", "Cold", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 2.6, flat: 19, cooldown: 1300, mana: 6, element: "Cold", weapons: STRENGTH_MELEE, effects: { chill: { duration: 3 }, freeze: { chance: .15, duration: 1 } },
-        description: "A slow, frost-laden blow that Chills (the enemy deals 20% less damage for 3 seconds), with a 15% chance to Freeze it for 1 second (it can't attack).", mastered: { coefficient: 4.3, flat: 37, cooldown: 1100, mana: 5 } },
-    riposte: { name: "Riposte", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 1.01, flat: 6, cooldown: 1000, mana: 3, element: "Physical", weapons: STRENGTH_MELEE, effects: { riposte: .6 },
-        description: "A punishing counter: deals 60% more damage if you've Blocked in the last 4 seconds (Blocking needs a shield).", mastered: { coefficient: 1.59, flat: 14, cooldown: 850, mana: 3 } },
-    lacerate: { name: "Lacerate", tags: ["Attack", "AoE", "Duration", "Physical", "Melee"], type: "attack", stat: "str", coefficient: .80, flat: 5, cooldown: 1100, mana: 5, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { bleed: { perSecond: .15, duration: 3, max: 3, onHit: true } },
-        description: "A wide, ragged sweep through the pack. Every hit causes Bleeding, no critical strike needed: 15% of the hit each second for 3 seconds (up to 3 bleeds).", mastered: { coefficient: 1.30, flat: 11, cooldown: 950, mana: 4 } },
-    bloodfireSlam: { name: "Bloodfire Slam", tags: ["Attack", "AoE", "Fire", "Slam", "Melee"], type: "attack", stat: "str", coefficient: 1.20, flat: 6, cooldown: 1250, mana: 6, target: "aoe", element: "Fire", weapons: STRENGTH_MELEE, effects: { lifeDamage: .025 },
-        description: "A slam that sets your own blood alight across the pack: adds 2.5% of your maximum Life as damage.", mastered: { coefficient: 1.95, flat: 13, cooldown: 1050, mana: 5 } },
-    bonecrusher: { name: "Bonecrusher", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .85, flat: 6, cooldown: 1000, mana: 4, element: "Physical", weapons: STRENGTH_MELEE, effects: { statMore: .03 },
-        description: "A Strength stacker: a blow that grows with your might, dealing 3% more damage per 10 Strength.", mastered: { coefficient: 1.55, flat: 15, cooldown: 850, mana: 4 } },
+    // Marauder / Strength (Physical, Fire, Cold)
+    heavyStrike: { name: "Heavy Strike", tags: ["Attack", "Physical", "Strike", "Charge", "Melee"], type: "attack", stat: "str", coefficient: .99, flat: 7, cooldown: 1000, mana: 0, element: "Physical", weapons: STRENGTH_MELEE, effects: { stagger: .25, enduranceSpeed: .04 },
+        description: "A crushing blow with a 25% chance to Stagger [the enemy loses its next attack]. Each Endurance Charge grants 4% increased Attack Speed with it. Costs 0 Mana.", mastered: { coefficient: 1.76, flat: 19, cooldown: 850 } },
+    boneRend: { name: "Rending Strike", tags: ["Attack", "Duration", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .6, flat: 4, cooldown: 700, mana: 2, element: "Physical", weapons: STRENGTH_MELEE, effects: { rend: { perStack: .06, max: 5, duration: 4 } },
+        description: "A swift, rending strike. Each hit adds a stack of Rend [enemy takes 6% more Physical damage per stack], (up to 5, 4 seconds).", mastered: { coefficient: 1.03, flat: 12, cooldown: 550, mana: 2 } },
+    shieldBash: { name: "Shield Crash", tags: ["Attack", "AoE", "Physical", "Slam", "Melee"], type: "attack", stat: "str", coefficient: .62, flat: 7, cooldown: 1200, mana: 5, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, needsShield: true, effects: { stagger: .20, blockMore: .01 },
+        description: "Drive your shield through the pack. Needs a shield. Deals 1% more damage per 1% chance to Block, and has a 20% chance to Stagger [the enemy loses its next attack].", mastered: { coefficient: .98, flat: 14, cooldown: 1000, mana: 4 } },
+    moltenStrike: { name: "Molten Strike", tags: ["Attack", "Duration", "Physical", "Fire", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .73, flat: 4, cooldown: 950, mana: 5, element: "Physical", weapons: STRENGTH_MELEE, effects: { convert: { Fire: 1 }, ignite: { chance: 1, perSecond: .25, duration: 3 } },
+        description: "A fiery strike: all of its Physical damage is converted to Fire (it keeps Physical increases). Every hit Ignites [the enemy burns for 25% of the hit each second for 3 seconds (only the strongest burn applies)].", mastered: { coefficient: 1.38, flat: 10, cooldown: 800, mana: 4 } },
+    sunder: { name: "Sundering Slam", tags: ["Attack", "AoE", "Duration", "Physical", "Slam", "Melee"], type: "attack", stat: "str", coefficient: .71, flat: 6, cooldown: 1200, mana: 5, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { stance: { duration: 3 } },
+        description: "A shockwave into the enemy's stance. Broken stance [the enemy deals 20% less damage and takes 10% more] (3 seconds).", mastered: { coefficient: 1.13, flat: 13, cooldown: 1000, mana: 4 } },
+    glacialHammer: { name: "Glacial Hammer", tags: ["Attack", "Duration", "Physical", "Cold", "Strike", "Melee"], type: "attack", stat: "str", coefficient: 1.06, flat: 11, cooldown: 1300, mana: 6, element: "Physical", weapons: STRENGTH_MELEE, effects: { convert: { Cold: 1 }, chill: { duration: 3 }, freeze: { chance: .15, duration: 1 } },
+        description: "A slow, frost-laden blow: all of its Physical damage is converted to Cold (it keeps Physical increases). It Chills [enemy deals 20% less damage for 3 seconds], with a 15% chance to Freeze [enemy cannot attack] for 1 second.", mastered: { coefficient: 1.74, flat: 21, cooldown: 1100, mana: 5 } },
+    riposte: { name: "Retaliate", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "str", coefficient: .85, flat: 6, cooldown: 1000, mana: 3, element: "Physical", weapons: STRENGTH_MELEE, effects: { retaliate: { share: .5, perBlock: .01, cooldown: 2 } },
+        description: "A punishing counter. When you Block, you instantly strike back for 50% of its hit plus 1% per 1% chance to Block, at most once every 2 seconds.", mastered: { coefficient: 1.33, flat: 14, cooldown: 850, mana: 3 } },
+    bloodfireSlam: { name: "Blazing Slam", tags: ["Attack", "AoE", "Duration", "Physical", "Fire", "Slam", "Melee"], type: "attack", stat: "str", coefficient: .80, flat: 5, cooldown: 1250, mana: 6, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { convert: { Fire: 1 }, ignite: { chance: .5, perSecond: .20, duration: 3 } },
+        description: "A fiery slam across the pack: all of its Physical damage is converted to Fire (it keeps Physical increases). It has a 50% chance to Ignite [the enemy burns for 20% of the hit each second for 3 seconds (only the strongest burn applies)].", mastered: { coefficient: 1.30, flat: 10, cooldown: 1050, mana: 5 } },
+    frostquakeSlam: { name: "Frostquake Slam", tags: ["Attack", "AoE", "Duration", "Physical", "Cold", "Slam", "Melee"], type: "attack", stat: "str", coefficient: .71, flat: 6, cooldown: 1200, mana: 5, target: "aoe", element: "Physical", weapons: STRENGTH_MELEE, effects: { convert: { Cold: 1 }, chill: { duration: 3 }, freeze: { chance: .10, duration: 1 } },
+        description: "Shatter the ground into ice: all of its Physical damage is converted to Cold (it keeps Physical increases). It Chills [enemy deals 20% less damage for 3 seconds], with a 10% chance to Freeze [enemy cannot attack] for 1 second.", mastered: { coefficient: 1.13, flat: 13, cooldown: 1000, mana: 4 } },
 
-    // Ranger / Dexterity (Physical, Lightning, Chaos)
+    // Ranger / Dexterity (Physical, Lightning, Cold, Chaos)
     frenzy: { name: "Frenzy", tags: ["Attack", "Physical", "Charge"], type: "attack", stat: "dex", coefficient: .99, flat: 5, cooldown: 550, mana: 2, element: "Physical", weapons: BOWS, effects: { frenzy: true },
-        description: "Rapid arrows: every hit gains a Frenzy Charge (hover a charge under Buffs to see what it does).", mastered: { coefficient: 1.27, flat: 10, cooldown: 420, mana: 2 } },
-    puncturingShot: { name: "Puncturing Shot", tags: ["Attack", "Duration", "Physical", "Critical"], type: "attack", stat: "dex", coefficient: .96, flat: 5, cooldown: 800, mana: 4, element: "Physical", weapons: BOWS, effects: { bleed: { perSecond: .30, duration: 3, max: 3 } },
-        description: "A cruel arrow. Critical strikes cause Bleeding: 30% of the hit each second for 3 seconds (up to 3 bleeds).", mastered: { coefficient: 1.18, flat: 9, cooldown: 680, mana: 3 } },
-    viperStrike: { name: "Viper Strike", tags: ["Attack", "Duration", "Chaos", "Strike", "Melee"], type: "attack", stat: "dex", coefficient: 1.64, flat: 6, cooldown: 750, mana: 5, element: "Chaos", weapons: SHORT_BLADES, effects: { poison: { perSecond: .15, duration: 4 } },
-        description: "Strikes with a venom-coated weapon. Every hit adds a Poison stack: 15% of the hit each second for 4 seconds. Stacks without limit.", mastered: { coefficient: 2.09, flat: 9, cooldown: 600, mana: 4 } },
-    lightningArrow: { name: "Lightning Arrow", tags: ["Attack", "AoE", "Duration", "Lightning"], type: "attack", stat: "dex", coefficient: 1.04, flat: 4, cooldown: 820, mana: 5, target: "aoe", element: "Lightning", weapons: BOWS, effects: { shock: { duration: 4 } },
-        description: "A charged arrow that Shocks: the enemy takes 15% more damage for 4 seconds.", mastered: { coefficient: 1.26, flat: 7, cooldown: 700, mana: 4 } },
-    tornadoShot: { name: "Tornado Shot", tags: ["Attack", "AoE", "Physical", "Lightning"], type: "attack", stat: "dex", coefficient: .85, flat: 5, cooldown: 500, mana: 3, target: "aoe", element: "Physical", weapons: BOWS, effects: { convert: { Lightning: .5 } },
-        description: "A fast, light volley that tears through the whole pack. 50% of its Physical damage is converted to Lightning. Leans on attack speed and your bow's base damage; Physical-to-element conversion on gloves and jewels can convert the rest.", mastered: { coefficient: 1.06, flat: 9, cooldown: 400, mana: 3 } },
-    snipe: { name: "Snipe", tags: ["Attack", "Physical", "Critical"], type: "attack", stat: "dex", coefficient: .73, flat: 5, cooldown: 1000, mana: 3, element: "Physical", weapons: BOWS, effects: { critBonus: 15, critMore: .5 },
-        description: "A precise shot into the vitals: +15% Critical Strike Chance, and its critical strikes deal 50% more damage.", mastered: { coefficient: .88, flat: 9, cooldown: 850, mana: 3 } },
-    heavyShot: { name: "Heavy Shot", tags: ["Attack", "Physical"], type: "attack", stat: "dex", coefficient: 1.26, flat: 12, cooldown: 1350, mana: 8, element: "Physical", weapons: BOWS, effects: { openingShot: .6, stagger: .20 },
-        description: "A heavy drawback arrow: 60% more damage against enemies at full Life, and a 20% chance to knock the enemy back so it loses its next attack.", mastered: { coefficient: 1.51, flat: 18, cooldown: 1150, mana: 7 } },
-    whirlingBlades: { name: "Whirling Blades", tags: ["Attack", "AoE", "Physical", "Melee"], type: "attack", stat: "dex", coefficient: 1.43, flat: 6, cooldown: 500, mana: 2, target: "aoe", element: "Physical", weapons: SHORT_BLADES, effects: {},
-        description: "A fast, spinning flurry of blades that cuts through the whole pack.", mastered: { coefficient: 1.77, flat: 11, cooldown: 400, mana: 2 } },
-    toxicRain: { name: "Toxic Rain", tags: ["Attack", "AoE", "Duration", "Chaos"], type: "attack", stat: "dex", coefficient: .80, flat: 4, cooldown: 1000, mana: 6, target: "aoe", element: "Chaos", weapons: BOWS, effects: { bolts: 3, boltDamage: .35, poison: { perSecond: .15, duration: 4 } },
-        description: "Fires 3 venomous arrows, each dealing 35% damage, rolling its own critical strike and adding a Poison stack: 15% of the hit each second for 4 seconds. Stacks without limit.", mastered: { coefficient: .99, flat: 7, cooldown: 850, mana: 5 } },
-    iceShot: { name: "Ice Shot", tags: ["Attack", "AoE", "Duration", "Cold"], type: "attack", stat: "dex", coefficient: 1.30, flat: 5, cooldown: 820, mana: 5, target: "aoe", element: "Cold", weapons: BOWS, effects: { chill: { duration: 3 } },
-        description: "A frost-tipped arrow that bursts over the pack and Chills: the enemy deals 20% less damage for 3 seconds.", mastered: { coefficient: 1.58, flat: 8, cooldown: 700, mana: 4 } },
-    phantomLash: { name: "Phantom Lash", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "dex", coefficient: 1.40, flat: 6, cooldown: 700, mana: 4, element: "Physical", weapons: SHORT_BLADES, effects: { evasionDamage: .016 },
-        description: "A strike from where you no longer stand: adds 1.6% of your Evasion Rating as damage.", mastered: { coefficient: 1.72, flat: 10, cooldown: 580, mana: 3 } },
-    barrage: { name: "Barrage", tags: ["Attack", "Physical"], type: "attack", stat: "dex", coefficient: .50, flat: 4, cooldown: 900, mana: 5, element: "Physical", weapons: BOWS, effects: { bolts: 4, boltDamage: .30, statMore: .03 },
-        description: "A Dexterity stacker: looses 4 arrows in a burst, each dealing 30% damage and rolling its own critical strike, and deals 3% more damage per 10 Dexterity.", mastered: { coefficient: .62, flat: 7, cooldown: 760, mana: 4 } },
+        description: "Rapid frenzied arrows. Every hit gains a Frenzy Charge.", mastered: { coefficient: 1.27, flat: 10, cooldown: 420, mana: 2 } },
+    rendingSlice: { name: "Rending Slice", tags: ["Attack", "Physical", "Strike", "Melee"], type: "attack", stat: "dex", coefficient: .95, flat: 6, cooldown: 700, mana: 4, element: "Physical", weapons: SHORT_BLADES, effects: { bolts: 2, boltDamage: .55 },
+        description: "A rending slice that strikes twice, each strike dealing 55% damage and rolling its own critical strike.", mastered: { coefficient: 1.17, flat: 10, cooldown: 580, mana: 3 } },
+    arrowhail: { name: "Arrowhail", tags: ["Attack", "AoE", "Duration", "Physical"], type: "attack", stat: "dex", coefficient: .64, flat: 3, cooldown: 1000, mana: 6, target: "aoe", element: "Physical", weapons: BOWS, effects: { bolts: 3, boltDamage: .35, bleed: { perSecond: .15, duration: 3, max: 3, onHit: true } },
+        description: "Let your quiver blot out the sun: fires 3 arrows over the pack, each dealing 35% damage, rolling its own critical strike and causing Bleeding [15% of the hit each second for 3 seconds] (up to 3 bleeds).", mastered: { coefficient: .79, flat: 6, cooldown: 850, mana: 5 } },
+    hoarfrostArrow: { name: "Hoarfrost Arrow", tags: ["Attack", "Duration", "Physical", "Cold", "Critical"], type: "attack", stat: "dex", coefficient: .95, flat: 5, cooldown: 900, mana: 4, element: "Physical", weapons: BOWS, effects: { convert: { Cold: 1 }, chill: { duration: 3 }, critBonus: 5, chilledCrit: .5 },
+        description: "An arrow of black ice: all of its Physical damage is converted to Cold (it keeps Physical increases). It Chills [enemy deals 20% less damage for 3 seconds], has +5% Critical Strike Chance, and 50% increased Critical Strike Chance against Chilled enemies.", mastered: { coefficient: 1.18, flat: 9, cooldown: 760, mana: 3 } },
+    viperStrike: { name: "Viper Strike", tags: ["Attack", "Duration", "Physical", "Chaos", "Strike", "Melee"], type: "attack", stat: "dex", coefficient: .89, flat: 4, cooldown: 750, mana: 5, element: "Physical", weapons: SHORT_BLADES, effects: { convert: { Chaos: 1 }, poison: { perSecond: .15, duration: 4 } },
+        description: "Strikes with a venom-coated weapon: all of its Physical damage is converted to Chaos (it keeps Physical increases). Every hit adds a Poison stack: 15% of the hit each second for 4 seconds. Stacks without limit.", mastered: { coefficient: 1.12, flat: 6, cooldown: 600, mana: 4 } },
+    lightningArrow: { name: "Lightning Arrow", tags: ["Attack", "Duration", "Physical", "Lightning"], type: "attack", stat: "dex", coefficient: .77, flat: 4, cooldown: 820, mana: 5, element: "Physical", weapons: BOWS, effects: { convert: { Lightning: 1 }, shock: { duration: 4 } },
+        description: "A charged arrow: all of its Physical damage is converted to Lightning (it keeps Physical increases). It Shocks [enemy takes 15% more damage for 4 seconds].", mastered: { coefficient: .94, flat: 7, cooldown: 700, mana: 4 } },
+    tornadoShot: { name: "Tornado Shot", tags: ["Attack", "AoE", "Physical", "Lightning"], type: "attack", stat: "dex", coefficient: .80, flat: 5, cooldown: 500, mana: 3, target: "aoe", element: "Physical", weapons: BOWS, effects: { convert: { Lightning: 1 } },
+        description: "Arrows loosed in cyclonic fury, tearing through the whole pack: all of its Physical damage is converted to Lightning (it keeps Physical increases).", mastered: { coefficient: 1.00, flat: 9, cooldown: 400, mana: 3 } },
+    whirlingBlades: { name: "Whirling Blades", tags: ["Attack", "AoE", "Physical", "Melee"], type: "attack", stat: "dex", coefficient: 1.07, flat: 6, cooldown: 500, mana: 2, target: "aoe", element: "Physical", weapons: SHORT_BLADES, effects: { momentum: { speed: .10, duration: 3 } },
+        description: "A fast, spinning flurry of blades that cuts through the whole pack. Each kill grants Momentum: 10% increased Attack Speed for 3 seconds (a new kill refreshes it).", mastered: { coefficient: 1.33, flat: 11, cooldown: 400, mana: 2 } },
+    toxicRain: { name: "Toxic Rain", tags: ["Attack", "AoE", "Duration", "Physical", "Chaos"], type: "attack", stat: "dex", coefficient: .49, flat: 3, cooldown: 1000, mana: 6, target: "aoe", element: "Physical", weapons: BOWS, effects: { convert: { Chaos: 1 }, bolts: 3, boltDamage: .35, poison: { perSecond: .15, duration: 4 } },
+        description: "Fires 3 venomous arrows, each dealing 35% damage (all of its Physical damage is converted to Chaos; it keeps Physical increases), rolling its own critical strike and adding a Poison stack: 15% of the hit each second for 4 seconds. Stacks without limit.", mastered: { coefficient: .61, flat: 6, cooldown: 850, mana: 5 } },
+    iceShot: { name: "Ice Shot", tags: ["Attack", "AoE", "Duration", "Physical", "Cold"], type: "attack", stat: "dex", coefficient: .94, flat: 5, cooldown: 820, mana: 5, target: "aoe", element: "Physical", weapons: BOWS, effects: { convert: { Cold: 1 }, chill: { duration: 3 } },
+        description: "A frost-tipped arrow that bursts over the pack: all of its Physical damage is converted to Cold (it keeps Physical increases). It Chills: the enemy deals 20% less damage for 3 seconds.", mastered: { coefficient: 1.14, flat: 8, cooldown: 700, mana: 4 } },
 
     // Witch / Intelligence (Fire, Cold, Lightning, Chaos)
-    spark: { name: "Spark", tags: ["AoE", "Lightning", "Spell"], type: "spell", stat: "int", coefficient: .34, flat: 1, cooldown: 500, mana: 3, target: "aoe", element: "Lightning", weapons: SPELL_FOCI, effects: { bolts: 3, boltDamage: .40 },
-        description: "Fires 3 errant bolts, each dealing 40% damage and rolling its own critical strike.", mastered: { coefficient: .72, flat: 5, cooldown: 400, mana: 3 } },
-    frostbolt: { name: "Frostbolt", tags: ["Duration", "Cold", "Spell"], type: "spell", stat: "int", coefficient: .94, flat: 3, cooldown: 850, mana: 5, element: "Cold", weapons: SPELL_FOCI, effects: { chill: { duration: 3 } },
-        description: "A chilling orb of ice. Chilled enemies deal 20% less damage for 3 seconds.", mastered: { coefficient: 2.00, flat: 8, cooldown: 700, mana: 4 } },
-    arc: { name: "Arc", tags: ["Chaining", "Lightning", "Spell"], type: "spell", stat: "int", coefficient: .57, flat: 4, cooldown: 900, mana: 8, target: "chain", element: "Lightning", weapons: SPELL_FOCI, effects: { carryOverkill: true },
-        description: "Lightning that chains on: damage left over from a killing blow arcs into the next pack.", mastered: { coefficient: 1.18, flat: 10, cooldown: 750, mana: 7 } },
-    fireball: { name: "Fireball", tags: ["Duration", "Fire", "Spell"], type: "spell", stat: "int", coefficient: 1.00, flat: 3, cooldown: 1000, mana: 6, element: "Fire", weapons: SPELL_FOCI, effects: { ignite: { chance: .35, perSecond: .30, duration: 3 } },
-        description: "A burning orb with a 35% chance to Ignite: the enemy burns for 30% of the hit each second for 3 seconds (only the strongest burn applies).", mastered: { coefficient: 2.15, flat: 10, cooldown: 850, mana: 5 } },
-    voidBlast: { name: "Void Blast", tags: ["Duration", "Chaos", "Spell"], type: "spell", stat: "int", coefficient: 1.50, flat: 4, cooldown: 1100, mana: 10, element: "Chaos", weapons: SPELL_FOCI, effects: { wither: { perStack: .05, max: 6, duration: 6 } },
-        description: "A burst of raw chaos that Withers (up to 6 stacks, 6 seconds): the enemy takes 5% more damage per stack.", mastered: { coefficient: 3.25, flat: 12, cooldown: 950, mana: 8 } },
-    glacialSpike: { name: "Glacial Spike", tags: ["Duration", "Cold", "Spell"], type: "spell", stat: "int", coefficient: 1.6, flat: 6, cooldown: 1400, mana: 12, element: "Cold", weapons: SPELL_FOCI, effects: { freeze: { chance: .30, duration: 2 }, chill: { duration: 3 } },
-        description: "A spear of ice that Chills, with a 30% chance to Freeze the enemy solid for 2 seconds (it can't attack).", mastered: { coefficient: 3.25, flat: 15, cooldown: 1200, mana: 10 } },
-    incinerate: { name: "Incinerate", tags: ["Chaining", "Fire", "Spell"], type: "spell", stat: "int", coefficient: .94, flat: 5, cooldown: 1750, mana: 16, target: "chain", element: "Fire", weapons: SPELL_FOCI, effects: { ramp: .25, rampMax: 5 },
-        description: "A focused beam of fire that intensifies: each consecutive cast on the same enemy deals 25% more damage, up to 100% more.", mastered: { coefficient: 2.20, flat: 14, cooldown: 1500, mana: 14 } },
-    essenceDrain: { name: "Essence Drain", tags: ["Duration", "Chaos", "Spell"], type: "spell", stat: "int", coefficient: .36, flat: 1, cooldown: 900, mana: 7, element: "Chaos", weapons: SPELL_FOCI, effects: { drain: { perSecond: .5, duration: 4, spread: .4 } },
-        description: "A weak bolt of chaos that Drains the enemy: 50% of the hit each second for 4 seconds. Drains stack without limit. When a Drained enemy dies, there is a 40% chance its Drains spread to the next pack.", mastered: { coefficient: .76, flat: 5, cooldown: 750, mana: 6 } },
-    rimeNova: { name: "Rime Nova", tags: ["AoE", "Cold", "Spell"], type: "spell", stat: "int", coefficient: .74, flat: 5, cooldown: 1100, mana: 9, target: "aoe", element: "Cold", weapons: SPELL_FOCI, effects: { esDamage: .01 },
-        description: "A ring of frost drawn from your ward: adds 1% of your maximum Energy Shield as damage.", mastered: { coefficient: 1.56, flat: 15, cooldown: 950, mana: 8 } },
-    firestorm: { name: "Firestorm", tags: ["AoE", "Duration", "Fire", "Spell"], type: "spell", stat: "int", coefficient: .70, flat: 4, cooldown: 1000, mana: 8, target: "aoe", element: "Fire", weapons: SPELL_FOCI, effects: { ignite: { chance: .5, perSecond: .20, duration: 3 } },
-        description: "Flaming bolts rain down on the whole pack, with a 50% chance to Ignite: the enemy burns for 20% of the hit each second for 3 seconds (only the strongest burn applies).", mastered: { coefficient: 1.50, flat: 12, cooldown: 850, mana: 7 } },
-    plagueNova: { name: "Plague Nova", tags: ["AoE", "Duration", "Chaos", "Spell"], type: "spell", stat: "int", coefficient: .75, flat: 3, cooldown: 1000, mana: 8, target: "aoe", element: "Chaos", weapons: SPELL_FOCI, effects: { poison: { perSecond: .15, duration: 4 } },
+    spark: { name: "Spark", tags: ["AoE", "Lightning", "Spell"], type: "spell", stat: "int", coefficient: .34, flat: 1, cooldown: 500, mana: 3, target: "aoe", element: "Lightning", weapons: SPELL_FOCI, effects: { bolts: 3, boltDamage: .40, powerSpeed: .04 },
+        description: "Fires 3 errant bolts, each dealing 40% damage and rolling its own critical strike. Each Power Charge grants 4% increased Cast Speed with it.", mastered: { coefficient: .72, flat: 5, cooldown: 400, mana: 3 } },
+    frostbolt: { name: "Frostbolt", tags: ["Duration", "Cold", "Spell"], type: "spell", stat: "int", coefficient: 1.22, flat: 3, cooldown: 850, mana: 5, element: "Cold", weapons: SPELL_FOCI, effects: { chill: { duration: 3 }, esFlat: .05 },
+        description: "A piercing bolt of cold that Chills [enemy deals 20% less damage for 3 seconds]. Its hit adds 5% of your maximum Energy Shield as damage, which damage increases don't scale.", mastered: { coefficient: 2.60, flat: 8, cooldown: 700, mana: 4 } },
+    fireball: { name: "Firebolt", tags: ["Duration", "Fire", "Spell"], type: "spell", stat: "int", coefficient: 1.45, flat: 3, cooldown: 1000, mana: 6, element: "Fire", weapons: SPELL_FOCI, effects: { ignite: { chance: .35, perSecond: .30, duration: 3 } },
+        description: "A bolt of flame with a 35% chance to Ignite: the enemy burns for 30% of the hit each second for 3 seconds (only the strongest burn applies).", mastered: { coefficient: 3.1, flat: 10, cooldown: 850, mana: 5 } },
+    essenceDrain: { name: "Essence Drain", tags: ["Duration", "Chaos", "Spell"], type: "spell", stat: "int", coefficient: .34, flat: 1, cooldown: 900, mana: 7, element: "Chaos", weapons: SPELL_FOCI, effects: { drain: { perSecond: .22, duration: 4, spread: .25 } },
+        description: "A weak bolt of chaos that Drains the enemy: 22% of the hit each second for 4 seconds. Drains stack without limit. When a Drained enemy dies, there is a 25% chance its Drains spread to the next pack, keeping their time left at half their damage.", mastered: { coefficient: .72, flat: 5, cooldown: 750, mana: 6 } },
+    freezeSnap: { name: "Freeze Snap", tags: ["AoE", "Duration", "Cold", "Spell"], type: "spell", stat: "int", coefficient: 1.08, flat: 5, cooldown: 1100, mana: 9, target: "aoe", element: "Cold", weapons: SPELL_FOCI, effects: { chill: { duration: 3 }, freeze: { chance: .15, duration: 1 } },
+        description: "Freeze everything around you: a burst of cold over the pack that Chills [enemy deals 20% less damage for 3 seconds], with a 15% chance to Freeze [enemy cannot attack] for 1 second.", mastered: { coefficient: 2.27, flat: 15, cooldown: 950, mana: 8 } },
+    firestorm: { name: "Firestorm", tags: ["AoE", "Duration", "Fire", "Spell"], type: "spell", stat: "int", coefficient: 1.01, flat: 4, cooldown: 1000, mana: 8, target: "aoe", element: "Fire", weapons: SPELL_FOCI, effects: { ignite: { chance: .5, perSecond: .20, duration: 3 } },
+        description: "Flaming bolts rain down on the whole pack, with a 50% chance to Ignite: the enemy burns for 20% of the hit each second for 3 seconds (only the strongest burn applies).", mastered: { coefficient: 2.16, flat: 12, cooldown: 850, mana: 7 } },
+    plagueNova: { name: "Death Contagion", tags: ["AoE", "Duration", "Chaos", "Spell"], type: "spell", stat: "int", coefficient: .75, flat: 3, cooldown: 1000, mana: 8, target: "aoe", element: "Chaos", weapons: SPELL_FOCI, effects: { poison: { perSecond: .15, duration: 4 } },
         description: "A wave of rot that Poisons the whole pack: every hit adds a Poison stack, 15% of the hit each second for 4 seconds. Stacks without limit.", mastered: { coefficient: 1.55, flat: 10, cooldown: 850, mana: 7 } },
-    stormLance: { name: "Storm Lance", tags: ["Lightning", "Spell"], type: "spell", stat: "int", coefficient: .70, flat: 3, cooldown: 850, mana: 6, element: "Lightning", weapons: SPELL_FOCI, effects: { statMore: .03 },
-        description: "An Intelligence stacker: a lance of lightning that grows with your mind, dealing 3% more damage per 10 Intelligence.", mastered: { coefficient: 1.55, flat: 8, cooldown: 700, mana: 5 } },
+    stormLance: { name: "Storm Lance", tags: ["Duration", "Lightning", "Spell"], type: "spell", stat: "int", coefficient: 1.05, flat: 3, cooldown: 850, mana: 6, element: "Lightning", weapons: SPELL_FOCI, effects: { shock: { duration: 4 } },
+        description: "Call upon the power of the storm: a lance of lightning that Shocks [enemy takes 15% more damage for 4 seconds].", mastered: { coefficient: 2.33, flat: 8, cooldown: 700, mana: 5 } },
     // Raise Army: its element, targeting, numbers and mechanic come from the chosen minion type (minionTypes, see armySkill).
     raiseArmy: { name: "Raise Army", tags: ["Attack", "Spell", "Minion"], type: "spell", stat: "int", minion: true, coefficient: .80, flat: 3, cooldown: 1000, mana: 0, element: "Physical", weapons: SPELL_FOCI, effects: {},
         description: "Raise an undying army: Gravewake Skeletons, Taerkan Mages or Grimrot Wraiths. Each volley, every minion strikes with its own full hit, so more minions deal more damage. Minions reserve Mana and cost Mana upkeep each second while you fight. All your Spell Damage and other bonuses apply to them.", mastered: { cooldown: 850 } }
 };
+// Strikes: every chance to make a pack explode is halved (strikeExplodeScale); the skill text says so.
+const STRIKE_EXPLODE_SCALE = .5;
+Object.values(skills).forEach(skill => { if (skill.tags.includes("Strike")) skill.description += " As a Strike, its chances to make a pack explode are halved." });
 // ----- Raise Army (Witch minions) -----
 // One skill, three kinds of minion, chosen in Town on the Minion Management panel (by the Inventory paperdoll).
 // Every use is one volley: one full hit per fighting minion (`bolts`), each dealing MINION_HIT_SHARE of the skill's hit,
@@ -154,19 +151,42 @@ const MINION_RESERVE_BASE = .50,
     MINION_HIT_SHARE = .1,
     MINION_SHOWN = 12, // most minion figures drawn (the count is still shown in full)
     MINION_ELEMENTS = ["Fire", "Cold", "Lightning"];
+// Auras: one at a time (or none), chosen in the paperdoll's aura socket and changed freely. Defences only.
+// `reserve` is the share of maximum Mana it reserves (Life with Blood Magic), divided by (1 + Mana Reservation
+// Efficiency from gear). `stats` are read through auraStat (js/stats.js); `text` is what the socket and picker show.
+// The order here is the picker's order.
+// Aura levels: auras open at the first Milestone (character level 10) and gain a level at each Milestone (character
+// level only, never Player Level from gear). Level 1 has `floor` (AURA_FLOOR unless set) of the full `stats`, rising
+// evenly to the full stats at level 5 (character level 50). Reservation is the same at every level. In `text`, {stat}
+// shows that stat at the aura's level (see auraValue / auraText).
+const AURA_FLOOR = .5;
+const auras = {
+    determination: { name: "Determination", reserve: .5, stats: { armourPct: .3 }, text: ["{armourPct}% increased Armour"] },
+    grace: { name: "Grace", reserve: .5, stats: { evasionPct: .3 }, text: ["{evasionPct}% increased Evasion Rating"] },
+    discipline: { name: "Discipline", reserve: .5, floor: .7, stats: { esMore: .1, esRecharge: .15 }, text: ["{esMore}% more maximum Energy Shield", "Energy Shield recharges {esRecharge}% faster"] },
+    purityOfElements: { name: "Purity of Elements", reserve: .35, stats: { elementalRes: 20 }, text: ["+{elementalRes}% to all Elemental Resistances"] },
+    temperance: { name: "Temperance", reserve: .35, stats: { chaosRes: 20 }, text: ["+{chaosRes}% to Chaos Resistance"] },
+    stoneward: { name: "Stoneward", reserve: .4, stats: { physAsCold: .2 }, text: ["{physAsCold}% of Physical Damage from Hits taken as Cold Damage"] },
+    vitality: { name: "Vitality", reserve: .35, stats: { regenPct: .01 }, text: ["Regenerate {regenPct}% of maximum Life per second"] },
+    blooddrinker: { name: "Blooddrinker", reserve: .25, floor: .75, stats: { lifeLeech: .0025 }, text: ["Leech {lifeLeech}% of Damage dealt as Life"] }
+};
+
+// Share of a Chaos hit that skips Energy Shield and goes straight to Life (the rest hits Energy Shield first).
+const CHAOS_ES_BYPASS = .6;
+function chaosEsBypass() { return CHAOS_ES_BYPASS }
 const minionTypes = {
-    skeletons: { name: "Gravewake Skeletons", short: "Skeletons", element: "Physical", manaDamage: .15, hitMore: 1.15, coefficient: .70, flat: 3, mastered: { coefficient: 1.50, flat: 9 }, effects: { rend: { perStack: .06, max: 5, duration: 4 } },
-        text: "Single target: each Skeleton's hit adds a Rend stack (up to 5, 4 seconds): the enemy takes 6% more Physical damage per stack. Each hit adds Physical Damage equal to 15% of your maximum Mana." },
-    mages: { name: "Taerkan Mages", short: "Mages", target: "aoe", manaDamage: .10, hitMore: 1.08, coefficient: .64, flat: 3, mastered: { coefficient: 1.36, flat: 9 }, effects: { carryOverkill: true },
+    skeletons: { name: "Gravewake Skeletons", short: "Skeletons", element: "Physical", manaDamage: .15, hitMore: .97, coefficient: .70, flat: 3, mastered: { coefficient: 1.50, flat: 9 }, effects: { rend: { perStack: .06, max: 5, duration: 4 } },
+        text: "Single target: each Skeleton's hit adds a Rend [enemy takes 6% more Physical damage per stack] stack (up to 5, 4 seconds). Each hit adds Physical Damage equal to 15% of your maximum Mana." },
+    mages: { name: "Taerkan Mages", short: "Mages", target: "aoe", manaDamage: .10, hitMore: 1.24, coefficient: .64, flat: 3, mastered: { coefficient: 1.36, flat: 9 }, effects: { carryOverkill: true },
         elementEffects: { Fire: { ignite: { chance: .35, perSecond: .30, duration: 3 } }, Cold: { chill: { duration: 3 }, freeze: { chance: .04, duration: 1 } }, Lightning: { shock: { duration: 4 } } },
         text: "Area: bolts of your chosen element strike the whole pack, and damage left over from a killing blow carries into the next pack. Fire Ignites (35% chance, 30% of the hit each second for 3 seconds), Cold Chills and has a 4% chance per Mage to Freeze for 1 second, Lightning Shocks. Each hit adds damage equal to 10% of your maximum Mana." },
-    wraiths: { name: "Grimrot Wraiths", short: "Wraiths", element: "Chaos", target: "chain", manaDamage: .10, coefficient: .53, flat: 3, mastered: { coefficient: 1.14, flat: 8 }, effects: { poison: { perSecond: .15, duration: 4 }, wither: { perStack: .05, max: 6, duration: 6 } },
+    wraiths: { name: "Grimrot Wraiths", short: "Wraiths", element: "Chaos", target: "chain", manaDamage: .10, hitMore: .71, coefficient: .53, flat: 3, mastered: { coefficient: 1.14, flat: 8 }, effects: { poison: { perSecond: .15, duration: 4 }, wither: { perStack: .05, max: 6, duration: 6 } },
         text: "Chain: each Wraith's hit Poisons (15% of the hit each second for 4 seconds, stacking without limit) and Withers (up to 6 stacks, 6 seconds): the enemy takes 5% more damage per stack. Each hit adds damage equal to 10% of your maximum Mana." }
 };
 const defaultMinions = () => ({ type: "skeletons", element: "Fire", count: 5, cores: {} });
 // The class whose stat a skill uses: its skills are listed first and in its colour.
 const skillClass = skill => ({ str: "marauder", dex: "ranger", int: "witch" })[skill.stat];
-const recommendedSkill = { marauder: "heavyStrike", witch: "fireball", ranger: "frenzy" };
+const recommendedSkill = { marauder: "heavyStrike", witch: "spark", ranger: "frenzy" };
 // Each enemy deals one damage type: physical (reduced by Armour) or fire / cold / lightning / chaos
 // (reduced by that Resistance). resPenalty lowers your elemental resistances while fighting in the zone,
 // chaosPenalty your Chaos Resistance (maps count as the Wastes, plus their own mods).
@@ -177,13 +197,14 @@ const recommendedSkill = { marauder: "heavyStrike", witch: "fireball", ranger: "
 // gear sparingly, so crafting carries a build through the campaign, and maps are where loot pours (about 3.5x a Wastes
 // pack). Drops still rise zone by zone; motes and treasures rise by zone in their own tables.
 // Per map kill, MAP_LOOT_MORE raises item drops and MAP_CURRENCY_MORE raises motes, Treasures and gold.
+// packLife / packDamage: more Life / damage for that zone's packs only (never bosses); Zone 5's also apply to map and Depths packs.
 const ZONE_MONSTER_LIFE = 5, MAP_LOOT_MORE = 3, MAP_CURRENCY_MORE = 2.1, MAP_TIER_YIELD = .03;
 const zones = {
-    beach: { name: "Zone 1: The Beach", min: 1, max: 10, hp: 52, damage: 8, xp: 27, xpRate: .143, dropRate: .05, goldMin: 7, goldMax: 14, resPenalty: 0, enemies: [{ name: "Drowned Ghoul", type: "physical" }, { name: "Salted Skeleton", type: "physical" }, { name: "Corpse Crab", type: "physical" }, { name: "Tidebound Walker", type: "cold" }, { name: "Salt Wraith", type: "cold" }] },
-    caves: { name: "Zone 2: The Caves", min: 11, max: 20, hp: 267, damage: 29, xp: 101, xpRate: .354, dropRate: .095, goldMin: 25, goldMax: 48, resPenalty: 0, enemies: [{ name: "Bone Lantern", type: "fire" }, { name: "Cave Wight", type: "cold" }, { name: "Rotting Miner", type: "physical" }, { name: "Mossbone Brute", type: "physical" }, { name: "Blind Burrower", type: "chaos" }] },
-    marsh: { name: "Zone 3: The Blighted Marsh", min: 21, max: 30, hp: 518, damage: 78, xp: 255, xpRate: .696, dropRate: .145, goldMin: 58, goldMax: 96, resPenalty: 10, chaosPenalty: 5, deathXpLoss: .05, enemies: [{ name: "Bog Revenant", type: "physical" }, { name: "Plague Toad", type: "chaos" }, { name: "Marsh Hag", type: "lightning" }, { name: "Fen Stalker", type: "physical" }, { name: "Rotting Treant", type: "chaos" }] },
-    keep: { name: "Zone 4: The Forsaken Keep", min: 31, max: 40, hp: 1154, damage: 255, xp: 616, xpRate: 1.7, dropRate: .65, goldMin: 144, goldMax: 228, resPenalty: 20, chaosPenalty: 10, deathXpLoss: .05, enemies: [{ name: "Blackguard Shade", type: "chaos" }, { name: "Crypt Knight", type: "physical" }, { name: "Cinder Warlock", type: "fire" }, { name: "Iron Wraith", type: "cold" }, { name: "Hollow Captain", type: "lightning" }] },
-    wastes: { name: "Zone 5: The Cinder Wastes", min: 41, max: 50, hp: 2565, damage: 560, xp: 2100, xpRate: 2.58, dropRate: .8, goldMin: 420, goldMax: 648, resPenalty: 25, chaosPenalty: 15, deathXpLoss: .05, enemies: [{ name: "Ashbound Revenant", type: "chaos" }, { name: "Cinder Hound", type: "fire" }, { name: "Charred Knight", type: "physical" }, { name: "Ember Wraith", type: "fire" }, { name: "Smouldering Colossus", type: "physical" }] }
+    beach: { name: "Zone 1: The Beach", min: 1, max: 10, hp: 52, damage: 10, xp: 27, xpRate: .143, dropRate: .05, goldMin: 7, goldMax: 14, resPenalty: 0, enemies: [{ name: "Drowned Ghoul", type: "physical" }, { name: "Salted Skeleton", type: "physical" }, { name: "Corpse Crab", type: "physical" }, { name: "Tidebound Walker", type: "cold" }, { name: "Salt Wraith", type: "cold" }] },
+    caves: { name: "Zone 2: The Caves", min: 11, max: 20, hp: 267, damage: 47, xp: 101, xpRate: .354, dropRate: .095, goldMin: 25, goldMax: 48, resPenalty: 0, enemies: [{ name: "Bone Lantern", type: "fire" }, { name: "Cave Wight", type: "cold" }, { name: "Rotting Miner", type: "physical" }, { name: "Mossbone Brute", type: "physical" }, { name: "Blind Burrower", type: "chaos" }] },
+    marsh: { name: "Zone 3: The Blighted Marsh", min: 21, max: 30, hp: 518, packDamage: 1.15, damage: 137, xp: 255, xpRate: .696, dropRate: .145, goldMin: 58, goldMax: 96, resPenalty: 10, chaosPenalty: 5, deathXpLoss: .05, enemies: [{ name: "Bog Revenant", type: "physical" }, { name: "Plague Toad", type: "chaos" }, { name: "Marsh Hag", type: "lightning" }, { name: "Fen Stalker", type: "cold" }, { name: "Rotting Treant", type: "chaos" }] },
+    keep: { name: "Zone 4: The Forsaken Keep", min: 31, max: 40, hp: 1154, packDamage: 1.15, damage: 260, xp: 616, xpRate: 1.7, dropRate: .65, goldMin: 144, goldMax: 228, resPenalty: 20, chaosPenalty: 10, deathXpLoss: .05, enemies: [{ name: "Blackguard Shade", type: "chaos" }, { name: "Crypt Knight", type: "physical" }, { name: "Cinder Warlock", type: "fire" }, { name: "Iron Wraith", type: "cold" }, { name: "Hollow Captain", type: "lightning" }] },
+    wastes: { name: "Zone 5: The Cinder Wastes", min: 41, max: 50, hp: 2565, packLife: 1.3, packDamage: 1.15, damage: 560, xp: 2100, xpRate: 2.58, dropRate: .8, goldMin: 420, goldMax: 648, resPenalty: 25, chaosPenalty: 15, deathXpLoss: .05, enemies: [{ name: "Ashbound Revenant", type: "chaos" }, { name: "Cinder Hound", type: "fire" }, { name: "Charred Knight", type: "physical" }, { name: "Ember Wraith", type: "fire" }, { name: "Smouldering Colossus", type: "physical" }] }
 };
 // Expedition Map zone cards: a short description of each zone, the loot it's known for, and an enemy to show.
 const zoneInfo = {
@@ -241,7 +262,10 @@ const damageTypes = ["physical", "fire", "cold", "lightning", "chaos"],
 // Old saves may reference zones that no longer exist.
 const zoneRenames = { arena: "wastes" };
 // Saved characters using a skill that was reworked into another one.
-const skillRenames = { lightningSpear: "tornadoShot" };
+// Old skill keys and the skill a saved character moves to (the 2026-11-22 skill rework removed or merged these).
+const skillRenames = { lightningSpear: "tornadoShot", earthshatter: "sunder", infernalBlow: "bloodfireSlam", lacerate: "boneRend", bonecrusher: "glacialHammer",
+    puncturingShot: "arrowhail", snipe: "hoarfrostArrow", heavyShot: "frenzy", phantomLash: "rendingSlice", barrage: "arrowhail",
+    arc: "spark", voidBlast: "essenceDrain", glacialSpike: "frostbolt", incinerate: "fireball", rimeNova: "freezeSnap" };
 // About 1 Reflected Mote per this many Sublime Motes, in every zone.
 const TRANSMUTES_PER_MIRROR = 28019.52;
 const currencyDropRates = {
@@ -307,23 +331,24 @@ const MAP_UNLOCK_LEVEL = 50,
     MAX_MAP_TIER = 10,
     MAP_STASH_LIMIT = 40, // maps only; Boss Keys always fit
     MAP_PORTALS = 6, // deaths allowed inside one map
-    MAP_TIER_POWER = .15, // monsters get +15% life per tier above 1 (Tier 1 = a level-50 Zone 5 monster)
-    MAP_TIER_DAMAGE = .07, // ...and +7% damage per tier above 1
+    MAP_TIER_POWER = .35, // monsters get +35% life per tier above 1 (Tier 1 = a level-50 Zone 5 monster)
+    MAP_TIER_DAMAGE = .15, // ...and +15% damage per tier above 1
+    MAP_TIER_ACCURACY = .10, // ...and +10% accuracy per tier above 1 (see monsterAccuracy)
     MAP_TIER_QUANTITY = 4, // base Item Quantity % per map tier, before map mods
     MAP_TIER_RARITY = 6, // base Item Rarity % per map tier, before map mods
     MAP_DROP_CHANCE = .006, // per kill inside a map, × item quantity (plus one reward map per completed map)
     OPEN_WORLD_MAP_CHANCE = .012, // per kill in Zone 5 from MAP_DROP_LEVEL (always Tier 1)
     BOSS_KEY_CHANCE = .004, // per kill inside a map (1 in 250, between Exalted and Divine), × item quantity
-    BOSS_LIFE = 7.8, // every boss: map, Depths, unique map finales, campaign gates and the Training Grounds
+    BOSS_LIFE = 8, // every boss: map, Depths, unique map finales, campaign gates and the Training Grounds
     BOSS_DAMAGE = 1.32,
     MAP_BASE_LIFE = 1.5, // every map monster, Tier 1 up: the Labyrinth's entry gear check
-    MAP_BASE_DAMAGE = 1.15,
-    MAP_BOSS_LIFE_MORE = 2, // Labyrinth bosses on top of BOSS_LIFE: a gear check before each new tier
-    MAP_BOSS_DAMAGE_MORE = 1.25,
+    MAP_BASE_DAMAGE = 1.2,
+    MAP_BOSS_LIFE_MORE = 5, // Labyrinth bosses on top of BOSS_LIFE: a gear check before each new tier
+    MAP_BOSS_DAMAGE_MORE = 1.3,
     GATE_LIFE_MORE = 3, // campaign gate bosses (gateBosses) on top of BOSS_LIFE: a gear check before each new zone.
     // The Labyrinth Sentinel comes out at a Tier 1 Labyrinth boss's Life and about three quarters of its damage.
     GATE_DAMAGE_MORE = 1.2,
-    UNIQUE_MAP_CHANCE = .03, // chance that a map dropped by a map monster is a unique map instead
+    UNIQUE_MAP_CHANCE = .04, // chance that a map dropped by a map monster is a unique map instead
     UNIQUE_MAP_QUANTITY = 50, // every unique map's Item Quantity %, in place of the tier base and mods
     UNIQUE_MAP_RARITY = 100, // every unique map's Item Rarity %
     ELDERSQUID_MAX_UNIQUE_TIER = 6; // The Eldersquid's uniques skip the commonest tiers (7–9)
@@ -403,212 +428,18 @@ const uniqueMapDefs = {
 };
 // Carlisle and Genevieve's Map Juicing is retired (Labyrinth Tomes replace it): saves with juiced maps get their gold back.
 const RETIRED_JUICE_GOLD = { rareMonsters: 750000, uniqueTier3: 1000000, uniqueTier2: 1500000, uniqueTier1: 2000000, goldForUniques: 500000, currency: 750000, rarity: 750000, bossKeys: 1000000 };
-// ---------------------------------------------------------------------------------------------
-// Passive webs (the Atanhoa Web): one per class.
-//
-// Layout:
-//   - You start at your class's Heart in the middle. A node can be taken only if it touches the Heart
-//     or a node you already hold, so the web is walked outward one point at a time. Every node costs 1.
-//   - Five regions fan out from the Heart, one build profile each. A region is a road of 11 nodes:
-//     small nodes, named Notables, and a Keystone at the far end. A short spur branches off the
-//     region's first Notable.
-//   - Roads link neighbouring regions three times (near the Heart, in the middle, and near the edge).
-//     They carry the class's defences, so every build can pick some up on the way.
-//   - You can hold at most MAX_KEYSTONES Keystones; they open one at a time at KEYSTONE_LEVELS (see keystoneLimit).
-//   - Power spikes stay dormant until a character level (PASSIVE_STAT_LEVELS): the node can be taken
-//     earlier (it may sit on the way to others), but that stat counts only from that level on.
-//   - `stats` use the stat names in passiveStatLabels below. A node without a `title` is named after
-//     its first stat. Node keys are built from the class prefix, region key and position
-//     (see buildPassiveWeb in js/stats.js), except Notables and Keystones, which have their own.
-// ---------------------------------------------------------------------------------------------
-const MAX_KEYSTONES = 3,
-    KEYSTONE_LEVELS = [30, 40, 50], // character level that opens the 1st, 2nd and 3rd Keystone
-    PASSIVE_STAT_LEVELS = { dualWield: { marauder: 13, witch: 13, ranger: 8 }, maxRes: { marauder: 30, witch: 30, ranger: 30 } },
-    MILESTONE_EVERY = 10, // character levels per Milestone...
+// The passive tree itself (the Atanhoa Web, shared by every class) lives in js/passive-tree.js.
+const MILESTONE_EVERY = 10, // character levels per Milestone...
     MILESTONE_BONUS = .10, // ...each giving 10% increased maximum Life, maximum Energy Shield and Damage...
-    MILESTONE_POINTS = 2, // ...and this many extra passive points
+    MILESTONE_POINTS = [2, 4, 2, 4, 4], // ...and this many extra passive points (levels 10, 20, 30, 40 and 50): 65 points at level 50
     // Infinite Tier (after the Tier 10 boss): Tier 10 maps opened with it on count packs slain toward ranks.
     INFINITE_KILLS_PER_RANK = 500, // about 5 Tier 10 maps
     INFINITE_RANK_MORE = .05, // each rank: 5% more Life, ES, Armour, Evasion and Damage (additive across ranks)
     INFINITE_RANK_YIELD = 1, // ...and +1% Item Quantity and Rarity in Infinite maps
     INFINITE_REWARD_EVERY = 10, // ranks per Infinite reward (see grantInfiniteReward)
     INFINITE_REWARD_MAPS = 5, // Tier 10 maps in every Infinite reward
-    INFINITE_ENEMY_EXPONENT = .7; // Infinite monsters get your rank multiplier to this power, so they fall further behind
-// regions: listed clockwise from the top. path: the region's 11 nodes from the Heart outward.
-// spur: 2 nodes branching off the path's first Notable. glow: the stat colours (WEB_FAMILY_COLOURS) of the
-// region's shimmer on the web's backdrop. roads: the stats on the links between
-// neighbouring regions; inner (1 node, alternating between the two entries), middle and outer (2 nodes each).
-const passiveTrees = {
-    marauder: {
-        prefix: "mar", heart: "Marauder's Heart",
-        roads: { inner: [{ str: 5 }, { life: 20, armour: 25 }], middle: [{ life: 40 }, { armourPct: .06 }], outer: [{ lifePct: .06 }, { elementalRes: 6 }] },
-        regions: [
-            { key: "ravager", title: "Ravager", text: "Two-handed Physical hits", glow: ["physical"], path: [
-                { stats: { physical: .10 } }, { stats: { str: 4 } },
-                { key: "mar_titansGrip", title: "Titan's Grip", stats: { twoHandDamage: .20, physical: .10, crit: 1, leech: .006 } },
-                { stats: { physical: .10 } }, { stats: { twoHandDamage: .08 } },
-                { key: "mar_boneBreaker", title: "Bone Breaker", stats: { crit: 3, critMulti: .20 } },
-                { stats: { str: 4 } }, { stats: { physical: .10 } },
-                { key: "mar_crushingBlows", title: "Crushing Blows", stats: { physical: .30, twoHandDamage: .20 } },
-                { stats: { twoHandDamage: .08 } },
-                { key: "mar_juggernaut", title: "Folk Hero", keystone: true, stats: { physical: .10, damageReduction: .12, doubleStrike: .50 } }],
-              spur: [{ stats: { life: 25 } }, { key: "mar_bruteForce", title: "Brute Force", stats: { str: 6, life: 40 } }] },
-            { key: "berserker", title: "Berserker", text: "Dual wielding, speed and Leech", glow: ["speed", "life"], path: [
-                { stats: { oneHandDamage: .08 } },
-                { key: "mar_dualWield", title: "Dual Wield Training", stats: { dualWield: 1 } },
-                { stats: { dualWieldSpeed: .04 } }, { stats: { physical: .06 } },
-                { key: "mar_twinFury", title: "Twin Fury", stats: { dualWieldSpeed: .10, oneHandDamage: .10 } },
-                { stats: { leech: .004 } }, { stats: { dualWieldSpeed: .04 } },
-                { key: "mar_bloodlust", title: "Bloodlust", stats: { leech: .006, oneHandDamage: .18, lifeOnKillPct: .01 } },
-                { stats: { physical: .06 } }, { stats: { attackSpeed: .04 } },
-                { key: "mar_rampage", title: "Rampage", keystone: true, stats: { attackSpeedMore: .10, armourPct: -.25 } }],
-              spur: [{ stats: { attackSpeed: .03 } }, { key: "mar_endlessFury", title: "Endless Fury", stats: { attackSpeed: .07, regen: 4 } }] },
-            { key: "tribalist", title: "Tribalist", text: "Fire and Cold melee", glow: ["fire", "cold"], path: [
-                { stats: { elemental: .06 } }, { stats: { fire: .08 } },
-                { key: "mar_burningBlood", title: "Burning Blood", stats: { fire: .15, regen: 6 } },
-                { stats: { cold: .08 } }, { stats: { elemental: .06 } },
-                { key: "mar_glacialCore", title: "Glacial Core", stats: { cold: .15, elemental: .08 } },
-                { stats: { str: 4 } }, { stats: { elemental: .06 } },
-                { key: "mar_executioner", title: "Executioner", stats: { elemental: .18, executeDamage: .15 } },
-                { stats: { elemental: .06 } },
-                { key: "mar_tribalFury", title: "Tribal Fury", keystone: true, stats: { tribalFury: .20, lifePct: -.10 } }],
-              spur: [{ stats: { life: 25 } }, { key: "mar_warpaint", title: "Warpaint", stats: { life: 40, elementalRes: 6, chargeDuration: .10 } }] },
-            { key: "bastion", title: "Bastion", text: "Shield, Block and one-handed weapons", glow: ["armour"], path: [
-                { stats: { block: 2 } }, { stats: { oneHandDamage: .08 } },
-                { key: "mar_shieldTraining", title: "Shield Training", stats: { block: 6, chargeDuration: .10 } },
-                { stats: { armourPct: .06 } }, { stats: { oneHandDamage: .08 } },
-                { key: "mar_shieldWall", title: "Shield Wall", stats: { block: 6, armourPct: .12 } },
-                { stats: { life: 30 } }, { stats: { physical: .12 } },
-                { key: "mar_shieldMastery", title: "Shield Mastery", stats: { block: 7, regenPct: .004, oneHandDamage: .10 } },
-                { stats: { block: 2 } },
-                { key: "mar_ironBulwark", title: "Iron Bulwark", keystone: true, stats: { blockToArmour: 100 } }],
-              spur: [{ stats: { armourPct: .06 } }, { key: "mar_bulwark", title: "Bulwark", stats: { armourPct: .10, regenPct: .002 } }] },
-            { key: "juggernaut", title: "Juggernaut", text: "Life, Armour and Resistances", glow: ["life", "armour"], path: [
-                { stats: { life: 30 } }, { stats: { armourPct: .06 } },
-                { key: "mar_thickSkin", title: "Thick Skin", stats: { lifePct: .06, elementalRes: 4 } },
-                { stats: { life: 35 } }, { stats: { armourPct: .06 } },
-                { key: "mar_graniteFlesh", title: "Granite Flesh", stats: { life: 80, armourPct: .12 } },
-                { stats: { lifePct: .03 } }, { stats: { chaosRes: 6 } },
-                { key: "mar_stoneSkin", title: "Stone Skin", stats: { damageReduction: .12, regenPct: .002, chargeDuration: .10 } },
-                { stats: { armourPct: .06 } },
-                { key: "mar_unbreakable", title: "Unbreakable", keystone: true, stats: { armourVsElemental: .40 } }],
-              spur: [{ stats: { chaosRes: 6 } }, { key: "mar_purityOfIron", title: "Purity of Iron", stats: { maxRes: 1, chaosRes: 8 } }] }
-        ]
-    },
-    ranger: {
-        prefix: "ran", heart: "Ranger's Heart",
-        roads: { inner: [{ dex: 5 }, { life: 15, evasion: 40 }], middle: [{ life: 30 }, { evasionPct: .06 }], outer: [{ lifePct: .05 }, { elementalRes: 8 }] },
-        regions: [
-            { key: "sharpshooter", title: "Sharpshooter", text: "Bows", glow: ["physical", "speed"], path: [
-                { stats: { bowDamage: .08 } }, { stats: { dex: 4 } },
-                { key: "ran_archery", title: "Archery", stats: { bowDamage: .18, attackSpeed: .05, leech: .005 } },
-                { stats: { physical: .10 } }, { stats: { bowDamage: .08 } },
-                { key: "ran_steadyAim", title: "Steady Aim", stats: { bowDamage: .12, crit: 1, leech: .005 } },
-                { stats: { attackSpeed: .05 } }, { stats: { bowDamage: .08 } },
-                { key: "ran_piercingShots", title: "Piercing Shots", stats: { bowDamage: .18, physical: .15 } },
-                { stats: { attackSpeed: .05 } },
-                { key: "ran_barrage", title: "Barrage", keystone: true, stats: { doubleStrike: .25 } }],
-              spur: [{ stats: { damage: 3 } }, { key: "ran_sharpenedTips", title: "Sharpened Tips", stats: { damage: 6, dex: 4 } }] },
-            { key: "assassin", title: "Assassin", text: "Critical strikes", glow: ["crit"], path: [
-                { stats: { crit: 2 } }, { stats: { critMulti: .10 } },
-                { key: "ran_eagleEye", title: "Eagle Eye", stats: { critMulti: .25, crit: 2 } },
-                { stats: { dex: 4 } }, { stats: { crit: 2 } },
-                { key: "ran_precision", title: "Precision", stats: { crit: 4, chargeDuration: .10 } },
-                { stats: { critMulti: .10 } }, { stats: { physical: .10 } },
-                { key: "ran_killerInstinct", title: "Killer Instinct", stats: { crit: 4, critMulti: .20 } },
-                { stats: { crit: 2 } },
-                { key: "ran_deadeye", title: "Deadeye", keystone: true, stats: { luckyCrit: 1, noLeech: 1 } }],
-              spur: [{ stats: { leech: .004 } }, { key: "ran_assassinsMark", title: "Assassin's Mark", stats: { critMulti: .10, leechIncreased: .10, chargeDuration: .10 } }] },
-            { key: "stormfang", title: "Stormfang", text: "Lightning and Chaos (Poison)", glow: ["lightning", "chaos"], path: [
-                { stats: { lightning: .08 } }, { stats: { chaos: .08 } },
-                { key: "ran_stormArrows", title: "Storm Arrows", stats: { lightning: .22 } },
-                { stats: { dex: 4 } }, { stats: { chaos: .08 } },
-                { key: "ran_venomCraft", title: "Venom Craft", stats: { chaos: .25, chaosRes: 8 } },
-                { stats: { lightning: .08 } }, { stats: { attackSpeed: .05 } },
-                { key: "ran_toxicTips", title: "Toxic Tips", stats: { lightning: .18, chaos: .18 } },
-                { stats: { chaos: .08 } },
-                { key: "ran_plaguewind", title: "Plaguewind", keystone: true, stats: { lightning: .20, chaos: .20, physical: -.15 } }],
-              spur: [{ stats: { chaosRes: 6 } }, { key: "ran_survivalist", title: "Survivalist", stats: { life: 35, chaosRes: 8, leechIncreased: .06, maxRes: 1 } }] },
-            { key: "shadow", title: "Shadow", text: "Evasion", glow: ["evasion"], path: [
-                { stats: { evasionPct: .06 } }, { stats: { evasion: 40 } },
-                { key: "ran_evasion", title: "Fleet Foot", stats: { evasionPct: .15, life: 20 } },
-                { stats: { evasionPct: .06 } }, { stats: { life: 25 } },
-                { key: "ran_phantom", title: "Phantom", stats: { evasionPct: .18, regen: 4 } },
-                { stats: { evasionPct: .06 } }, { stats: { lifePct: .03 } },
-                { key: "ran_untouchable", title: "Untouchable", stats: { evasionPct: .15, life: 50 } },
-                { stats: { evasionPct: .06 } },
-                { key: "ran_acrobatics", title: "Acrobatics", keystone: true, stats: { maxEvade: 10, noArmour: 1 } }],
-              spur: [{ stats: { life: 25 } }, { key: "ran_tempered", title: "Tempered", stats: { lifePct: .05, elementalRes: 5, maxRes: 1 } }] },
-            { key: "bladeDancer", title: "Blade Dancer", text: "Dual wielding one-handed weapons", glow: ["speed", "physical"], path: [
-                { stats: { oneHandDamage: .08 } },
-                { key: "ran_adrenalineRush", title: "Adrenaline Rush", stats: { attackSpeed: .08, lifeOnKillPct: .01 } },
-                { stats: { dualWieldSpeed: .04 } }, { stats: { oneHandDamage: .08 } },
-                { key: "ran_flurry", title: "Flurry", stats: { dualWieldSpeed: .10, oneHandDamage: .10, leech: .005 } },
-                { stats: { leech: .004 } }, { stats: { oneHandDamage: .08 } },
-                { key: "ran_bladeDancer", title: "Blade Dancer", stats: { oneHandDamage: .12, evasionPct: .08, block: 3 } },
-                { stats: { dualWieldSpeed: .04 } }, { stats: { crit: 1 } },
-                { key: "ran_momentum", title: "Whirling Death", keystone: true, stats: { oneHandDamage: .30, dualWieldSpeed: .15 } }],
-              spur: [{ stats: { attackSpeed: .05 } }, { key: "ran_twinBlades", title: "Twin Blades", stats: { dualWield: 1 } }] }
-        ]
-    },
-    witch: {
-        prefix: "wit", heart: "Witch's Heart",
-        roads: { inner: [{ int: 5 }, { energyShield: 25, chaosRes: 2 }], middle: [{ life: 30 }, { energyShield: 40, chaosRes: 3 }], outer: [{ energyShieldPct: .04 }, { elementalRes: 8 }] },
-        regions: [
-            { key: "elementalist", title: "Elementalist", text: "Fire, Cold and Lightning spells", glow: ["fire", "cold", "lightning"], path: [
-                { stats: { elemental: .06 } }, { stats: { spellDamage: 2 } },
-                { key: "wit_attunement", title: "Elemental Attunement", stats: { elemental: .12, spellDamage: 2 } },
-                { stats: { fire: .08, cold: .08, lightning: .08 } }, { stats: { elemental: .06 } },
-                { key: "wit_elementalMastery", title: "Elemental Mastery", stats: { elemental: .18 } },
-                { stats: { spellDamage: 3 } }, { stats: { elemental: .06 } },
-                { key: "wit_elementalOverload", title: "Elemental Overload", stats: { elemental: .12, spellCrit: 3, critMulti: .10 } },
-                { stats: { spell: .08 } },
-                { key: "wit_glassCannon", title: "Glass Cannon", keystone: true, stats: { spellCritDouble: 1, lessLifeEs: .15 } }],
-              spur: [{ stats: { fire: .08 } }, { key: "wit_kindling", title: "Kindling", stats: { fire: .12, cold: .12, castSpeed: .02 } }] },
-            { key: "arcanist", title: "Arcanist", text: "Spell critical strikes and Cast Speed", glow: ["crit", "spell"], path: [
-                { stats: { spellCrit: 2 } }, { stats: { castSpeed: .05 } },
-                { key: "wit_searingInsight", title: "Searing Insight", stats: { spellCrit: 4, spell: .05 } },
-                { stats: { critMulti: .12 } }, { stats: { spellDamage: 3 } },
-                { key: "wit_channeling", title: "Channeling", stats: { castSpeed: .08, int: 6, chargeDuration: .10 } },
-                { stats: { spellCrit: 2 } }, { stats: { spell: .08 } },
-                { key: "wit_resonance", title: "Resonance", stats: { spellCrit: 4, critMulti: .25 } },
-                { stats: { castSpeed: .05 } },
-                { key: "wit_echoing", title: "Echoing Incantation", keystone: true, stats: { doubleCast: .25 } }],
-              spur: [{ stats: { spellDamage: 2 } }, { key: "wit_twinConduits", title: "Twin Conduits", stats: { dualWield: 1, castSpeed: .03 } }] },
-            { key: "wellspring", title: "Wellspring", text: "Mana and raw Spell Damage", glow: ["mana", "spell"], path: [
-                { stats: { manaPct: .05 } }, { stats: { spell: .05 } },
-                { key: "wit_arcanePotency", title: "Arcane Potency", stats: { spellDamage: 7, int: 4 } },
-                { stats: { manaRegen: 1, castSpeed: .03 } }, { stats: { spell: .05 } },
-                { key: "wit_archmagesWill", title: "Archmage's Will", stats: { spell: .15 } },
-                { stats: { manaPct: .05 } }, { stats: { spellDamage: 3 } },
-                { key: "wit_deepWell", title: "Deep Well", stats: { manaPct: .10, spell: .10, chargeDuration: .10 } },
-                { stats: { manaPct: .05 } },
-                { key: "wit_mindOverMatter", title: "Mind Over Matter", keystone: true, stats: { manaShield: .40, manaPct: .20 } }],
-              spur: [{ stats: { mana: 15 } }, { key: "wit_arcaneTorrent", title: "Arcane Torrent", stats: { spellDamage: 6, manaOnKillPct: .02 } }] },
-            { key: "aegis", title: "Aegis", text: "Energy Shield", glow: ["es"], path: [
-                { stats: { energyShield: 40 } }, { stats: { energyShieldPct: .05 } },
-                { key: "wit_wardingSigils", title: "Warding Sigils", stats: { energyShield: 80, elementalRes: 6, life: 15, chaosRes: 6 } },
-                { stats: { energyShield: 50 } }, { stats: { energyShieldPct: .05 } },
-                { key: "wit_etherealBarrier", title: "Ethereal Barrier", stats: { energyShieldPct: .12, life: 25, chaosRes: 5 } },
-                { stats: { energyShield: 60 } }, { stats: { energyShieldPct: .05 } },
-                { key: "wit_archonsAegis", title: "Archon's Aegis", stats: { energyShield: 100, energyShieldPct: .10, chaosRes: 8 } },
-                { stats: { energyShieldPct: .05 } },
-                { key: "wit_chaosInoculation", title: "Chaos Inoculation", keystone: true, stats: { chaosInoculation: 1 } }],
-              spur: [{ stats: { life: 10 } }, { key: "wit_astralFortitude", title: "Astral Fortitude", stats: { lifePct: .06, chaosRes: 8 } }] },
-            { key: "occultist", title: "Occultist", text: "Chaos spells and Energy Shield Leech", glow: ["chaos", "es"], path: [
-                { stats: { chaos: .08 } }, { stats: { chaosRes: 5 } },
-                { key: "wit_witheringTouch", title: "Withering Touch", stats: { chaos: .18, chaosRes: 6 } },
-                { stats: { spellDamage: 3 } }, { stats: { chaos: .08 } },
-                { key: "wit_soulSiphon", title: "Void Siphon", stats: { chaos: .12, manaOnKillPct: .02, esLeech: .005 } },
-                { stats: { chaosAsRandom: .05 } }, { stats: { chaos: .08 } },
-                { key: "wit_clarity", title: "Entropy Barrier", stats: { chaosAsRandom: .15, elementalRes: 6 } },
-                { stats: { spell: .08 } },
-                { key: "wit_voidPact", title: "Void Pact", keystone: true, stats: { chaos: .25, esLeech: .01, lifePct: -.10 } }],
-              spur: [{ stats: { energyShield: 40 } }, { key: "wit_purityOfElements", title: "Purity of Elements", stats: { maxRes: 2, elementalRes: 5 } }] }
-        ]
-    }
-};
-
+    INFINITE_ENEMY_EXPONENT = .8, // Infinite monsters get your rank multiplier to this power...
+    INFINITE_ENEMY_GROWTH = 1.05; // ...times this per rank, compounding: early ranks are easy, deep ranks become a wall only gear pushes back
 // How each passive stat is described. kind: "pct" = stored as a fraction (0.06 → 6%),
 // "num" = stored as shown (3 → +3, or 6 → +6% when the label has a %).
 const passiveStatLabels = {
@@ -629,7 +460,7 @@ const passiveStatLabels = {
     block: { kind: "num", label: "{v}% Block Chance (needs a shield)" },
     evasion: { kind: "num", label: "{v} Evasion Rating" },
     evasionPct: { kind: "pct", label: "{v}% increased Evasion Rating" },
-    damageReduction: { kind: "pct", label: "Take {u}% less damage" },
+    damageReduction: { kind: "pct", label: "{u}% reduced Damage taken" },
     str: { kind: "num", label: "{v} Strength" },
     dex: { kind: "num", label: "{v} Dexterity" },
     int: { kind: "num", label: "{v} Intelligence" },
@@ -651,6 +482,7 @@ const passiveStatLabels = {
     dualWield: { kind: "flag", label: "Can wield a one-handed weapon in the off-hand" },
     dualWieldSpeed: { kind: "pct", label: "{v}% Attack Speed while dual wielding" },
     twoHandDamage: { kind: "pct", label: "{v}% Damage with two-handed weapons" },
+    twoHandMeleeDamage: { kind: "pct", label: "{v}% Damage with two-handed melee weapons" }, // not bows (ranged)
     oneHandDamage: { kind: "pct", label: "{v}% Damage with one-handed weapons" },
     bowDamage: { kind: "pct", label: "{v}% Damage with bows" },
     executeDamage: { kind: "pct", label: "{v}% Damage against enemies below 35% life" },
@@ -659,6 +491,7 @@ const passiveStatLabels = {
     regenPct: { kind: "pct", label: "{v}% of maximum Life regenerated per second" },
     manaOnKillPct: { kind: "pct", label: "Recover {u}% of maximum Mana on kill" },
     leech: { kind: "pct", label: "{u}% of hit damage leeched as Life" },
+    chaosLeech: { kind: "pct", label: "{u}% of Chaos Damage leeched as Life" },
     esLeech: { kind: "pct", label: "{u}% of hit damage leeched as Energy Shield" },
     leechIncreased: { kind: "pct", label: "{v}% increased Leech (Life and Energy Shield)" },
     manaCostReduction: { kind: "pct", label: "{u}% reduced Mana costs" },
@@ -666,6 +499,8 @@ const passiveStatLabels = {
     blockToArmour: { kind: "num", label: "You can no longer block; gain {u} Armour per 1% Block Chance you have" },
     doubleCast: { kind: "pct", label: "Spells have a {u}% chance to cast a second time for free" },
     doubleStrike: { kind: "pct", label: "Attacks have a {u}% chance to hit a second time" },
+    bowDoubleStrike: { kind: "pct", label: "Bow Attacks have a {u}% chance to hit a second time" },
+    meleeDoubleStrike: { kind: "pct", label: "Melee Attacks have a {u}% chance to hit a second time" },
     manaShield: { kind: "pct", label: "{u}% of damage taken is drained from Mana before Life" },
     nonCritPenalty: { kind: "pct", label: "Non-critical hits deal {u}% less damage" },
     // Keystone rules (2026-11-04 rework): broad power for every build of the class, with a real cost.
@@ -675,9 +510,31 @@ const passiveStatLabels = {
     noLeech: { kind: "flag", label: "You can't Leech" },
     maxEvade: { kind: "num", label: "{v}% to maximum chance to Evade" },
     noArmour: { kind: "flag", label: "You have no Armour" },
-    spellCritDouble: { kind: "flag", label: "Your Critical Strike Chance with Spells is doubled" },
+    spellCritMore: { kind: "pct", label: "{u}% more Critical Strike Chance with Spells" },
+    critMore: { kind: "pct", label: "Your Critical Strikes deal {u}% more Damage" },
+    evadeFlat: { kind: "num", label: "{v}% chance to Evade" },
+    dotDuration: { kind: "pct", label: "Your damage over time lasts {u}% longer" },
     lessLifeEs: { kind: "pct", label: "{u}% less maximum Life and Energy Shield" },
-    chaosInoculation: { kind: "flag", label: "Maximum Life becomes 1. You are immune to Chaos damage, and your Energy Shield recharge isn't stopped by Chaos hits" }
+    chaosInoculation: { kind: "flag", label: "Maximum Life becomes 1. You are immune to Chaos damage, and your Energy Shield recharge isn't stopped by Chaos hits" },
+    dotDamage: { kind: "pct", label: "{v}% increased Damage over Time" },
+    lessLife: { kind: "pct", label: "{u}% less maximum Life" },
+    // Keystones of the 2026-11-21 restructure (see the KEYSTONE_ constants in js/stats.js for how they work).
+    brutesCovenant: { kind: "pct", label: "{u}% more Physical Damage with Melee Attacks. Deal no non-Physical Damage" },
+    resoluteTechnique: { kind: "pct", label: "{u}% more Attack Damage. Your hits can't be Critical Strikes" },
+    unflinching: { kind: "pct", label: "No single Hit takes more than {u}% of your maximum Life. 15% less Life Regeneration" },
+    ironReflexes: { kind: "flag", label: "Your Evasion Rating also counts as Armour" },
+    elementalOverload: { kind: "pct", label: "Critical Strikes grant Elemental Overload for 8 seconds: {u}% more Fire, Cold and Lightning Damage. Your Critical Strikes deal no extra damage" },
+    zealotsOath: { kind: "flag", label: "Life Regeneration applies to Energy Shield instead. You don't regenerate Life" },
+    recoup: { kind: "pct", label: "{u}% of the Life you lose to Hits is recovered over 4 seconds" },
+    perfectAgony: { kind: "pct", label: "Your damage over time is as strong as if every hit were a Critical Strike, with half of your Critical Strike Multiplier. Your hits deal {u}% less damage" },
+    bloodMagic: { kind: "flag", label: "Your skills cost Life instead of Mana. You have no Mana, so Raise Army keeps a single minion" },
+    // Attribute-stacking Keystones and the 2026-11-22 type Notables (see ATTR_KEYSTONES in js/stats.js).
+    mightUnbound: { kind: "flag", label: "1% increased Damage per 5 Strength above 250. Strength grants no Life or Armour" },
+    flowingForm: { kind: "flag", label: "1% increased Damage per 5 Dexterity above 250. Dexterity grants no Evasion" },
+    mindAscendant: { kind: "flag", label: "1% increased Damage per 5 Intelligence above 250. Intelligence grants no Energy Shield and half the Mana. Can't be held with Blood Magic" },
+    shockEffect: { kind: "pct", label: "{v}% increased Effect of Shock" },
+    maxEndurance: { kind: "num", label: "{v} to maximum Endurance Charges" },
+    fortifyEffect: { kind: "pct", label: "{v}% increased Effect of Fortify" }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -704,70 +561,75 @@ const BLOCKED_RECENTLY = 4, // seconds a block counts as "recent" (Riposte)
     FRENZY_EVASION = 4, // % increased Evasion Rating
     POWER_SPEED = 4, // % increased Cast Speed
     POWER_CRIT = 4, // +% Critical Strike Chance
+    CLEAVE_PER_STACK = .03, // Windcleaver: more critical strike damage per Cleaved stack, up to CLEAVE_MAX stacks
+    CLEAVE_MAX = 10,
+    FORTIFY_LESS = 20, // Fortify (Marauder Melee hits without a shield): % less damage taken from Hits
+    FORTIFY_DURATION = 4, // seconds
+    FORTIFY_LESS_CAP = 40, // most % less that increased Fortify effect can reach
     STUN_IMMUNITY = 6, // seconds after a Stun wears off before the enemy can be Stunned again
     BOSS_STUN_IMMUNITY = 10; // bosses also shrug off Stuns in half the time
 // Each Path: home stats, then avenues in screen order (left to right). Node keys: home brl_<path>, pathing
 // brl_<path>_<avenue>1/2, end node its own key (some keep an older Brilliance key the code already reads).
 const brilliancePaths = {
     marauder: [
-        { key: "slayer", title: "Slayer", text: "Attack speed brutality and Leech, at the cost of endgame defensive layers.", home: { attackSpeed: .03, leech: .002 }, avenues: [
-            { key: "crimsonPact", title: "Crimson Pact", path: [{ leech: .002, physical: .02 }, { leech: .002, attackSpeed: .02 }], end: { key: "brl_crimsonPact", text: "Life Leech is instant. Life Leech from Hits is {more}% more.", downside: "You have no Life Regeneration.", values: { more: [100] } } },
-            { key: "headlong", title: "Headlong", path: [{ attackSpeed: .02, physical: .02 }, { attackSpeed: .02, dualWieldSpeed: .02 }], end: { key: "brl_headlong", text: "Increases to Attack Speed also apply to Physical Damage at {share}% of their value.", downside: "Armour from your gear is halved.", values: { share: [50] } } },
-            { key: "heaveTheEarth", title: "Heave the Earth", path: [{ twoHandDamage: .02, str: 5 }, { dualWieldSpeed: .02, physical: .02 }], end: { key: "brl_heaveTheEarth", text: "You can dual wield Two-Handed weapons (needs Dual Wield Training).", downside: "{speed}% reduced Attack Speed.", values: { speed: [15] } } },
-            { key: "bloodbath", title: "Bloodbath", path: [{ physical: .02, lifeOnKillPct: .005 }, { attackSpeed: .02, executeDamage: .02 }], end: { key: "brl_bloodbath", text: "Overkill damage from your Attacks carries into the next pack.", downside: "You cannot Block.", values: {} } },
-            { key: "bloodPrice", title: "Blood Price", path: [{ lifePct: .01, physical: .02 }, { lifePct: .01, attackSpeed: .02 }], end: { key: "brl_bloodPrice", stacker: "life", text: "Attacks deal more damage the more maximum Life you have: {k}% more × √(maximum Life ÷ {unit}).", downside: "You can't gain Endurance Charges.", values: { k: [25], unit: [4000] } } }] },
-        { key: "titan", title: "Titan", text: "An unmovable wall, at the cost of core endgame damage scaling.", home: { armourPct: .05, lifePct: .03 }, avenues: [
-            { key: "bedrock", title: "Bedrock", path: [{ armourPct: .03, lifePct: .01 }, { armourPct: .03, chaosRes: 2 }], end: { key: "brl_unbreakable", text: "Armour from your Body Armour is doubled. You take {less}% less damage from Hits.", downside: "Your Critical Strike Chance is halved.", values: { less: [10] } } },
-            { key: "poisebreaker", title: "Poisebreaker", path: [{ armourPct: .02, lifePct: .02 }, { lifePct: .02, physical: .02 }], end: { key: "brl_poisebreaker", text: `Hits have a {chance}% chance to Stun for {seconds} seconds: the enemy can't attack. Enemies are immune to Stun for ${STUN_IMMUNITY}s after one ends; bosses for ${BOSS_STUN_IMMUNITY}s, and Stuns on them last half as long.`, downside: "{slow}% less Attack Speed.", values: { chance: [50], seconds: [2], slow: [10] } } },
-            { key: "livingFortress", title: "Living Fortress", path: [{ block: 1, armourPct: .02 }, { block: 1, regenPct: .001 }], end: { key: "brl_livingFortress", text: "+{max}% to maximum Block Chance. Each 1% Block Chance also grants {armour}% increased Armour.", downside: "Increases to Physical Damage are {cut}% less effective.", values: { max: [5], armour: [2], cut: [25] } } },
-            { key: "immovable", title: "Immovable", path: [{ armourPct: .02, lifePct: .02 }, { elementalRes: 1, armourPct: .02 }], end: { key: "brl_chargemaster", text: "You always have maximum Endurance Charges. +{max} maximum Endurance Charge.", downside: "Strength adds {less}% less to Skill damage.", values: { max: [1], less: [15] } } },
-            { key: "titansMight", title: "Titan's Might", path: [{ str: 5, lifePct: .01 }, { str: 5, armourPct: .02 }], end: { key: "brl_titansMight", stacker: "str", text: "You take less damage from Hits the more Strength you have: {k}% less × √(Strength ÷ {unit}).", downside: "You can't Leech.", values: { k: [12], unit: [100] } } }] },
-        { key: "chieftain", title: "Chieftain", text: "Physical, Fire and Cold ailment engines and proliferation, keeping your defences.", home: { fire: .06, cold: .06, physical: .04, elementalRes: 2 }, avenues: [
-            { key: "pyreLord", title: "Pyre Lord", path: [{ fire: .02, elementalRes: 1 }, { fire: .02, life: 10 }], end: { key: "brl_pyreLord", text: "Ignites stack (up to {max}) instead of only the strongest applying. Ignites deal {more}% more damage.", downside: "Your Hits can't be Critical Strikes.", values: { max: [3], more: [60] } } },
-            { key: "frostborn", title: "Frostborn", path: [{ cold: .02, elementalRes: 1 }, { cold: .02, armourPct: .02 }], end: { key: "brl_frostborn", text: "Chilled enemies also take {taken}% increased damage from all sources. Your Freeze chances are doubled (still halved against bosses).", downside: "You can't Leech.", values: { taken: [20] } } },
-            { key: "bloodletter", title: "Bloodletter", path: [{ physical: .02, armourPct: .02 }, { physical: .02, life: 10 }], end: { key: "brl_bloodletter", text: "All Physical Hits cause Bleeding ({bleed}% of the hit per second for 3 seconds), not only crits. Bleeds stack up to {max} and deal {more}% more damage.", downside: "{slow}% less Attack Speed.", values: { bleed: [20], max: [5], more: [60], slow: [10] } } },
-            { key: "ancestralRites", title: "Ancestral Rites", path: [{ elemental: .02, elementalRes: 1 }, { physical: .02, armourPct: .02 }], end: { key: "brl_ancestralRites", text: "When a pack dies, your ailments on it (damage over time, Chill, Shock and Freeze) spread to the next pack at full duration. Your damage over time deals its damage {faster}% faster.", downside: "Your damage over time deals {boss}% less damage to bosses.", values: { faster: [35], boss: [20] } } },
-            { key: "ancestralWard", title: "Ancestral Ward", path: [{ elementalRes: 2, elemental: .02 }, { elementalRes: 2, life: 10 }], end: { key: "brl_ancestralWard", stacker: "overcap", text: "Your damage over time deals more damage the more your Fire and Cold Resistances go over their cap: {k}% more × √(overcapped Fire + Cold Resistance ÷ {unit}).", downside: "Your maximum Elemental Resistances can't go above 75%.", values: { k: [40], unit: [40] } } }] }
+        { key: "slayer", title: "Slayer", text: "Become a bringer of death.", home: { attackSpeed: .03, leech: .002 }, avenues: [
+            { key: "crimsonPact", title: "Crimson Pact", path: [{ leech: .002, physical: .02 }, { leech: .002, attackSpeed: .02 }], end: { key: "brl_crimsonPact", text: "Life Leech is instant. Leech {more}% more Life from Hits.", downside: "", values: { more: [100] } } },
+            { key: "headlong", title: "Headlong", path: [{ attackSpeed: .02, physical: .02 }, { attackSpeed: .02, dualWieldSpeed: .02 }], end: { key: "brl_headlong", text: "Increases to Attack Speed also apply to Physical Damage at {share}% of their value.", downside: "", values: { share: [50] } } },
+            { key: "heaveTheEarth", title: "Heave the Earth", path: [{ twoHandDamage: .02, str: 5 }, { dualWieldSpeed: .02, physical: .02 }], end: { key: "brl_heaveTheEarth", text: "You can dual wield Two-Handed weapons (requires Dual Wield Training).", downside: "", values: { speed: [0] } } },
+            { key: "bloodbath", title: "Bloodbath", path: [{ physical: .02, lifeOnKillPct: .005 }, { attackSpeed: .02, executeDamage: .02 }], end: { key: "brl_bloodbath", text: "Overkill damage from your Attacks carries into the next pack.", downside: "", values: {} } },
+            { key: "bloodPrice", title: "Blood Price", path: [{ lifePct: .01, physical: .02 }, { lifePct: .01, attackSpeed: .02 }], end: { key: "brl_bloodPrice", stacker: "life", text: "Attacks deal more damage based upon your Maximum Life: {k}% more × √(maximum Life ÷ {unit}).", downside: "", values: { k: [25], unit: [4000] } } }] },
+        { key: "titan", title: "Titan", text: "Be the wall.", home: { armourPct: .05, lifePct: .03 }, avenues: [
+            { key: "bedrock", title: "Bedrock", path: [{ armourPct: .03, lifePct: .01 }, { armourPct: .03, chaosRes: 2 }], end: { key: "brl_unbreakable", text: "Armour from your equipped Body Armour is doubled. You take {less}% less damage from Hits.", downside: "", values: { less: [10] } } },
+            { key: "poisebreaker", title: "Poisebreaker", path: [{ armourPct: .02, lifePct: .02 }, { lifePct: .02, physical: .02 }], end: { key: "brl_poisebreaker", text: `Hits have a {chance}% chance to Stun for {seconds} seconds: the enemy can't attack. Enemies are immune to Stun for ${STUN_IMMUNITY}s after one ends; bosses for ${BOSS_STUN_IMMUNITY}s, and Stuns on them last half as long.`, downside: "", values: { chance: [50], seconds: [2], slow: [0] } } },
+            { key: "livingFortress", title: "Living Fortress", path: [{ block: 1, armourPct: .02 }, { block: 1, regenPct: .001 }], end: { key: "brl_livingFortress", text: "+{max}% to maximum Block Chance. Each 1% Block Chance also grants {armour}% increased Armour.", downside: "", values: { max: [5], armour: [2], cut: [0] } } },
+            { key: "immovable", title: "Immovable", path: [{ armourPct: .02, lifePct: .02 }, { elementalRes: 1, armourPct: .02 }], end: { key: "brl_chargemaster", text: "You always have maximum Endurance Charges. +{max} maximum Endurance Charges.", downside: "", values: { max: [1], less: [0] } } },
+            { key: "titansMight", title: "Titan's Might", path: [{ str: 5, lifePct: .01 }, { str: 5, armourPct: .02 }], end: { key: "brl_titansMight", stacker: "str", text: "You take less damage from Hits the more Strength you have: {k}% less × √(Strength ÷ {unit}).", downside: "", values: { k: [12], unit: [100] } } }] },
+        { key: "chieftain", title: "Chieftain", text: "The walking avatar of the elements.", home: { fire: .06, cold: .06, physical: .04, elementalRes: 2 }, avenues: [
+            { key: "pyreLord", title: "Pyre Lord", path: [{ fire: .02, elementalRes: 1 }, { fire: .02, life: 10 }], end: { key: "brl_pyreLord", text: "Ignites stack (up to {max}) instead of only the strongest applying. Ignites deal {more}% more damage.", downside: "", values: { max: [3], more: [60] } } },
+            { key: "frostborn", title: "Frostborn", path: [{ cold: .02, elementalRes: 1 }, { cold: .02, armourPct: .02 }], end: { key: "brl_frostborn", text: "Chilled enemies also take {taken}% increased damage from all sources. Your Freeze chances are doubled (still halved against bosses).", downside: "", values: { taken: [20] } } },
+            { key: "bloodletter", title: "Bloodletter", path: [{ physical: .02, armourPct: .02 }, { physical: .02, life: 10 }], end: { key: "brl_bloodletter", text: "All Physical Hits cause Bleeding ({bleed}% of the hit per second for 3 seconds), not only crits. Bleeds stack up to {max} and deal {more}% more damage.", downside: "", values: { bleed: [20], max: [5], more: [60], slow: [0] } } },
+            { key: "ancestralRites", title: "Ancestral Rites", path: [{ elemental: .02, elementalRes: 1 }, { physical: .02, armourPct: .02 }], end: { key: "brl_ancestralRites", text: "When a pack dies, your ailments on it (damage over time, Chill, Shock and Freeze) spread to the next pack at full duration. Your damage over time deals its damage {faster}% faster.", downside: "", values: { faster: [35], boss: [0] } } },
+            { key: "ancestralWard", title: "Ancestral Ward", path: [{ elementalRes: 2, elemental: .02 }, { elementalRes: 2, life: 10 }], end: { key: "brl_ancestralWard", stacker: "overcap", text: "Your damage over time deals more damage based on the total sum of your full Fire and Cold Resistances: {k}% more × √(overcapped Fire + Cold Resistance ÷ {unit}).", downside: "", values: { k: [40], unit: [40] } } }] }
     ],
     ranger: [
-        { key: "marksman", title: "Marksman", text: "Single-target Bow destruction, trading attack speed for damage. Every node needs a Bow.", home: { bowDamage: .04, attackSpeed: .02 }, avenues: [
-            { key: "deliberateDraw", title: "Deliberate Draw", path: [{ bowDamage: .02, crit: 1 }, { bowDamage: .02, critMulti: .02 }], end: { key: "brl_deliberateDraw", text: "Bow Attacks deal {more}% more damage.", downside: "Bow Attacks have {slow}% less Attack Speed.", values: { more: [60], slow: [30] } } },
-            { key: "calledShot", title: "Called Shot", path: [{ bowDamage: .02, physical: .02 }, { bowDamage: .02, physical: .02 }], end: { key: "brl_calledShot", text: "Single-target Bow skills deal {more}% more damage.", downside: "Bow skills that hit an area or chain deal {less}% less damage.", values: { more: [35], less: [30] } } },
-            { key: "twinArrows", title: "Twin Arrows", path: [{ attackSpeed: .02, bowDamage: .02 }, { attackSpeed: .02, crit: 1 }], end: { key: "brl_twinArrows", text: "Bow Attacks have a {chance}% chance to fire another arrow instantly, at no cost.", downside: "You can't gain Frenzy Charges.", values: { chance: [40] } } },
-            { key: "huntersMark", title: "Hunter's Mark", path: [{ crit: 1, critMulti: .02 }, { crit: 1, critMulti: .02 }], end: { key: "brl_huntersMark", text: "Bow Critical Strike Chance above {cap}% is converted to Critical Damage: +{rate}% Critical Damage for each 1%.", downside: "Bow Hits that don't crit deal {less}% less damage.", values: { cap: [50], rate: [3], less: [25] } } },
-            { key: "eaglesPatience", title: "Eagle's Patience", path: [{ dex: 5, bowDamage: .02 }, { dex: 5, crit: 1 }], end: { key: "brl_eaglesPatience", stacker: "dex", text: "Bow Attacks deal more damage the more Dexterity you have: {k}% more × √(Dexterity ÷ {unit}).", downside: "{less}% less Evasion Rating.", values: { k: [25], unit: [100], less: [25] } } }] },
-        { key: "viper", title: "Viper", text: "Melee and Chaos: Physical damage scaled with Chaos and Lightning. Storm Fangs and Fists of Flurry need a Dagger or Claw.", home: { physical: .03, chaos: .03 }, avenues: [
-            { key: "serpentsFang", title: "Serpent's Fang", path: [{ physical: .02, chaos: .02 }, { physical: .02, chaos: .02 }], end: { key: "brl_serpentsFang", text: "Hits gain {gain}% of their Physical damage as extra Chaos damage.", downside: "-{res}% Chaos Resistance.", values: { gain: [30], res: [20] } } },
-            { key: "stormFangs", title: "Storm Fangs", path: [{ lightning: .02, oneHandDamage: .02 }, { lightning: .02, attackSpeed: .02 }], end: { key: "brl_stormFangs", melee: true, text: "Dagger and Claw Hits gain {gain}% of their Physical damage as extra Lightning damage (Physical increases still apply to it).", downside: "Bow Attacks deal {less}% less damage.", values: { gain: [30], less: [50] } } },
-            { key: "fistsOfFlurry", title: "Fists of Flurry", path: [{ oneHandDamage: .02, leech: .002 }, { attackSpeed: .02, leech: .002 }], end: { key: "brl_fistsOfFlurry", melee: true, text: "Leech is instant. With a Dagger or Claw: {speed}% more Attack Speed.", downside: "Bow Attacks deal {less}% less damage.", values: { speed: [25], less: [50] } } },
-            { key: "plagueCoil", title: "Plague Coil", path: [{ chaos: .02, chaosRes: 2 }, { chaos: .02, chaosRes: 2 }], end: { key: "brl_plagueCoil", text: "Poisons deal {more}% more damage.", downside: "Your Critical Strikes deal {cut}% less extra damage (Critical Damage above 100% is halved).", values: { more: [60], cut: [50] } } },
-            { key: "venomblood", title: "Venomblood", path: [{ physical: .02, chaos: .02 }, { physical: .02, chaos: .02 }], end: { key: "brl_venomblood", stacker: "physInc", text: "Chaos damage deals more damage the more increased Physical Damage you have: {k}% more × √(increased Physical Damage % ÷ {unit}).", downside: "Your Physical damage can't cause Bleeding.", values: { k: [25], unit: [100] } } }] },
-        { key: "stalker", title: "Stalker", text: "Evasion that becomes damage and attack speed, for bows and blades alike.", home: { evasionPct: .05, attackSpeed: .02 }, avenues: [
-            { key: "windDancer", title: "Wind Dancer", path: [{ evasionPct: .03, dex: 2 }, { evasionPct: .03, lifePct: .01 }], end: { key: "brl_windDancer", text: "+50 Dexterity. 100% increased Evasion Rating.", downside: "You cannot Block.", values: {} } },
-            { key: "phantomEdge", title: "Phantom Edge", path: [{ evasionPct: .03, physical: .02 }, { evasionPct: .03, physical: .02 }], end: { key: "brl_phantomEdge", stacker: "evasion", text: "Attacks deal more damage the more Evasion Rating you have: {k}% more × √(Evasion Rating ÷ {unit}).", downside: "Armour and Energy Shield from your gear count as 0.", values: { k: [25], unit: [7500] } } },
-            { key: "afterimage", title: "Afterimage", path: [{ attackSpeed: .02, evasionPct: .02 }, { attackSpeed: .02, evasionPct: .02 }], end: { key: "brl_afterimage", text: "Increases to Evasion Rating also apply to Attack Speed at {share}% of their value.", downside: "{less}% less maximum Life.", values: { share: [10], less: [15] } } },
-            { key: "frenziedHunt", title: "Frenzied Hunt", path: [{ attackSpeed: .02, evasionPct: .02 }, { evasionPct: .02, crit: 1 }], end: { key: "brl_frenzied", text: "You always have maximum Frenzy Charges. +{max} maximum Frenzy Charge.", downside: "-{res}% to all maximum Elemental Resistances.", values: { max: [1], res: [5] } } },
-            { key: "shadowstep", title: "Shadowstep", path: [{ evasionPct: .03, lifePct: .01 }, { evasionPct: .03, attackSpeed: .02 }], end: { key: "brl_shadowstep", text: "Your chance to Evade is Lucky: rolled twice, the better result kept (still up to your maximum).", downside: "You can't Leech.", values: {} } }] }
+        { key: "marksman", title: "Marksman", text: "You never miss.", home: { bowDamage: .04, attackSpeed: .02 }, avenues: [
+            { key: "deliberateDraw", title: "Deliberate Draw", path: [{ bowDamage: .02, crit: 1 }, { bowDamage: .02, critMulti: .02 }], end: { key: "brl_deliberateDraw", text: "Bow Attacks deal {more}% more damage.", downside: "", values: { more: [60], slow: [0] } } },
+            { key: "calledShot", title: "Called Shot", path: [{ bowDamage: .02, physical: .02 }, { bowDamage: .02, physical: .02 }], end: { key: "brl_calledShot", text: "Single-target Bow skills deal {more}% more damage.", downside: "", values: { more: [35], less: [0] } } },
+            { key: "twinArrows", title: "Twin Arrows", path: [{ attackSpeed: .02, bowDamage: .02 }, { attackSpeed: .02, crit: 1 }], end: { key: "brl_twinArrows", text: "Bow Attacks have a {chance}% chance to fire another arrow instantly at no cost.", downside: "", values: { chance: [40] } } },
+            { key: "huntersMark", title: "Hunter's Mark", path: [{ crit: 1, critMulti: .02 }, { crit: 1, critMulti: .02 }], end: { key: "brl_huntersMark", text: "Bow Critical Strike Chance above {cap}% is converted to Critical Damage: +{rate}% Critical Damage for each 1%.", downside: "", values: { cap: [50], rate: [3], less: [0] } } },
+            { key: "eaglesPatience", title: "Eagle's Patience", path: [{ dex: 5, bowDamage: .02 }, { dex: 5, crit: 1 }], end: { key: "brl_eaglesPatience", stacker: "dex", text: "Bow Attacks gain bonus damage based on your Dexterity: {k}% more × √(Dexterity ÷ {unit}).", downside: "", values: { k: [25], unit: [100], less: [0] } } }] },
+        { key: "viper", title: "Viper", text: "Become one with the fang.", home: { physical: .03, chaos: .03 }, avenues: [
+            { key: "serpentsFang", title: "Serpent's Fang", path: [{ physical: .02, chaos: .02 }, { physical: .02, chaos: .02 }], end: { key: "brl_serpentsFang", text: "Hits gain {gain}% of their Physical damage as extra Chaos damage.", downside: "", values: { gain: [30], res: [0] } } },
+            { key: "stormFangs", title: "Storm Fangs", path: [{ lightning: .02, oneHandDamage: .02 }, { lightning: .02, attackSpeed: .02 }], end: { key: "brl_stormFangs", melee: true, text: "Dagger and Claw Hits gain {gain}% of their Physical damage as extra Lightning damage (Physical increases still apply to it).", downside: "", values: { gain: [30], less: [0] } } },
+            { key: "fistsOfFlurry", title: "Fists of Flurry", path: [{ oneHandDamage: .02, leech: .002 }, { attackSpeed: .02, leech: .002 }], end: { key: "brl_fistsOfFlurry", melee: true, text: "Leech is instant. With a Dagger or Claw, {speed}% more Attack Speed.", downside: "", values: { speed: [25], less: [0] } } },
+            { key: "plagueCoil", title: "Plague Coil", path: [{ chaos: .02, chaosRes: 2 }, { chaos: .02, chaosRes: 2 }], end: { key: "brl_plagueCoil", text: "Poisons deal {more}% more damage.", downside: "", values: { more: [60], cut: [0] } } },
+            { key: "venomblood", title: "Venomblood", path: [{ physical: .02, chaos: .02 }, { physical: .02, chaos: .02 }], end: { key: "brl_venomblood", stacker: "physInc", text: "Chaos damage deals more damage the more increased Physical Damage you have: {k}% more × √(increased Physical Damage % ÷ {unit}).", downside: "", values: { k: [25], unit: [100] } } }] },
+        { key: "stalker", title: "Stalker", text: "No one can spot your shadow.", home: { evasionPct: .05, attackSpeed: .02 }, avenues: [
+            { key: "windDancer", title: "Wind Dancer", path: [{ evasionPct: .03, dex: 2 }, { evasionPct: .03, lifePct: .01 }], end: { key: "brl_windDancer", text: "+50 Dexterity. 100% increased Evasion Rating.", downside: "", values: {} } },
+            { key: "phantomEdge", title: "Phantom Edge", path: [{ evasionPct: .03, physical: .02 }, { evasionPct: .03, physical: .02 }], end: { key: "brl_phantomEdge", stacker: "evasion", text: "Attacks deal more damage the more Evasion Rating you have: {k}% more × √(Evasion Rating ÷ {unit}).", downside: "", values: { k: [25], unit: [7500] } } },
+            { key: "afterimage", title: "Afterimage", path: [{ attackSpeed: .02, evasionPct: .02 }, { attackSpeed: .02, evasionPct: .02 }], end: { key: "brl_afterimage", text: "Increases to Evasion Rating also apply to Attack Speed at {share}% of their value.", downside: "", values: { share: [10], less: [0] } } },
+            { key: "frenziedHunt", title: "Frenzied Hunt", path: [{ attackSpeed: .02, evasionPct: .02 }, { evasionPct: .02, crit: 1 }], end: { key: "brl_frenzied", text: "You always have maximum Frenzy Charges. +{max} maximum Frenzy Charges.", downside: "", values: { max: [1], res: [0] } } },
+            { key: "shadowstep", title: "Shadowstep", path: [{ evasionPct: .03, lifePct: .01 }, { evasionPct: .03, attackSpeed: .02 }], end: { key: "brl_shadowstep", text: "Your chance to Evade is Lucky: rolled twice, the better result kept (up to your maximum).", downside: "", values: {} } }] }
     ],
     witch: [
-        { key: "lich", title: "Lich", text: "Mana, reservation and minions, with options for defence.", home: { manaPct: .04, energyShieldPct: .03 }, avenues: [
-            { key: "eldritchBattery", title: "Eldritch Battery", path: [{ energyShieldPct: .02, manaPct: .02 }, { energyShieldPct: .02, manaRegen: 1 }], end: { key: "brl_eldritchBattery", text: "Skill costs are paid from Energy Shield before Mana, and Mana Reservation is taken from Energy Shield first. 20% faster Energy Shield recharge.", downside: "Skills cost 20% more.", values: {} } },
-            { key: "ancientLeylines", title: "Ancient Leylines", path: [{ manaPct: .02, spell: .02 }, { manaPct: .02, manaRegen: 1 }], end: { key: "brl_ancientLeylines", stacker: "mana", text: "Spells deal more damage the more unreserved maximum Mana you have: {k}% more × √(maximum Mana ÷ {unit}).", downside: "Skills cost {cost}% more Mana.", values: { k: [30], unit: [400], cost: [30] } } },
-            { key: "boneCommander", title: "Bone Commander", path: [{ spell: .02, manaRegen: 1 }, { spell: .02, manaPct: .02 }], end: { key: "brl_boneCommander", text: "Gain {dr}% Global Damage Reduction for every {per} active minions (Raise Army). Minion kills have a {explode}% chance to Explode, dealing the overkill damage plus 10% of the slain enemy's Life to the next enemy. Your minions have a {chance}% chance to attack twice.", downside: "{es}% reduced maximum Energy Shield.", values: { dr: [1], per: [5], explode: [5], chance: [5], es: [20] } } },
-            { key: "undyingVessel", title: "Undying Vessel", path: [{ energyShieldPct: .02, manaPct: .02 }, { energyShieldPct: .02, lifePct: .01 }], end: { key: "brl_undyingVessel", text: "Gain {share}% of your unreserved maximum Mana as extra maximum Energy Shield.", downside: "{less}% less maximum Life.", values: { share: [25], less: [15] } } },
-            { key: "wellspringWard", title: "Wellspring Ward", path: [{ manaPct: .02, manaRegen: 1 }, { energyShieldPct: .02, manaRegen: 1 }], end: { key: "brl_wellspringWard", text: "Mana Regeneration also regenerates the same amount of Energy Shield.", downside: "You can't Leech.", values: {} } }] },
-        { key: "netherist", title: "Netherist", text: "Chaos, Energy Shield scaling, heavy Wither and explosions.", home: { chaos: .04, energyShieldPct: .03 }, avenues: [
-            { key: "witheringPresence", title: "Withering Presence", path: [{ chaos: .02, chaosRes: 2 }, { chaos: .02, energyShieldPct: .02 }], end: { key: "brl_witheringPresence", text: "Your Chaos Hits always Wither (6 seconds). Wither stacks up to {max} (from 6).", downside: "Your Elemental damage is {less}% less.", values: { max: [12], less: [50] } } },
-            { key: "corpseDetonation", title: "Corpse Detonation", path: [{ chaos: .02, energyShieldPct: .02 }, { chaos: .02, spell: .02 }], end: { key: "brl_corpseDetonation", text: "Packs you kill while they're Withered explode into the next pack for {share}% of their maximum Life.", downside: "You deal {less}% less damage to bosses.", values: { share: [8], less: [15] } } },
-            { key: "voidShell", title: "Void Shell", path: [{ energyShieldPct: .03, esLeech: .002 }, { energyShieldPct: .03, esLeech: .002 }], end: { key: "brl_voidShell", text: "{more}% more maximum Energy Shield. Energy Shield Leech is doubled.", downside: "Your Energy Shield doesn't recharge (Leech and regeneration still refill it).", values: { more: [40] } } },
-            { key: "netherbound", title: "Netherbound", path: [{ chaos: .02, energyShieldPct: .02 }, { chaos: .02, energyShieldPct: .02 }], end: { key: "brl_netherbound", stacker: "es", text: "Chaos damage deals more damage the more maximum Energy Shield you have: {k}% more × √(maximum Energy Shield ÷ {unit}).", downside: "{less}% less Life Regeneration.", values: { k: [25], unit: [5000], less: [50] } } },
-            { key: "entropicBloom", title: "Entropic Bloom", path: [{ chaos: .02, spell: .02 }, { chaos: .02, manaRegen: 1 }], end: { key: "brl_entropicBloom", text: "Your Drains and Poisons also Wither the enemy.", downside: "Skills cost {cost}% more.", values: { cost: [25] } } }] },
-        { key: "invoker", title: "Invoker", text: "Elemental damage, maximum Resistance scaling and Energy Shield.", home: { elemental: .04, energyShieldPct: .03 }, avenues: [
-            { key: "elementalSovereignty", title: "Elemental Sovereignty", path: [{ elemental: .02, elementalRes: 1 }, { elemental: .02, elementalRes: 1 }], end: { key: "brl_elementalSovereignty", text: "+{max}% to all maximum Elemental Resistances. Spells deal {per}% more Elemental damage for each 1% your maximum Elemental Resistances are above 75%.", downside: "-{res}% to all Elemental Resistances.", values: { max: [3], per: [3], res: [30] } } },
-            { key: "ritualFocus", title: "Ritual Focus", path: [{ spell: .02, castSpeed: .02 }, { spell: .02, castSpeed: .02 }], end: { key: "brl_ritualFocus", text: "Spells deal {more}% more damage.", downside: "{slow}% less Cast Speed.", values: { more: [40], slow: [25] } } },
-            { key: "eternalWard", title: "Eternal Ward", path: [{ energyShieldPct: .02, castSpeed: .02 }, { energyShieldPct: .03, elementalRes: 1 }], end: { key: "brl_eternalWard", text: "{more}% more maximum Energy Shield.", downside: "{mana}% reduced maximum Mana.", values: { more: [40], mana: [20] } } },
-            { key: "archmage", title: "Archmage", path: [{ castSpeed: .02, spellCrit: 1 }, { spellCrit: 1, critMulti: .02 }], end: { key: "brl_inklingsOfPower", text: "You always have maximum Power Charges. +{max} maximum Power Charge.", downside: "{less}% less maximum Life.", values: { max: [1], less: [20] } } },
-            { key: "arcaneConduit", title: "Arcane Conduit", path: [{ int: 5, elemental: .02 }, { int: 5, energyShieldPct: .02 }], end: { key: "brl_arcaneConduit", stacker: "int", text: "Elemental damage deals more damage the more Intelligence you have: {k}% more × √(Intelligence ÷ {unit}).", downside: "Your Chaos damage is {less}% less.", values: { k: [25], unit: [100], less: [50] } } }] }
+        { key: "lich", title: "Lich", text: "Bathe yourself in undeath.", home: { manaPct: .04, energyShieldPct: .03 }, avenues: [
+            { key: "eldritchBattery", title: "Eldritch Battery", path: [{ energyShieldPct: .02, manaPct: .02 }, { energyShieldPct: .02, manaRegen: 1 }], end: { key: "brl_eldritchBattery", text: "Skill costs are paid from Energy Shield before Mana, and Mana Reservation is taken from Energy Shield first. 20% faster Energy Shield recharge.", downside: "", values: {} } },
+            { key: "ancientLeylines", title: "Ancient Leylines", path: [{ manaPct: .02, spell: .02 }, { manaPct: .02, manaRegen: 1 }], end: { key: "brl_ancientLeylines", stacker: "mana", text: "Spells deal more damage based on your Maximum Unreserved Mana: {k}% more × √(maximum Mana ÷ {unit}).", downside: "", values: { k: [30], unit: [400], cost: [0] } } },
+            { key: "boneCommander", title: "Bone Commander", path: [{ spell: .02, manaRegen: 1 }, { spell: .02, manaPct: .02 }], end: { key: "brl_boneCommander", text: "Gain {dr}% Global Damage Reduction for every {per} active minions (Raise Army). Minion kills have a {explode}% chance to Explode, dealing the overkill damage plus 10% of the slain enemy's Life to the next enemy. Your minions have a {chance}% chance to attack twice.", downside: "", values: { dr: [1], per: [5], explode: [5], chance: [5], es: [0] } } },
+            { key: "undyingVessel", title: "Undying Vessel", path: [{ energyShieldPct: .02, manaPct: .02 }, { energyShieldPct: .02, lifePct: .01 }], end: { key: "brl_undyingVessel", text: "Gain {share}% of your unreserved maximum Mana as extra maximum Energy Shield.", downside: "", values: { share: [25], less: [0] } } },
+            { key: "wellspringWard", title: "Wellspring Ward", path: [{ manaPct: .02, manaRegen: 1 }, { energyShieldPct: .02, manaRegen: 1 }], end: { key: "brl_wellspringWard", text: "Mana Regeneration also regenerates the same amount of Energy Shield.", downside: "", values: {} } }] },
+        { key: "netherist", title: "Netherist", text: "Rot the world away.", home: { chaos: .04, energyShieldPct: .03 }, avenues: [
+            { key: "witheringPresence", title: "Withering Presence", path: [{ chaos: .02, chaosRes: 2 }, { chaos: .02, energyShieldPct: .02 }], end: { key: "brl_witheringPresence", text: "Your Chaos Hits always Wither (6 seconds). Wither stacks up to {max} (from 6).", downside: "", values: { max: [12], less: [0] } } },
+            { key: "corpseDetonation", title: "Corpse Detonation", path: [{ chaos: .02, energyShieldPct: .02 }, { chaos: .02, spell: .02 }], end: { key: "brl_corpseDetonation", text: "Packs you kill while they're Withered explode into the next pack for {share}% of their maximum Life.", downside: "", values: { share: [8], less: [0] } } },
+            { key: "voidShell", title: "Void Shell", path: [{ energyShieldPct: .03, esLeech: .002 }, { energyShieldPct: .03, esLeech: .002 }], end: { key: "brl_voidShell", text: "{more}% more maximum Energy Shield. Energy Shield Leech is doubled.", downside: "", values: { more: [40] } } },
+            { key: "netherbound", title: "Netherbound", path: [{ chaos: .02, energyShieldPct: .02 }, { chaos: .02, energyShieldPct: .02 }], end: { key: "brl_netherbound", stacker: "es", text: "Chaos damage deals more damage based on your Maximum Energy Shield: {k}% more × √(maximum Energy Shield ÷ {unit}).", downside: "", values: { k: [25], unit: [5000], less: [0] } } },
+            { key: "entropicBloom", title: "Entropic Bloom", path: [{ chaos: .02, spell: .02 }, { chaos: .02, manaRegen: 1 }], end: { key: "brl_entropicBloom", text: "Your Drains and Poisons also Wither the enemy.", downside: "", values: { cost: [0] } } }] },
+        { key: "invoker", title: "Invoker", text: "Call upon the power of the cosmos.", home: { elemental: .04, energyShieldPct: .03 }, avenues: [
+            { key: "elementalSovereignty", title: "Elemental Sovereignty", path: [{ elemental: .02, elementalRes: 1 }, { elemental: .02, elementalRes: 1 }], end: { key: "brl_elementalSovereignty", text: "+{max}% to all maximum Elemental Resistances. Spells deal {per}% more Elemental damage for each 1% your maximum Elemental Resistances are above 75%.", downside: "", values: { max: [3], per: [3], res: [0] } } },
+            { key: "ritualFocus", title: "Ritual Focus", path: [{ spell: .02, castSpeed: .02 }, { spell: .02, castSpeed: .02 }], end: { key: "brl_ritualFocus", text: "Spells deal {more}% more damage.", downside: "", values: { more: [40], slow: [0] } } },
+            { key: "eternalWard", title: "Eternal Ward", path: [{ energyShieldPct: .02, castSpeed: .02 }, { energyShieldPct: .03, elementalRes: 1 }], end: { key: "brl_eternalWard", text: "{more}% more maximum Energy Shield.", downside: "", values: { more: [40], mana: [0] } } },
+            { key: "archmage", title: "Archmage", path: [{ castSpeed: .02, spellCrit: 1 }, { spellCrit: 1, critMulti: .02 }], end: { key: "brl_inklingsOfPower", text: "You always have maximum Power Charges. +{max} maximum Power Charges.", downside: "", values: { max: [1], less: [0] } } },
+            { key: "arcaneConduit", title: "Arcane Conduit", path: [{ int: 5, elemental: .02 }, { int: 5, energyShieldPct: .02 }], end: { key: "brl_arcaneConduit", stacker: "int", text: "Elemental damage deals more damage based on your Intelligence: {k}% more × √(Intelligence ÷ {unit}).", downside: "", values: { k: [25], unit: [100], less: [0] } } }] }
     ]
 };
 // Old constellation saves (version 2 and before) are refunded in full and asked to pick a Path.
@@ -851,6 +713,126 @@ const equipmentBases = {
 const prefixes = ["Gleaming", "Ember", "Storm", "Grim", "Vicious", "Sable"],
     rarePrefixes = ["Doom", "Soul", "Raven", "Wraith", "Blood", "Night"],
     rareSuffixes = ["the Fallen", "Ash", "the Deep", "Malice", "the Hunt", "Dusk"];
+// Item names from mods, PoE style (see buildItemName). A prefix mod names the front of an item ("Tyrannical Axe"),
+// a suffix mod the back ("Axe of the Titan"). Each entry is the mod's name at each tier, in tierOrder (Lesser, Greater,
+// Augmented, Holy; map mods stop at Augmented), and each name belongs to one mod only. A string borrows another
+// mod's names (the same stat on a jewel). Chase mods have one name for every tier. A mod missing here falls back
+// to the generic pools above, so give every new mod a line.
+const affixNames = {
+    // --- Gear prefixes ---
+    damage: ["Serrated", "Rending", "Crushing", "Brutal"],
+    localPhys: ["Jagged", "Honed", "Razor", "Tyrannical"],
+    localPhysPct: ["Heavy", "Wicked", "Cruel", "Merciless"],
+    spellDamage: ["Channeled", "Enchanter's", "Magister's", "Esoteric"],
+    spell: ["Mystic", "Occult", "Glyphic", "Runic"],
+    localSpellPct: ["Spellbound", "Arcane", "Archmage's", "Highborn"],
+    mana: ["Mindful", "Astral", "Aether", "Fathomless"],
+    armour: ["Ironclad", "Fortified", "Bulwark", "Bastion"],
+    evasion: ["Agile", "Fleet", "Elusive", "Ghostly"],
+    energyShield: ["Lucent", "Shrouded", "Crystalline", "Ethereal"],
+    localDefencePct: ["Reinforced", "Resolute", "Stalwart", "Impenetrable"],
+    life: ["Hale", "Sanguine", "Robust", "Vigorous"],
+    block: ["Parrying", "Deflecting", "Guardian's", "Aegis"],
+    fire: ["Smoldering", "Searing", "Blazing", "Volcanic"],
+    cold: ["Biting", "Frigid", "Hoarfrost", "Permafrost"],
+    lightning: ["Crackling", "Arcing", "Shocking", "Voltaic"],
+    chaos: ["Vile", "Noxious", "Malignant", "Abyssal"],
+    attackElemental: ["Catalysing", "Empowering", "Unleashed", "Overpowering"],
+    physToChaos: ["Withering", "Corrupted", "Eldritch", "Profane"],
+    physToFire: ["Kindled", "Ashen", "Scorched", "Pyreborn"],
+    physToCold: ["Frost", "Rime", "Shivering", "Boreal"],
+    physToLightning: ["Static", "Charged", "Galvanic", "Electrocuting"],
+    reservationEff: ["Commanding", "Dominion", "Regal", "Sovereign"],
+
+    // --- Gear suffixes ---
+    physical: ["Steel", "Force", "Might", "Ruin"],
+    castSpeed: ["Tempo", "Momentum", "Incantations", "Quickening"],
+    speed: ["Haste", "Swiftness", "Alacrity", "Velocity"],
+    crit: ["the Viper", "the Eagle", "the Assassin", "the Deadeye"],
+    critMulti: ["Ire", "Precision", "Doom", "Devastation"],
+    fireRes: ["Cinders", "the Hearth", "the Furnace", "the Sun"],
+    coldRes: ["Chill", "Winter", "the North", "the Glacier"],
+    lightningRes: ["Sparks", "Insulation", "the Storm", "the Tempest"],
+    chaosRes: ["Refuge", "Purity", "Hallowing", "the Beacon"],
+    elementalRes: ["Shelter", "Harmony", "the Ward", "the Prism"],
+    regen: ["Mending", "Renewal", "Recovery", "Longevity"],
+    manaRegen: ["the Brook", "the Spring", "the Tide", "Solace"],
+    physReduction: ["the Stone", "the Anvil", "Defiance", "the Mountain"],
+    physAsChaos: ["the Shadow", "Twilight", "the Veil", "the Void"],
+    physAsFire: ["Embers", "the Forge", "Wildfire", "the Inferno"],
+    physAsCold: ["Hail", "Ice", "the Tundra", "the Polar Night"],
+    physAsLightning: ["Thunder", "the Squall", "the Sky", "the Heavens"],
+    chaosAsFire: ["Brimstone", "Incineration", "the Kiln", "the Phoenix"],
+    chaosAsCold: ["the Thaw", "Snowfall", "Sleet", "Blizzards"],
+    chaosAsLightning: ["the Ground", "the Gale", "the Cloud", "the Lodestone"],
+    chaosAsPhysical: ["Sanctuary", "Absolution", "the Sentinel", "the Rampart"],
+    str: ["the Wrestler", "the Bear", "the Colossus", "the Titan"],
+    dex: ["the Lynx", "the Fox", "the Phantom", "the Wind"],
+    int: ["Insight", "the Seer", "the Sage", "the Oracle"],
+
+    // --- Jewel prefixes ---
+    jPhysical: ["Barbed", "Tempered", "Flayed", "Relentless"],
+    jAttackDamage: ["Striker's", "Savage", "Vicious", "Bloodthirsty"],
+    jSpell: "spell",
+    jElemental: ["Elemental", "Primal", "Radiant", "Iridescent"],
+    jLifePct: ["Stout", "Hearty", "Vital", "Thriving"],
+    jEsPct: ["Protective", "Strong-Willed", "Dauntless", "Indomitable"],
+    jArmourPct: ["Layered", "Buttressed", "Thickened", "Girded"],
+    jEvasionPct: ["Surefooted", "Nimble", "Slippery", "Evasive"],
+    jPhysTaken: ["Steadfast", "Unyielding", "Adamant", "Unbreakable"],
+    jEsRecharge: ["Flowing", "Pulsing", "Restorative", "Serene"],
+    jItemRarity: ["Treasure-Seeker's", "Lustrous", "Opulent", "Crowned"],
+    jLifeOnKill: ["Thirsting", "Ravenous", "Reaping", "Harvesting"],
+    jPhysToChaos: "physToChaos",
+    jPhysToFire: "physToFire",
+    jPhysToCold: "physToCold",
+    jPhysToLightning: "physToLightning",
+
+    // --- Jewel suffixes ---
+    jSpeed: "speed",
+    jAttackElemental: "attackElemental",
+    jCastSpeed: "castSpeed",
+    jCrit: "crit",
+    jCritMulti: "critMulti",
+    jStr: "str",
+    jDex: "dex",
+    jInt: "int",
+    jStrPct: ["Strength", "Power", "the Giant", "the Gods"],
+    jDexPct: ["Dexterity", "Grace", "Finesse", "the Acrobat"],
+    jIntPct: ["Intelligence", "Wisdom", "Brilliance", "Genius"],
+    jResAll: "elementalRes",
+    jChaosRes: "chaosRes",
+    jManaCost: ["Conjuring", "Economy", "Sorcery", "the Magus"],
+    jChargeDuration: ["the Anchor", "Continuity", "Destiny", "Permanence"],
+
+    // --- Map prefixes, then suffixes ---
+    monsterLife: ["Hulking", "Towering", "Gargantuan"],
+    playerRes: ["Vulnerable", "Exposed", "Sundered"],
+    playerDamage: ["Dulled", "Weakened", "Feeble"],
+    playerArmour: ["Worn", "Corroded", "Crumbling"],
+    playerDodge: ["Clumsy", "Hobbled", "Crippled"],
+    playerEs: ["Frayed", "Torn", "Unwoven"],
+    playerLife: ["Frail", "Marked", "Mortal"],
+    playerMana: ["Pinched", "Choked", "Suffocating"],
+    monsterDamage: ["Ferocity", "Violence", "Carnage"],
+    monsterCrit: ["the Stalker", "the Ambush", "Annihilation"],
+    monsterElemental: ["Overcharge", "the Maelstrom", "the Cataclysm"],
+    monsterRegen: ["Resurgence", "the Hydra", "Immortality"],
+    playerBlock: ["the Gap", "the Breach", "the Opening"],
+    playerRegen: ["Sapping", "Atrophy", "Famine"],
+    playerManaRegen: ["the Drain", "Depletion", "the Dry Well"],
+    playerEsRecharge: ["Delay", "Interruption", "Severance"],
+    playerSpeed: ["Drag", "Lethargy", "Torpor"],
+
+    // --- Chase mods ---
+    playerLevel: ["The Atanhoa's"],
+    globalDefences: ["The Wall's"],
+    globalDamage: ["The Warbringer's"],
+    globalAttributes: ["the Polymath"],
+    surgeon: ["the Surgeon"],
+    actionSpeed: ["the Runner"],
+    explode: ["the Executioner"]
+};
 // Every gear slot, in display order.
 const GEAR_SLOTS = ["weapon", "offhand", "armor", "helmet", "gloves", "boots", "belt", "ring", "ring2", "amulet", "heirloom", "heirloom2"],
     slotLabels = { weapon: "Weapon", offhand: "Off Hand", armor: "Body Armour", helmet: "Helmet", gloves: "Gloves", boots: "Boots", belt: "Belt", ring: "Ring", ring2: "Ring", amulet: "Amulet", heirloom: "Heirloom", heirloom2: "Heirloom" },
@@ -904,11 +886,11 @@ const MULTIPLIER_EFFECTS = ["damageMore", "lifeMore", "manaMore", "esMore"];
 const uniqueDefs = {
     // Twink items: leveling and speedrun powerhouses (T3–T5)
     goldrimsEdge: { name: "Goldrim's Edge", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Composite Bow", hands: 2, base: { damage: 6 }, pool: "attack",
-        effect: { attackSpeedMore: 2, damageMore: .5 }, text: ["+200% base Attack Speed", "Deals 50% less Damage"], flavor: "A flash of brass, a shower of fletching, and the room falls silent." },
+        effect: { attackSpeedMore: 2, damageMore: .5 }, text: ["+200% Attack Speed", "Deals 50% less Damage"], flavor: "A flash of brass, a shower of fletching, and the room falls silent." },
     quillAndScroll: { name: "The Quill & Scroll", tier: 4, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Gnarled Staff", hands: 2, base: { spellDamage: 7 }, pool: "caster",
-        effect: { spellCostLess: .5, spellIncreased: [.3, .4], castSpeedIncreased: [.4, .5] }, text: ["50% reduced Mana Cost of Spells", "+{spellIncreased%}% increased Spell Damage", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "Knowledge costs nothing when the ink is freshly drawn from your enemies." },
+        effect: { spellCostLess: .5, spellIncreased: [.15, .2], castSpeedIncreased: [.15, .2] }, text: ["50% reduced Mana Cost of Spells", "+{spellIncreased%}% increased Spell Damage", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "Knowledge costs nothing when the ink is freshly drawn from your enemies." },
     brawnhideMaul: { name: "Brawnhide Maul", tier: 4, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Sledgehammer", hands: 2, base: { damage: 9 }, pool: "attack",
-        effect: { physPerArmour: [.04, .05] }, text: ["Attacks gain Physical Damage equal to {physPerArmour%}% of your Armour"], flavor: "Heavy enough to crack paving stones; light enough for a child with terrible intent." },
+        effect: { physPerArmour: [.03, .04] }, text: ["Attacks gain Physical Damage equal to {physPerArmour%}% of your Armour"], flavor: "Heavy enough to crack paving stones; light enough for a child with terrible intent." },
     tabulaRasa: { name: "Tabula Rasa", tier: 5, classes: ["marauder", "witch", "ranger"], slot: "armor", type: "Body Armour", baseName: "Simple Robe", base: {}, pool: null, mods: 0,
         effect: { damageIncreased: .4 }, text: ["Has no defences or attributes", "+40% increased Damage"], flavor: "A clean slate, waiting to be stained with blood." },
     screamingEagle: { name: "Screaming Eagle Buckler", tier: 5, classes: ["ranger"], slot: "offhand", type: "Shield", baseName: "Crescent Buckler", base: { block: 8, armour: 4, evasion: 6 }, pool: "shield",
@@ -922,7 +904,7 @@ const uniqueDefs = {
     wanderlust: { name: "Castaway's Sandals", tier: 5, classes: ["marauder", "witch", "ranger"], slot: "boots", type: "Boots", baseName: "Wanderer's Sandals", base: { evasion: 6 }, pool: "evasion",
         effect: { attackSpeedIncreased: [.08, .12], castSpeedIncreased: [.08, .12], xpIncreased: [.06, .1] }, text: ["+{attackSpeedIncreased%}% increased Attack Speed", "+{castSpeedIncreased%}% increased Cast Speed", "+{xpIncreased%}% increased Experience gained"], flavor: "You washed up in Tarefall with nothing but these. They have been walking ever since." },
     lifesprig: { name: "Lifesprig", tier: 4, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Crystal Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
-        effect: { spellBaseFlat: [7, 10], regenFlat: [2, 4] }, text: ["Spells gain +{spellBaseFlat} base Damage", "+{regenFlat} Life Regeneration per second"], flavor: "Green and stubborn, it blooms in the ashes of the fallen." },
+        effect: { spellBaseFlat: [9, 13], regenFlat: [2, 4] }, text: ["Spells gain +{spellBaseFlat} base Damage", "+{regenFlat} Life Regeneration per second"], flavor: "Green and stubborn, it blooms in the ashes of the fallen." },
     redbeak: { name: "Scowlfoot's Cutlass", tier: 5, classes: ["marauder"], slot: "weapon", type: "Sword", baseName: "Broad Sword", hands: 1, base: { damage: 6 }, pool: "attack",
         effect: { flatPhysAttack: [8, 12], lifeOnKill: [.04, .06] }, text: ["Adds +{flatPhysAttack} Physical Damage to Attacks", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy"], flavor: "Every prison ship on the Tarnoan run checked the waterline for his mast. Few saw it in time." },
     silverbranch: { name: "Silverbranch", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Recurve Bow", hands: 2, base: { damage: 6 }, pool: "attack",
@@ -933,12 +915,10 @@ const uniqueDefs = {
         effect: { spellIncreased: .35, castSpeedIncreased: -.1 }, text: ["+35% increased Spell Damage", "-10% Cast Speed"], flavor: "The hands remember every fire they have started." },
 
     // Niche, memey or vendor bait (T6–T9)
-    veilOfTheFallen: { name: "Taerkan's Hunger", tier: 8, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Ashen Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
-        effect: { spellIncreased: [.6, .8], manaBurn: .1 }, text: ["+{spellIncreased%}% increased Spell Damage", "Each cast burns 10% of your current Mana"], flavor: "Taerkan fed it half of Gravewake. It is still hungry." },
     rustbucket: { name: "Tare's Last Stand", tier: 9, classes: ["marauder"], slot: "offhand", type: "Shield", baseName: "Kite Shield", base: { armour: 16 }, pool: "shield",
-        effect: { blockFlat: [40, 50], damageMore: .4 }, text: ["+{blockFlat}% Block Chance", "Deals 60% less Damage"], flavor: "He marched for Tarno until he saw where its ships were going. Then he planted his shield and never marched again." },
+        effect: { blockFlat: [40, 50], damageMore: .7 }, text: ["+{blockFlat}% Block Chance", "Deals 30% less Damage"], flavor: "He marched for Tarno until he saw where its ships were going. Then he planted his shield and never marched again." },
     splinteredLongbow: { name: "Splintered Longbow", tier: 7, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Longbow", hands: 2, base: { damage: 7 }, pool: "attack",
-        effect: { critFlat: [40, 50], critRecoil: .05 }, text: ["+{critFlat}% Critical Strike Chance", "When an enemy critically strikes you, lose 5% of your Maximum Life"], flavor: "Watch for splinters. They bite back." },
+        effect: { critFlat: [10, 14], critRecoil: .05 }, text: ["+{critFlat}% Critical Strike Chance", "When an enemy critically strikes you, lose 5% of your Maximum Life"], flavor: "Watch for splinters. They bite back." },
     gravelTreader: { name: "Rieuta's Petrified Stride", tier: 7, classes: ["marauder"], slot: "boots", type: "Boots", baseName: "Iron Greaves", base: { armour: 14 }, pool: "armour",
         effect: { fullLifeArmour: [.06, .1] }, text: ["+{fullLifeArmour%}% increased Armour while at full Life", "Lose the bonus as soon as you take damage"], flavor: "Tan Rieuta still stands on the northern shore, one foot raised toward Gravewake." },
     crownOfThorns: { name: "Crown of Thorns", tier: 6, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Thorned Circlet", base: {}, pool: "es",
@@ -966,15 +946,15 @@ const uniqueDefs = {
     hollowCrown: { name: "Hollow Crown", tier: 7, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Iron Circlet", base: { energyShield: 12 }, pool: "es",
         effect: { esMore: [1.2, 1.3], esRechargeSlow: .5 }, text: ["{esMore%more}% more Maximum Energy Shield", "Energy Shield recharges 50% slower"], flavor: "Empty, so that something else may fill it." },
     embercore: { name: "Embercore", tier: 6, classes: ["witch"], slot: "weapon", type: "Scepter", baseName: "Scepter of Embers", hands: 1, base: { spellDamage: 6 }, pool: "caster",
-        effect: { fireIgnite: [.2, .3], castSpeedIncreased: -.1 }, text: ["Your Fire hits always Ignite for {fireIgnite%}% of their damage per second over 4 seconds", "-10% Cast Speed"], flavor: "Its heart has been smouldering since before the keep was built." },
+        effect: { fireIgnite: [.2, .3], castSpeedIncreased: -.05 }, text: ["Your Fire hits always Ignite for {fireIgnite%}% of their damage per second over 4 seconds", "-5% Cast Speed"], flavor: "Its heart has been smouldering since before the keep was built." },
     rotgrips: { name: "Gravewake Rotgrips", tier: 6, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Goathide Gloves", base: { evasion: 8 }, pool: "evasion",
-        effect: { chaosWither: 1 }, text: ["Your Chaos hits Wither the enemy for 6 seconds (5% increased damage taken per stack, up to 6)"], flavor: "Whatever they were dipped in, it has not finished eating them." },
+        effect: { lifeLeech: [.01, .02], chaosWither: 1 }, text: ["Leech {lifeLeech%}% of Damage dealt as Life", "Your Chaos hits Wither the enemy for 6 seconds (5% increased damage taken per stack, up to 6)"], flavor: "Whatever they were dipped in, it has not finished eating them." },
     scowlfootsTricorne: { name: "Scowlfoot's Drowned Tricorne", tier: 8, classes: ["ranger"], slot: "helmet", type: "Helmet", baseName: "Tricorne", base: { evasion: 6 }, pool: "armour",
         effect: { goldFind: [.4, .6], itemRarity: [.08, .12], elementalResFlat: -15 }, text: ["+{goldFind%}% Gold found", "+{itemRarity%}% Item Rarity", "-15% to All Elemental Resistances"], flavor: "Pulled from the surf beside a sinking prison ship. The water inside it never drains." },
     huntmastersQuiver: { name: "Huntmaster's Quiver", tier: 6, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Sharktooth Quiver", base: { life: 8, evasion: 6 }, pool: "evasion",
         effect: { maxFrenzy: 2, frenzyOnKill: 1 }, text: ["+2 Maximum Frenzy Charges", "Gain a Frenzy Charge when you kill an enemy"], flavor: "One arrow for the stag. The rest for whatever comes to the smell of blood." },
 
-    // Early-game uniques, one set per class (2026-10-26, T4–T9): utility worth wearing over early Rares.
+    // Early to mid-game uniques, one set per class (2026-10-26, T4–T9): utility worth wearing over early or shitty Rares.
     wavebreaker: { name: "Wavebreaker", tier: 4, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Sledgehammer", hands: 2, base: { damage: 8 }, pool: "attack",
         effect: { physIncreased: [.15, .25], blockFlat: [5, 8] }, text: ["+{physIncreased%}% increased Physical Damage", "+{blockFlat}% Block Chance"], flavor: "Makoan shore-guards hold the beach against the tide with these. The tide has learned to wait." },
     khauliasBrand: { name: "The Khaulia's Brand", tier: 5, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Bearded Axe", hands: 1, base: { damage: 6 }, pool: "attack",
@@ -996,31 +976,35 @@ const uniqueDefs = {
     jiiranTideCharm: { name: "Jiiran Tide-Charm", tier: 7, classes: ["witch"], slot: "amulet", type: "Amulet", baseName: "Lapis Amulet", base: { int: [10, 15] }, pool: "accessory",
         effect: { chaosAsCold: [.15, .2] }, text: ["{chaosAsCold%}% of Chaos Damage from Hits is taken as Cold Damage"], flavor: "Jiiran shamans hang them over sickbeds. The rot comes in, meets the cold sea, and goes no further." },
     hedgewitchsCord: { name: "Hedgewitch's Cord", tier: 8, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Chain Belt", base: { energyShield: 6 }, pool: "es",
-        effect: { esRechargeSlow: -.25, intFlat: [10, 15] }, text: ["Energy Shield recharges 25% faster", "+{intFlat} to Intelligence"], flavor: "Knotted from marsh-reed by someone who was here before the exiles. Every knot is a word." },
+        effect: { esRechargeSlow: -.25, intFlat: [8, 12] }, text: ["Energy Shield recharges 25% faster", "+{intFlat} to Intelligence"], flavor: "Knotted from marsh-reed by someone who was here before the exiles. Every knot is a word." },
     scribesWraps: { name: "Scribe's Inkstained Wraps", tier: 9, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Silk Gloves", base: { energyShield: 5 }, pool: "es",
         effect: { manaOnKill: [.05, .08], castSpeedIncreased: [.04, .06] }, text: ["Recover {manaOnKill%}% of Maximum Mana when you kill an enemy", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "She copied the sentence of every exile on her ship. The last one she copied was her own." },
-    gravewalkerTreads: { name: "Gravewalker Treads", tier: 4, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Deerskin Boots", base: { evasion: 8 }, pool: "evasion",
+    gravewalkerTreads: { name: "Gravewalker Treads", tier: 6, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Deerskin Boots", base: { evasion: 8 }, pool: "evasion",
         effect: { evasionIncreased: [.2, .3], attackSpeedIncreased: [.06, .1] }, text: ["+{evasionIncreased%}% increased Evasion Rating", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Lost One children learn to walk on graves. The graves learn not to grab." },
     marshfang: { name: "Marshfang", tier: 5, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Fright Claw", hands: 1, base: { damage: 6 }, pool: "attack",
         effect: { lifeLeech: [.015, .02], attackSpeedIncreased: [.05, .08] }, text: ["Leech {lifeLeech%}% of Damage dealt as Life", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Pulled from the jaw of something in the marsh that fed on whatever fed on it." },
     rotwaterQuiver: { name: "Rotwater Quiver", tier: 6, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Two-Point Quiver", base: { life: 8, evasion: 6 }, pool: "evasion",
         effect: { physToChaos: [.3, .4], chaosResFlat: [8, 12] }, text: ["Converts {physToChaos%}% of Physical Damage to Chaos Damage", "+{chaosResFlat}% to Chaos Resistance"], flavor: "Soak the arrowheads overnight in marsh water. By morning they have opinions." },
     trophyBelt: { name: "Lost One's Trophy Belt", tier: 7, classes: ["ranger"], slot: "belt", type: "Belt", baseName: "Leather Belt", base: { life: 10 }, pool: "accessory",
-        effect: { lifeOnKill: [.02, .03], critFlat: [2, 3] }, text: ["Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "+{critFlat}% Critical Strike Chance"], flavor: "A tooth from every kill that mattered. It rattles louder every year." },
+        effect: { lifeOnKill: [.01, .02], critFlat: [2, 3] }, text: ["Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "+{critFlat}% Critical Strike Chance"], flavor: "A tooth from every kill that mattered. It rattles louder every year." },
     sharktoothNecklace: { name: "Sharktooth Necklace", tier: 8, classes: ["ranger"], slot: "amulet", type: "Amulet", baseName: "Jade Amulet", base: { dex: [10, 15] }, pool: "accessory",
         effect: { critMulti: [.15, .25], lifeMore: .9 }, text: ["+{critMulti%}% to Critical Strike Multiplier", "10% less Maximum Life"], flavor: "Whoever wore it last went in after the shark. The necklace came back." },
     driftwoodBuckler: { name: "Driftwood Buckler", tier: 9, classes: ["ranger"], slot: "offhand", type: "Shield", baseName: "Buckler", base: { block: 7, evasion: 6 }, pool: "shield",
         effect: { evasionIncreased: [.1, .15], blockFlat: [2, 3] }, text: ["+{evasionIncreased%}% increased Evasion Rating", "+{blockFlat}% Block Chance"], flavor: "Lashed together from a prison ship's hull. It floated; that was the main thing." },
+    hastenedGait: { name: "Hastened Gait", tier: 4, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Stealth Boots", base: { evasion: 30 }, pool: "evasion",
+        effect: { evasionIncreased: [.3, .4], attackSpeedIncreased: [.10, .16], chaosResFlat: [10, 15] }, text: ["+{evasionIncreased%}% increased Evasion Rating", "+{attackSpeedIncreased%}% increased Attack Speed", "+{chaosResFlat}% to Chaos Resistance"], flavor: "A well-worn pair of sleek boots for the brisk walker - or expeditious killer." },
 
     // Strong all the way through (T2–T3)
+    veilOfTheFallen: { name: "Taerkan's Hunger", tier: 3, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Ashen Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
+        effect: { spellIncreased: [.6, .8], manaBurn: .1 }, text: ["+{spellIncreased%}% increased Spell Damage", "Each cast burns 10% of your current Mana"], flavor: "Taerkan fed it half of Gravewake. It is still hungry." },
     stormcallersGaze: { name: "Stormcaller's Gaze", tier: 3, classes: ["ranger"], slot: "helmet", type: "Helmet", baseName: "Hunter's Hood", base: { energyShield: 6, evasion: 6 }, pool: "armour",
         effect: { lightningShock: 1, critFlat: 5 }, text: ["Your Lightning hits Shock the enemy for 3 seconds", "+5% Critical Strike Chance"], flavor: "Look upon the storm long enough and it will look back." },
     thousandCuts: { name: "Thousand Cuts", tier: 2, classes: ["ranger"], slot: "weapon", type: "Dagger", baseName: "Ambusher", hands: 1, base: { damage: 6, crit: 2 }, pool: "attack",
-        effect: { critBleed: [.3, .4], critFlat: [5, 8] }, text: ["Critical strikes cause Bleeding for {critBleed%}% of the hit's damage per second over 3 seconds, up to 5 stacks", "+{critFlat}% Critical Strike Chance"], flavor: "No single cut is fatal. That is rather the point." },
+        effect: { critBleed: [.2, .25], critFlat: [4, 6] }, text: ["Critical strikes cause Bleeding for {critBleed%}% of the hit's damage per second over 3 seconds, up to 5 stacks", "+{critFlat}% Critical Strike Chance"], flavor: "No single cut is fatal. That is rather the point." },
     ironbarkBulwark: { name: "Ironbark Bulwark", tier: 3, classes: ["marauder"], slot: "offhand", type: "Shield", baseName: "Ezomyte Tower Shield", base: { block: 10, armour: 18 }, pool: "shield",
         effect: { maxEndurance: [2, 3], blockEndurance: 1 }, text: ["+{maxEndurance} Maximum Endurance Charges", "Gain an Endurance Charge when you block"], flavor: "The oak learned to stand. The iron learned to stay." },
     bloodgorger: { name: "Bloodgorger", tier: 2, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Runic Hatchet", hands: 1, base: { damage: 7 }, pool: "attack",
-        effect: { lifeLeech: .04, noRegen: 1 }, text: ["Leech 4% of Damage dealt as Life", "You have no Life Regeneration"], flavor: "It drinks first. You drink what it leaves." },
+        effect: { lifeLeech: .04, regenIncreased: -.5 }, text: ["Leech 4% of Damage dealt as Life", "50% reduced Life Regeneration"], flavor: "It drinks first. You drink what it leaves." },
     brigBreaker: { name: "Brig-Breaker", tier: 2, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Siege Axe", hands: 1, base: { damage: 6 }, pool: "attack",
         effect: { dualWieldSpeed: [.15, .2], flatPhysAttack: [8, 12], lifeOnKill: [.02, .03], lifeMore: .95 }, text: ["+{dualWieldSpeed%}% increased Attack Speed while Dual Wielding", "Adds +{flatPhysAttack} Physical Damage to Attacks", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "5% less Maximum Life"], flavor: "Scowlfoot's crews used it on prison ship locks. What came out of the brig joined the crew or went over the side." },
     restlessDeadSash: { name: "Sash of the Restless Dead", tier: 2, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
@@ -1034,13 +1018,13 @@ const uniqueDefs = {
     novastaff: { name: "The Novastaff", tier: 1, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Eclipse Staff", hands: 2, base: { spellDamage: 11 }, pool: "caster",
         effect: { novaChance: .05 }, text: ["Spells have a 5% chance to be cast twice", "The repeat always critically strikes, deals 200% increased damage on top, and costs 100% more Mana"], flavor: "Even the stars themselves will bow to one with the power to command them." },
     windcleaver: { name: "Windcleaver", tier: 1, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Spine Bow", hands: 2, base: { damage: 11 }, pool: "attack",
-        effect: { cleave: 1, attackSpeedIncreased: [.12, .15] }, text: ["Critical strikes apply Cleaved to the enemy: it takes 10% more critical strike damage per stack, up to 10", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Just keep shooting 'em. They'll fall over eventually." },
+        effect: { cleave: 1, attackSpeedIncreased: [.12, .15] }, text: ["Critical strikes apply Cleaved to the enemy: it takes 3% more critical strike damage per stack, up to 10", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Just keep shooting 'em. They'll fall over eventually." },
     kaomsHeart: { name: "Heart of Dran", tier: 1, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Glorious Plate", base: { armour: 52 }, pool: "armour", noPhysReduction: true,
-        effect: { lifeFlat: [650, 800], noBlock: 1 }, text: ["+{lifeFlat} Maximum Life", "You cannot block"], flavor: "It does not dodge. It does not bleed. For four hundred and twenty years, it has not stopped." },
+        effect: { lifeIncreased: [.25, .3], blockFlat: -25 }, text: ["+{lifeIncreased%}% increased Maximum Life", "-25% Block Chance"], flavor: "It does not dodge. It does not bleed. For four hundred and twenty years, it has not stopped." },
     shavronnesWrappings: { name: "Grimrot's Wrappings", tier: 1, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 24 }, pool: "es",
         effect: { chaosNoBypass: 1, lowLifeDamage: 1 }, text: ["Chaos Damage does not bypass Energy Shield", "+100% increased Damage while below 35% Life"], flavor: "Taela Grimrot wove these from the burial shrouds of her own army. Death has never found a way in." },
     aegisAurora: { name: "Aegis Aurora", tier: 1, classes: ["marauder", "witch"], slot: "offhand", type: "Shield", baseName: "Champion Kite Shield", base: { block: 14, armour: 34 }, pool: "shield",
-        effect: { blockHeal: .15 }, text: ["When you block, recover Life and Energy Shield equal to {blockHeal%}% of your Armour"], flavor: "A pristine mirror reflecting every storm back into the sea." },
+        effect: { blockHeal: .25 }, text: ["When you block, recover Life and Energy Shield equal to {blockHeal%}% of your Armour"], flavor: "A pristine mirror reflecting every storm back into the sea." },
     // Witch Energy Shield shields (bases in equipmentBases.offhand; `level` matches the base's).
     makoanMirror: { name: "Makoan Mirror", tier: 4, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Jiiran Ritual Shield", base: { block: 11, energyShield: 15, elementalRes: 4 }, pool: "es", level: 30,
         effect: { intFlat: [10, 20], localEsIncreased: [.6, .9], shockedKillLightning: 1, shockPerPower: .05 }, text: ["+{intFlat} to Intelligence", "{localEsIncreased%}% increased Energy Shield", "Adds 1 to 15 Lightning Damage for each Shocked enemy you've killed recently, up to 5", "5% chance to Shock per Power Charge"], flavor: "The Makoan priests read the storm in its face before the storm ever reached the shore." },
@@ -1048,7 +1032,7 @@ const uniqueDefs = {
         effect: { localEsIncreased: [2.2, 2.6], powerOnHit: .2, spellPerPower: [.12, .16], chargeDuration: -.5, powerOverload: 1 }, text: ["{localEsIncreased%}% increased Energy Shield", "20% chance to gain a Power Charge when you deal damage", "{spellPerPower%}% increased Spell Damage per Power Charge", "50% reduced Charge Duration", "You are Shocked when you reach maximum Power Charges"], flavor: "Tarnoan glass drinks the light until it can hold no more." },
     taerkansDetermination: { name: "Taerkan's Determination", tier: 1, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Grave-Warded Shield", base: { block: 13, energyShield: 24, elementalRes: 8 }, pool: "es", level: 49,
         effect: { localEsIncreased: [1, 1.4], chaosResFlat: [18, 23], chaosNoBypassLow: 1, spellPerEs: .01 }, text: ["{localEsIncreased%}% increased Energy Shield", "+{chaosResFlat}% to Chaos Resistance", "Chaos Damage does not bypass Energy Shield while on Low Life (below 50% Life)", "1% increased Spell Damage per 400 maximum Energy Shield"], flavor: "Taerkan starved, rotted and refused. The shield remembers only the refusing." },
-    gravewakesKnell: { name: "Gravewake's Knell", tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { str: [10, 15], dex: [10, 15], int: [10, 15] }, pool: "accessory",
+    gravewakesKnell: { name: "Gravewake's Knell", tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
         effect: { knell: 1 }, text: ["Each kill tolls the bell: gain a Toll for 5 seconds, up to 10 (every kill refreshes them all)", "Each Toll grants 3% more Damage and +2% increased Attack and Cast Speed"], flavor: "Every soul in the Gravewake hears it. Only the living mistake it for a warning." },
     gravecallersTalon: { name: "Gravecaller's Talon", tier: 1, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9, crit: 3 }, pool: "attack",
         effect: { openingCrit: 1, killExplode: [.15, .2], critFlat: [3, 5] }, text: ["Hits against enemies at 90% Life or more always critically strike", "Enemies you kill with a hit explode, dealing {killExplode%}% of their Maximum Life to the next enemy", "+{critFlat}% Critical Strike Chance"], flavor: "The first wound is a question. The corpse is the answer." },
@@ -1058,10 +1042,30 @@ const uniqueDefs = {
         effect: { maxPower: 1, powerOnKill: 1, esOnKill: [.04, .06] }, text: ["+1 Maximum Power Charges", "Gain a Power Charge when you kill an enemy", "Recover {esOnKill%}% of Maximum Energy Shield when you kill an enemy"], flavor: "The exiles who put Taerkan down buried his crown apart from his body. It found its way back to the living anyway." },
     laaksEndlessMarch: { name: "Laak's Endless March", tier: 1, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Slink Boots", base: { evasion: 12 }, pool: "evasion",
         effect: { maxFrenzy: 1, chargeDuration: [.5, .8], frenzyDamageMore: [.03, .04] }, text: ["+1 Maximum Frenzy Charges", "+{chargeDuration%}% increased Charge Duration", "Deals {frenzyDamageMore%}% more Damage per Frenzy Charge"], flavor: "A thousand kills by nightfall, a few hours' sleep, and the boots were already laced." },
+    // Strength stacking for 2-Handed Marauders: all damage is Chaos (added per STR_CHAOS_PER Strength, see strChaosDamage), no Block.
+    corruptionPath: { name: "Path of Corruption", tier: 1, classes: ["marauder"], slot: "boots", type: "Boots", baseName: "Atanhoa Greaves", base: { armour: 24 }, pool: "armour",
+        effect: { strIncreased: [.15, .2], lifeLeech: .03, chaosResFlat: [12, 20], attackSpeedIncreased: [.15, .2], strChaos: 1, chaosOnly: 1, noBlock: 1 },
+        text: ["{strIncreased%}% increased Strength", "Leech {lifeLeech%}% of Damage dealt as Life", "+{chaosResFlat}% to Chaos Resistance", "+{attackSpeedIncreased%}% increased Attack Speed", "Adds 1 to 10 Chaos Damage to Attacks per 10 Strength", "All your Damage is Chaos Damage, ailments included", "You cannot Block"],
+        flavor: "These boots have been worn to carve a destructive path by many a disgraced Makoan. They always find another." },
+    // Attribute stackers (2026-11-22): each needs a lot of its attribute to equip (`requires`) and adds damage of one
+    // element per 10 of it, only to skills that deal that element (see ATTR_ADDED in js/stats.js). Minions gain nothing.
+    kilnheart: { name: "Kilnheart", tier: 4, level: 28, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Poleaxe", hands: 2, base: { damage: 10 }, pool: "attack", requires: { str: 300 },
+        effect: { strFireAttack: [3, 4], lifeIncreased: [.06, .08] }, text: ["Fire Attacks gain 1 to {strFireAttack} added Fire Damage per 10 Strength", "+{lifeIncreased%}% increased Maximum Life"], flavor: "The smiths of Tarefall quench nothing in water. They wait for the axe to cool on its own, and it never quite does." },
+    stormquill: { name: "Stormquill", tier: 4, level: 28, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Opal Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster", requires: { int: 300 },
+        effect: { intLightningSpell: [3, 4], elementalResFlat: [8, 12] }, text: ["Lightning Spells gain 1 to {intLightningSpell} added Lightning Damage per 10 Intelligence", "+{elementalResFlat}% to all Elemental Resistances"], flavor: "It writes one word, over and over, and the word is always louder than the last." },
+    thunderstring: { name: "Thunderstring", tier: 3, level: 28, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Thicket Bow", hands: 2, base: { damage: 7 }, pool: "attack", requires: { dex: 325 },
+        effect: { dexLightningAttack: [4, 5], lifeIncreased: [.06, .08] }, text: ["Lightning Attacks gain 1 to {dexLightningAttack} added Lightning Damage per 10 Dexterity", "+{lifeIncreased%}% increased Maximum Life"], flavor: "Strung with the gut of something that lived in the storm. It still hums when the sky turns." },
+    stormbreakerGrips: { name: "Stormbreaker Grips", tier: 2, level: 40, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Titan Gauntlets", base: { armour: 22 }, pool: "armour", requires: { str: 350 },
+        effect: { physToLightning: .3, strLightningAttack: [5, 6] }, text: ["30% of Physical Damage converted to Lightning", "Lightning Attacks gain 1 to {strLightningAttack} added Lightning Damage per 10 Strength"], flavor: "The Makoans say a strong enough arm can catch lightning. They don't say what it does to the arm." },
+    rimefletchQuiver: { name: "Rimefletch Quiver", tier: 2, level: 40, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Ornate Quiver", base: { evasion: 8 }, pool: "evasion", requires: { dex: 350 },
+        effect: { dexColdAttack: [5, 6], elementalResFlat: [8, 12] }, text: ["Cold Attacks gain 1 to {dexColdAttack} added Cold Damage per 10 Dexterity", "+{elementalResFlat}% to all Elemental Resistances"], flavor: "Every arrow comes out rimed, however long it sat in the sun." },
+    pyreSermon: { name: "The Pyre Sermon", tier: 1, level: 40, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Highborn Staff", hands: 2, base: { spellDamage: 9 }, pool: "caster", requires: { int: 400 },
+        effect: { intFireSpell: [7, 8], castSpeedIncreased: [.08, .12] }, text: ["Fire Spells gain 1 to {intFireSpell} added Fire Damage per 10 Intelligence", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "The sermon is short. The congregation never stays for the end of it." },
+    // T0s. Chase uniques, generally good for everyone.
     headhunter: { name: "Laak's Logic", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Leather Belt", base: { life: 10 }, pool: "accessory",
         effect: { headhunter: 1 }, text: ["When you kill a Rare monster, gain its modifiers for 20 seconds", "Stacks without limit"], flavor: "Once you have their head, you have their soul." },
     mageblood: { name: "Atanhoa Clasp", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Heavy Belt", base: { str: [10, 15] }, pool: "accessory",
-        effect: { elementalResFlat: 50, passiveMore: 1 }, text: ["+50% to All Elemental Resistances", "Passive tree bonuses are doubled"], flavor: "The power that was theirs is now your own." },
+        effect: { elementalResFlat: 50, passiveMore: 1 }, text: ["+50% to All Elemental Resistances", "Passive tree bonuses are doubled, except Keystones"], flavor: "The power that was theirs is now your own." },
     cosmicPendant: { name: "Cosmic Pendant", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Onyx Amulet", base: { allAttributes: [15, 25] }, pool: "accessory",
         effect: { elementalFree: 1, elementalMore: .5, elementalSpeed: .15 }, text: ["Elemental Skills have no Mana cost", "Elemental Skills deal 50% more Damage", "Elemental Skills have 15% increased Attack and Cast Speed"], flavor: "Forged in the heart of a star, it burns eternal." },
     labyrinthEye: { name: "Eye of the Labyrinth", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Moonstone Ring", base: { mana: 7 }, pool: "accessory",
@@ -1074,7 +1078,7 @@ const uniqueDefs = {
         effect: { heartstone: .5 }, text: [`Damage from Hits that reaches your Life is taken over ${HEARTSTONE_SECONDS} seconds instead`, "Killing an enemy removes {heartstone%}% of the Damage still to be taken"], flavor: "For four hundred and twenty years it has kept beating. Nothing on Gravewake has made it stop." },
     taerkansEmber: { name: "Taerkan's Undying Ember", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Agate Amulet", base: { str: [10, 15], int: [10, 15] }, pool: "accessory",
         effect: { dotFaster: 1, ailmentSpread: 1 }, text: ["All damage-over-time effects deal their damage 100% faster", "When a pack dies, every ailment on it passes to the next pack, resetting the duration"], flavor: "They burned his body and scattered the ash. Every fire on Gravewake has whispered his name since, and none of them have ever truly gone out." },
-    haurethsChain: { name: "Haureth's Chain of Office", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { str: [10, 15], dex: [10, 15], int: [10, 15] }, pool: "accessory",
+    haurethsChain: { name: "Haureth's Chain of Office", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
         effect: { runeMore: 1, runeSlot: 1 }, text: ["Runic Supports are twice as effective", "+1 Secondary Rune slot"], flavor: "The Emperor has not been seen in decades. His chain of office still opens every door in Tarno." },
 
     // Filling the slot and mechanic gaps (2026-10-27, T2–T4): gloves for each class, a Marauder helmet, Ranger

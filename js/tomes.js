@@ -4,6 +4,7 @@
 // (TOME_USES per Tome, so a part-used Tome keeps its uses); player.tomeSlots holds the Map Device's
 // TOME_SLOTS slots ({ key, uses } or null), one Tome per category. Opening a map (never a Boss Key) spends
 // one use of each slotted Tome and copies their keys to run.tomes, read with tomeEffect / tomeTotal.
+// player.tomeRefill: per slot, the Tome that ran out there, for Tome Auto-Fill (Auto-Run refills it before each map).
 const TOME_USES = 3,
     TOME_SLOTS = 4,
     TOME_DROP_CHANCE = .003, // per map pack slain, × item quantity (about 1 Tome every 2 Rare Tier 10 maps)
@@ -51,6 +52,9 @@ const TOME_DEFS = Object.fromEntries(Object.entries(tomeCategories).flatMap(([ca
 
 function defaultTomeSlots() { return Array(TOME_SLOTS).fill(null) }
 
+// A Tome key of the given category, or null.
+const tomeOfCategory = (key, category) => TOME_DEFS[key] && (!category || TOME_DEFS[key].category === category) ? key : null;
+
 function normalizeTomeState(p, saved) {
     p.tomes = {};
     Object.keys(TOME_DEFS).forEach(key => { const uses = Math.floor(toNumber(saved.tomes?.[key], 0)); if (uses > 0) p.tomes[key] = uses });
@@ -59,8 +63,9 @@ function normalizeTomeState(p, saved) {
         const def = TOME_DEFS[slot?.key], uses = clamp(Math.floor(toNumber(slot?.uses, 0)), 0, TOME_USES);
         if (!def || !uses) return;
         if (p.tomeSlots.some(other => other && TOME_DEFS[other.key].category === def.category)) p.tomes[def.key] = (p.tomes[def.key] || 0) + uses;
-        else p.tomeSlots[i] = { key: def.key, uses }
-    })
+        else p.tomeSlots[i] = { key: def.key, uses, ...(tomeOfCategory(slot.refill, def.category) ? { refill: slot.refill } : {}) }
+    });
+    p.tomeRefill = defaultTomeSlots().map((none, i) => !p.tomeSlots[i] && tomeOfCategory(saved.tomeRefill?.[i]) || null)
 }
 
 // A map run's Tome state, from a save.
@@ -94,7 +99,18 @@ function returnTome(index) {
     const slot = player.tomeSlots[index];
     if (!slot) return;
     player.tomes[slot.key] = (player.tomes[slot.key] || 0) + slot.uses;
-    player.tomeSlots[index] = null
+    player.tomeSlots[index] = null;
+    player.tomeRefill[index] = null
+}
+
+// Moves one Tome from storage into slot `index` (a part-used one first); Auto-Fill stops waiting on its category.
+// refill: the Tome Auto-Fill stands this one in for, remembered for when it runs out.
+function takeTome(key, index, refill = null) {
+    const def = TOME_DEFS[key], uses = player.tomes[key] % TOME_USES || TOME_USES;
+    player.tomes[key] -= uses;
+    if (!player.tomes[key]) delete player.tomes[key];
+    player.tomeSlots[index] = { key, uses, ...(refill && refill !== key ? { refill } : {}) };
+    player.tomeRefill = player.tomeRefill.map(other => other && TOME_DEFS[other].category === def.category ? null : other)
 }
 
 // Puts a Tome in the device (in slot `index` if given, replacing what's there); a part-used one goes in first.
@@ -108,10 +124,7 @@ function slotTome(key, index = null) {
         notice(why);
         return renderAll()
     }
-    const uses = player.tomes[key] % TOME_USES || TOME_USES;
-    player.tomes[key] -= uses;
-    if (!player.tomes[key]) delete player.tomes[key];
-    player.tomeSlots[index !== null && !player.tomeSlots[index] ? index : player.tomeSlots.indexOf(null)] = { key, uses };
+    takeTome(key, index !== null && !player.tomeSlots[index] ? index : player.tomeSlots.indexOf(null));
     renderAll()
 }
 
@@ -121,15 +134,51 @@ function unslotTome(index) {
     renderAll()
 }
 
-// Opening a map spends one use of every slotted Tome; a Tome with none left is gone.
+// Opening a map spends one use of every slotted Tome; a Tome with none left is gone (its slot remembers it for Auto-Fill).
 function spendTomes() {
     const keys = [];
     player.tomeSlots.forEach((slot, i) => {
         if (!slot) return;
         keys.push(slot.key);
-        if (--slot.uses <= 0) player.tomeSlots[i] = null
+        if (--slot.uses > 0) return;
+        player.tomeSlots[i] = null;
+        player.tomeRefill[i] = slot.refill || slot.key
     });
     return keys
+}
+
+// ----- Tome Auto-Fill: Auto-Run refills emptied slots before each map -----
+// The same Tome if you have one, else the next lower tier of its category, down to Tattered. A Tome with nothing
+// left of its tier or below is listed in a window that stays up (adding each new one) until dismissed, and
+// is tried again before every map until then; dismissing stops Auto-Fill waiting on those Tomes.
+let tomeRefillMissing = [];
+
+function refillTomes() {
+    const missing = [];
+    player.tomeRefill.forEach((want, i) => {
+        if (!want || player.tomeSlots[i]) return;
+        const def = TOME_DEFS[want],
+            pick = [2, 1, 0].filter(tier => tier <= def.tier).map(tier => def.category + tier).find(key => !tomeSlotBlockedReason(key));
+        if (!pick) return missing.push(want);
+        takeTome(pick, i, want);
+        tomeRefillMissing = tomeRefillMissing.filter(key => key !== want)
+    });
+    tomeRefillMissing.push(...missing.filter(key => !tomeRefillMissing.includes(key)));
+    renderTomeRefillWindow()
+}
+
+function renderTomeRefillWindow() {
+    if (!hasRealPage()) return;
+    const sorted = [...tomeRefillMissing].sort((a, b) => TOME_DEFS[b].tier - TOME_DEFS[a].tier || a.localeCompare(b));
+    setHtml("tomeRefillList", sorted.map(key => `<li class="tier-${TOME_DEFS[key].tier}">${escapeHtml(TOME_DEFS[key].name)}</li>`).join(""));
+    el("tomeRefillModal").hidden = !sorted.length
+}
+
+function dismissTomeRefill() {
+    player.tomeRefill = player.tomeRefill.map(key => tomeRefillMissing.includes(key) ? null : key);
+    tomeRefillMissing = [];
+    renderTomeRefillWindow();
+    renderAll()
 }
 
 // Sets up a new map run's Tomes: yields, the Echo kills after the last pack, Hoarded Spoils and the map's Echo copy.

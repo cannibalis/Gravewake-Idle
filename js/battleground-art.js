@@ -1118,7 +1118,7 @@ const bgArt = (() => {
             limb(ctx, -12, 0, -15, -2.5, 1, "#e8e0d0"); limb(ctx, -12, 0, -15, 2.5, 1, "#e8e0d0")
         } else if (kind === "spark") {
             add(ctx);
-            if (!reduced) for (let i = 0; i < 3; i++) { const a = t * 50 + i * 2.1; jag(ctx, 0, 0, Math.cos(a) * 9, Math.sin(a) * 9, 3, 4, 1 + Math.floor(t * 30 + i * 7) % 977, .9, "#e6dcff") }
+            if (!reduced) for (let i = 0; i < 3; i++) { const a = t * 6 + i * 2.1; jag(ctx, 0, 0, Math.cos(a) * 9, Math.sin(a) * 9, 3, 4, 1 + Math.floor(t * 10 + i * 7) % 977, .9, "#eaf6ff") }
             glowBall(ctx, 0, 0, 6, color)
         } else if (kind === "fireball") {
             add(ctx); tail(5, 4, 9, "#ff9a3c", "#c2341a", 1.8);
@@ -1147,7 +1147,7 @@ const bgArt = (() => {
     }
 
     // --- Loot on the ground ---
-    const CUR = { transmute: "#8fb8e8", alteration: "#c4e3ff", binding: "#7fd6b0", chaos: "#e0b84a", scouring: "#9a9aa6", exalted: "#f2e7c4", twisting: "#b583e6", annulment: "#c9d3e0", sacred: "#ffa45c", dominance: "#e2505c", divine: "#ffe14d", mirror: "#8fe3ff" },
+    const CUR = { transmute: "#6f9de0", alteration: "#c4e3ff", binding: "#7fd6b0", chaos: "#e0b84a", scouring: "#9a9aa6", exalted: "#f2e7c4", twisting: "#b583e6", annulment: "#c9d3e0", sacred: "#ffa45c", dominance: "#e2505c", divine: "#ffe14d", mirror: "#8fe3ff" },
         RARE_MOTES = ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"],
         RARITY = { Normal: "#e0dcd6", Magic: "#86b2ff", Rare: "#f0cc65", Unique: "#ef912e" };
     const dropColor = d => d.currency ? CUR[d.currency] : d.treasure ? "#f2c14e" : d.map ? (d.map.uniqueMapKey ? RARITY.Unique : d.map.bossKey ? "#e2505c" : RARITY[d.map.rarity] || "#e0dcd6") : RARITY[d.item.rarity] || "#e0dcd6";
@@ -2138,7 +2138,7 @@ const bgArt = (() => {
     // Finishes a sprite drawn on a scratch canvas: soft top light, dark feet, a cold rim light from the upper right
     // and a thin ink outline, then draws it onto ctx at (dx, dy). top/feet are the sprite's extent in scratch pixels.
     const work = [];
-    const layer = (i, px) => { if (canvasLost(work[i])) work[i] = null; const c = work[i] ||= document.createElement("canvas"); if (c.width < px) c.width = c.height = px; const x = c.getContext("2d"); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; x.clearRect(0, 0, px, px); return [c, x] };
+    const layer = (i, px) => { if (canvasLost(work[i])) work[i] = null; const c = work[i] ||= document.createElement("canvas"); if (c.width < px || c.height < px) c.width = c.height = px; const x = c.getContext("2d"); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; x.clearRect(0, 0, px, px); return [c, x] };
     function finish(ctx, s, px, dx, dy, { top, feet, unit, tint, alpha = 1, plain }) {
         const sc = s.getContext("2d");
         sc.setTransform(1, 0, 0, 1, 0, 0);

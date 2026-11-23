@@ -489,7 +489,7 @@ function renderItemCard(item) {
         mods = itemModsHtml(item),
         isCorrupted = item.corrupted,
         equippedSlot = equippedSlotForItem(item),
-        slotLabel = item.slot === "weapon" ? `${escapeHtml(item.type)} (${item.hands === 2 ? "2H" : "1H"})${isMartialWeapon(item) ? ` · <b class="weapon-damage">${weaponDamage(item)} weapon damage</b>` : ""}` : `${slotLabels[item.slot] || item.slot}${item.type && !["Ring", "Amulet", "Belt", "Boots", "Gloves", "Helmet"].includes(item.type) ? ` · ${escapeHtml(item.type)}` : ""}`,
+        slotLabel = item.slot === "weapon" ? `${escapeHtml(item.type)} (${item.hands === 2 ? "2H" : "1H"})${weaponDamageLabel(item) ? ` · <b class="weapon-damage">${weaponDamageLabel(item)}</b>` : ""}` : `${slotLabels[item.slot] || item.slot}${item.type && !["Ring", "Amulet", "Belt", "Boots", "Gloves", "Helmet"].includes(item.type) ? ` · ${escapeHtml(item.type)}` : ""}`,
         showOffhandButton = !equipped && item.slot === "weapon" && canGoInOffhand(item),
         levelLock = item.unidentified ? `disabled data-tip="Identify it first"` : !equipped && player.level < requiredLevel(item) ? `disabled data-tip="Requires level ${requiredLevel(item)}"` : !equipped && !meetsAttributeRequirement(item) ? `disabled data-tip="Requires ${attributeRequirementText(item)}"` : "",
         identify = item.unidentified && !isInWarband(item) && !isReadOnlyItem(item) ? `<button class="identify-button" data-action="identify" data-id="${item.id}" ${player.gold < identifyCost(item) ? `disabled data-tip="Not enough gold"` : ""}>Identify [${identifyCost(item).toLocaleString()}g]</button>` : "";
@@ -505,7 +505,7 @@ function renderItemCard(item) {
                 ${showOffhandButton?`<button data-action="equip-offhand" data-id="${item.id}" ${levelLock}>Off-hand</button>`:""}
                 ${!equipped && !el("hoardModal").hidden && chestAccepts(chestTab, item) ? `<button data-action="deposit" data-id="${item.id}">Store in War Chest</button>` : ""}`}
             </div>
-        </article>${isInWarband(item) || isReadOnlyItem(item) ? "" : craftRail(item)}</div>`
+        </article></div>`
 }
 
 function renderInventory() {
@@ -515,7 +515,7 @@ function renderInventory() {
     const full = carried.length >= INVENTORY_LIMIT;
     el("inventoryCount").classList.toggle("near-full", !full && carried.length >= INVENTORY_LIMIT - 4);
     el("inventoryCount").parentElement.classList.toggle("bag-full", full);
-    el("inventoryCount").parentElement.dataset.tip = full ? "Your Inventory is full: new drops are discarded" : "";
+    el("inventoryCount").parentElement.dataset.tip = full ? `Your Inventory is full: ${OVERBURDENED_BLOCK.toLowerCase()}` : "";
     if (!full) clearCritical("bagfull");
     const unidentified = unidentifiedPackItems().length,
         identifyTotal = identifyAllCost();
@@ -543,19 +543,16 @@ function renderInventory() {
         if (on) el("lootFilterButton").textContent = option.textContent
     });
     el("customFilterState").textContent = getLootFilter().enabled ? "On" : "Off";
-    const worn = GEAR_SLOTS.map(getEquippedItem).filter(Boolean),
-        averageLevel = worn.length ? worn.reduce((sum, item) => sum + (item.itemLevel || 1), 0) / worn.length : 0;
-    setHtml("paperdoll", `<div class="doll-ilvl" data-tip="Average item level of your ${worn.length} equipped item${worn.length === 1 ? "" : "s"}">${worn.length ? averageLevel.toFixed(1) : "—"}</div><div class="doll-avg" data-tip="Average item level">Avg</div>` + GEAR_SLOTS.filter(slot => heirloomSlotOpen(slot) && (!slot.startsWith("heirloom") || moteSeen("heirloom"))).map(renderPaperdollSlot).join("") + (runeSlotOpen(0) ? renderRunePanel() : ""));
+    setHtml("paperdoll", renderAuraSlot() + GEAR_SLOTS.filter(slot => heirloomSlotOpen(slot) && (!slot.startsWith("heirloom") || moteSeen("heirloom"))).map(renderPaperdollSlot).join("") + (runeSlotOpen(0) ? renderRunePanel() : ""));
     renderMinionPanel();
     // Worn items count toward the pack limit, so the grid shows that many fewer empty cells.
     setHtml("inventoryGrid", carried.map(item => renderItemTile(item, true, true)).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - carried.length)));
     renderMapStash();
     showBag(inventoryBag);
-    setHtml("currencyList", `<div class="loot-row loot-gold"><span>Gold</span><b>${player.gold.toLocaleString()}</b></div>` +
-        CURRENCY_KEYS.filter(moteSeen).map(type => `<div class="loot-row cur-${type}" data-tip="${player.currencies[type].toLocaleString()}"><span>${currencyNames[type]}</span><b>${formatCount(player.currencies[type])}</b></div>`).join(""));
+    setHtml("currencyList", `<div class="loot-row loot-gold"><span>Gold</span><b>${player.gold.toLocaleString()}</b></div>` + renderMoteGrid());
     const treasures = Object.keys(treasureDefs).filter(key => player.treasures[key] > 0);
     setHtml("treasureList", !treasures.length ? `<p class="loot-hint">None yet. Monsters rarely drop coin purses, Motebags and relic boxes.</p>` :
-        treasures.map(key => `<div class="loot-row loot-treasure" data-treasure="${key}" data-tip="${escapeHtml(`${treasureDefs[key].flavor}\nRight-click to open.`)}"><span>${escapeHtml(treasureDefs[key].name)}</span><b>${formatCount(player.treasures[key])}</b></div>`).join("") +
+        treasures.map(key => `<div class="loot-row loot-treasure" data-treasure="${key}" data-tip="${escapeHtml(`${treasureDefs[key].flavor}\nRight-click to open.`)}"><span>${treasureIcon(key)}${escapeHtml(treasureDefs[key].name)}</span><b>${formatCount(player.treasures[key])}</b></div>`).join("") +
         `<p class="loot-hint">Right-click a Treasure to open it, Shift-right-click to open them all.</p>`);
     renderItemTooltip()
 }
@@ -580,10 +577,44 @@ function skillRunesHtml() {
 // while Haureth's Chain of Office is worn): the rune's circle, its name, and ↻ to respec that slot (click twice, Town
 // only). Collection is docked to the table's floor and rises out of it while the pointer is on the table (styles.css).
 const RUNE_RESPEC_ICON = `<svg viewBox="-8 -8 16 16" aria-hidden="true"><path d="M5.2 -3.1A6 6 0 1 0 6 1.2M6.6 -6.4L5.6 -2.6L1.9 -3.6"/></svg>`;
+// The paperdoll's aura socket (bottom right): the gem of the aura you hold, its name and what it reserves. A click
+// opens the Auras window over the paperdoll (open while auraPickerOpen): every aura's gem, effect and reservation.
+let auraPickerOpen = false;
+const auraReserveText = key => `Reserves ${Math.round(auraReservePct(key) * 100)}% ${usingBloodMagic() ? "Life" : "Mana"}`;
+
+// What an aura does at its level, and at the next Milestone's (for its tooltip).
+function auraLevelTip(key) {
+    const level = auraLevel();
+    return `${auraTitle(key)}: ${auraText(key).join(", ")}`
+        + (level < AURA_MAX_LEVEL ? `\n${auraTitle(key, level + 1)} at level ${(level + 1) * MILESTONE_EVERY}: ${auraText(key, level + 1).join(", ")}` : "\nFull strength.")
+}
+
+function renderAuraSlot() {
+    if (!auraLevel()) return `<div class="doll-aura locked" data-tip="Auras open at level ${MILESTONE_EVERY} and grow stronger at each Milestone.">${auraGem(null)}<b class="aura-name none">Opens at level ${MILESTONE_EVERY}</b></div>`;
+    const key = auraDef() ? player.aura : null,
+        slot = `<div class="doll-aura${key ? " on" : ""}${auraPickerOpen ? " open" : ""}" style="${auraLookVars(key)}" data-aura-slot data-tip="${escapeHtml(key ? `${auraLevelTip(key)}\nClick to change your aura.` : "Click to hold an aura.")}">${auraGem(key)}`
+            + `<b class="aura-name${key ? "" : " none"}">${key ? escapeHtml(auraTitle(key)) : "Empty Socket"}</b>${key ? `<span class="aura-reserve">${auraReserveText(key)}</span>` : ""}</div>`;
+    if (!auraPickerOpen) return slot;
+    const option = k => {
+        const blocked = auraBlocked(k), held = k === key;
+        return `<button type="button" class="aura-option${held ? " on" : ""}${blocked ? " blocked" : ""}" style="${auraLookVars(k)}" data-aura-pick="${k}"${blocked ? ` aria-disabled="true"` : ""} data-tip="${escapeHtml(`${blocked ? `${blocked}\n` : ""}${auraLevelTip(k)}`)}">`
+            + `${auraGem(k)}<b>${escapeHtml(auraTitle(k))}</b><span class="aura-effect">${auraText(k).map(line => keywordMarkup(escapeHtml(line))).join("<br>")}</span><small>${auraReserveText(k)}</small></button>`
+    };
+    return slot + `<div class="aura-veil" data-aura-close></div><div class="aura-window" role="dialog" aria-label="Auras"><div class="aura-head"><h2>Auras</h2><p>Hold one at a time · Each Milestone raises them a level, up to V at level 50</p>`
+        + `<button type="button" class="aura-x" data-aura-close aria-label="Close">✕</button></div><div class="aura-grid">${Object.keys(auras).map(option).join("")}</div>`
+        + `<div class="aura-foot"><button type="button" class="aura-release" data-aura-pick=""${key ? "" : " disabled"}>Release Aura</button></div></div>`
+}
+
+function setAuraPickerOpen(open) {
+    if (auraPickerOpen === open) return;
+    auraPickerOpen = open;
+    renderAll()
+}
+
 function renderRunePanel() {
     ensureRuneOffers();
     const skill = skills[player.skill], name = getSkillStats(player.skill).name,
-        skillTip = `${name}\n${skill.tags.join(" · ")}\n${Math.round(1000 / skill.cooldown * 100) / 100} uses/sec · ${skill.mana} Mana · ${skillWeaponLabel(skill)}`,
+        skillTip = `${name}\n${skill.tags.join(" · ")}\n${fmtNum(1000 / skill.cooldown)} uses/sec · ${skill.mana} Mana · ${skillWeaponLabel(skill)}`,
         rows = player.runes.slots.map((rune, i) => {
             if (i === SEAL_RUNE_SLOT && !runeSlotOpen(i)) return "";
             const open = runeSlotOpen(i),
@@ -595,12 +626,12 @@ function renderRunePanel() {
             if (rune) {
                 const cost = runeRespecCost(i), armed = armedButton === `rune:${i}`,
                     blocked = player.combatActive ? "Town only" : player.gold < cost ? `Not enough gold (${cost.toLocaleString()})` : "",
-                    tip = `Respec ${runeSlotName(i)} · ${cost.toLocaleString()} gold\n${blocked || (armed ? "Click again to respec." : i ? "Click twice: empties the slot to choose again." : "Click twice: empties the slot and rolls a fresh offer.")}`;
+                    tip = `Respec ${runeSlotName(i)} · ${cost.toLocaleString()} gold\n${blocked || (armed ? "Click again to respec." : i ? "Click twice: empties the slot to choose again." : "Click twice: empties the slot to choose any of your skill's Core Runes (its signature once found).")}`;
                 respec = `<button type="button" class="rune-row-respec${armed ? " confirming" : ""}" data-rune-respec-slot="${i}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${blocked ? "disabled" : ""}>${RUNE_RESPEC_ICON}</button>`
             }
             return `<div class="rune-row rune-row-${state}" data-rune-slot="${i}" data-tip="${escapeHtml(title)}"><span class="rune-row-icon">${runeIconSvg(rune, state)}</span><span class="rune-row-name">${escapeHtml(label)}</span>${respec}</div>`
         }).join(""),
-        info = `Runic Supports: your skill's six-link.\nEach Milestone (every ${MILESTONE_EVERY} levels) opens a row.\nThe Core Rune (top row) is the engine of your skill: the slot offers ${RUNE_OFFERS} of your skill's Core Runes, and changing skill removes it. Reroll the offer for ${RUNE_REROLL_GOLD.map(cost => cost.toLocaleString()).join(", then ")} gold.\nSecondary Runes (the rows below) are your free choice from every rune, and work with any skill. Each one's power depends on your build: what your skill, Core Rune, tree, Path and items do.\nChase Runes are never offered: you find them, and they join your Rune Collection.\nRunes level up with you: their numbers grow from ${Math.round(RUNE_MIN_SCALE * 100)}% at level ${MILESTONE_EVERY} to full at level ${MAX_LEVEL}.\nRunic explosions hit the next pack for ${Math.round(RUNE_EXPLODE_SHARE * 100)}% of the slain pack's maximum Life.\nRespec a row with its ↻ (Town only): ${RUNE_RESPEC_GOLD.core.toLocaleString()} gold for the Core Rune, ${RUNE_RESPEC_GOLD.secondary.toLocaleString()} gold for each Secondary Rune.`;
+        info = `Runic Supports: your skill's six-link.\nEach Milestone (every ${MILESTONE_EVERY} levels) opens a row.\nThe Core Rune (top row) is the engine of your skill: your first pick is from ${RUNE_OFFERS} of your skill's Core Runes at random (reroll the offer for ${RUNE_REROLL_GOLD.map(cost => cost.toLocaleString()).join(", then ")} gold). Respec it to choose any of them (its signature rune once found). Changing skill removes it, and the new skill's first pick is random again.\nSecondary Runes (the rows below) are your free choice from every rune, and work with any skill. Each one's power depends on your build: what your skill, Core Rune, tree, Path and items do.\nChase Runes are never offered: you find them, and they join your Rune Collection.\nRunes level up with you: their numbers grow from ${Math.round(RUNE_MIN_SCALE * 100)}% at level ${MILESTONE_EVERY} to full at level ${MAX_LEVEL}.\nRunic explosions hit the next pack for ${Math.round(RUNE_EXPLODE_SHARE * 100)}% of the slain pack's maximum Life.\nRespec a row with its ↻ (Town only): ${RUNE_RESPEC_GOLD.core.toLocaleString()} gold for the Core Rune, ${RUNE_RESPEC_GOLD.secondary.toLocaleString()} gold for each Secondary Rune.`;
     return `<div class="doll-runes"><div class="rune-head"><b data-tip="${escapeHtml(skillTip)}" tabindex="0">${escapeHtml(name)}</b><span class="rune-info" data-tip="${escapeHtml(info)}" aria-label="${escapeHtml(info)}" tabindex="0">i</span></div>`
         + `<div class="rune-rows">${rows}</div>`
         + `<div class="rune-dock"><button type="button" class="rune-collection" data-rune-collection data-tip="Rune Collection: your chase runes, found and still to find">Collection</button></div></div>`
@@ -621,7 +652,17 @@ const runeCard = (key, action = "", extraClass = "", attrs = "") => `<article cl
 function runeCollectionHtml() {
     const found = chaseRuneKeys().filter(runeFound).length;
     return `<p class="tiny">Chase Runes are never offered: you find them. Each find stays in this character's collection and can be socketed in any Secondary slot. ${found} of ${chaseRuneKeys().length} found.</p>`
+        + signatureCollectionHtml()
         + Object.entries(CHASE_FIND_TEXT).map(([kind, text]) => `<h3 class="rune-cat">${kind === "act" ? "The Act Zones" : "Boss Keys and the Labyrinth Depths"}</h3><p class="tiny">${text}</p><div class="rune-offers">${chaseRuneKeys().filter(key => secondaryRunes[key].find === kind).map(key => runeCard(key, runeFound(key) ? `<p class="rune-found">Found${player.runes.slots.includes(key) ? " · socketed" : ""}</p>` : `<p class="rune-found">Not found yet</p>`, runeFound(key) ? "" : " rune-unfound")).join("")}</div>`).join("")
+}
+
+// The equipped skill's signature Core Rune, found or not.
+function signatureCollectionHtml() {
+    const key = `${coreSkillKey(player.skill)}:signature`;
+    if (!runeDef(key)) return "";
+    const found = runeFound(key);
+    return `<h3 class="rune-cat">Signature Rune · ${escapeHtml(getSkillStats(player.skill).name)}</h3><p class="tiny">Your skill's own Core Rune. Find it wherever Chase Runes turn up, or pick it from a random Core offer, where it is rare. Once found, respeccing your Core Rune can choose it.</p>`
+        + `<div class="rune-offers">${runeCard(key, `<p class="rune-found">${found ? `Found${player.runes.slots[0] === key ? " · socketed" : ""}` : "Not found yet"}</p>`, found ? "" : " rune-unfound")}</div>`
 }
 
 function renderRuneWindow() {
@@ -640,11 +681,13 @@ function renderRuneWindow() {
         const cost = runeRerollCost(i), left = RUNE_REROLL_GOLD.length - player.runes.rerolls[i], armed = armedButton === `rune-reroll:${i}`,
             blocked = cost === undefined ? "Respec this rune later to reset rerolls" : player.gold < cost ? "Not enough gold" : "",
             reroll = `<div class="rune-reroll"><span class="tiny">${left ? `${left} of ${RUNE_REROLL_GOLD.length} rerolls left` : "No rerolls left"}</span><button type="button" data-rune-reroll="${i}" class="${armed ? "confirming" : ""}" ${blocked ? `disabled data-tip="${blocked}"` : `data-tip="Click twice: replaces this offer with ${RUNE_OFFERS} new runes"`}>${cost === undefined ? "Reroll" : armed ? "Confirm reroll?" : `Reroll · ${cost.toLocaleString()}g`}</button></div>`;
-        const choose = key => runeCard(key, `<button type="button" data-rune-pick="${key}" data-rune-pick-slot="${i}">Choose</button>`),
+        const coreKeys = !i && !rune ? coreRuneChoices() : [], gains = coreKeys.length ? coreRuneGains(coreKeys) : {},
+            gainNote = key => gains[key] >= 1 + RUNE_RECOMMEND_GAIN ? `<p class="rune-found">About +${Math.round((gains[key] - 1) * 100)}% damage for your build</p>` : "",
+            choose = key => runeCard(key, `${gainNote(key)}<button type="button" data-rune-pick="${key}" data-rune-pick-slot="${i}">Choose</button>`),
             choices = i ? runeChoices(i) : [];
         body = rune ? runeCard(rune) + `<p class="tiny">To change it, click its ↻ on the rune table twice (in Town).</p>` :
             i ? runeChoiceHtml(i, choices) :
-            `<p class="tiny">Choose one. It stays until you respec it or change skill.</p><div class="rune-offers">${(player.runes.offers[i] || []).map(choose).join("")}</div>${reroll}`
+            `<p class="tiny">${player.runes.coreChoice ? "Choose any of your skill's Core Runes." : "Choose one."} It stays until you respec it or change skill.</p><div class="rune-offers">${coreKeys.map(choose).join("")}</div>${player.runes.coreChoice ? "" : reroll}`
     }
     el("runeModalTitle").textContent = title;
     setHtml("runeWindowBody", body);
@@ -751,10 +794,13 @@ function renderVendor() {
     setHtml("vendorStock", `${offers || `<p class="tiny">Rajan is sold out until his stock refreshes.</p>`}${vendorRefreshesForGold() ? `<button id="vendorRefreshButton" class="vendor-refresh${armedButton === "vendorRefresh" ? " confirming" : ""}" ${player.gold < VENDOR_GOLD_REFRESH ? "disabled" : ""}>${armedButton === "vendorRefresh" ? "Confirm refresh?" : `Refresh Stock ${VENDOR_GOLD_REFRESH.toLocaleString()}g`}</button>` : ""}`)
 }
 
+// What a Mote does, in one line under its name (the same text as the craft rail's hover, MOTE_BLURBS in ui.js).
+const moteBlurbHtml = type => MOTE_BLURBS[type] ? `<em class="mote-blurb">${MOTE_BLURBS[type]}</em>` : "";
+
 function renderTown() {
     renderExpedition();
     setHtml("townBar", townBarHtml());
-    setHtml("orbShopList", `<p class="tiny merchant-gold">Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · Shift-click to buy or mutate 10</p>` + Object.entries(orbShop).map(([type, orb]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${orb.name} <small>${formatCount(player.currencies[type])} held</small></span><button data-buy-orb="${type}" ${player.gold < orbPrice(type) ? "disabled" : ""}>Buy ${orbPrice(type).toLocaleString()}g</button></div>`).join("") + `<h3 class="vendor-section">Mote Mutation</h3>` + Object.entries(moteMutations).map(([type, costs]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${currencyNames[type]} <small>${formatCount(player.currencies[type])} held</small></span><button data-mutate-mote="${type}" ${canMutateMote(type) ? "" : "disabled"}>${Object.entries(costs).map(([cost, n]) => `<b class="cur-${cost}">${n} ${currencyNames[cost].replace(" Mote", "")}</b>`).join(", ")}</button></div>`).join(""));
+    setHtml("orbShopList", `<p class="tiny merchant-gold">Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · Shift-click to buy or mutate 10</p>` + Object.entries(orbShop).map(([type, orb]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${orb.name} <small>${formatCount(player.currencies[type])} held</small>${moteBlurbHtml(type)}</span><button data-buy-orb="${type}" ${player.gold < orbPrice(type) ? "disabled" : ""}>Buy ${orbPrice(type).toLocaleString()}g</button></div>`).join("") + `<h3 class="vendor-section">Mote Mutation</h3>` + Object.entries(moteMutations).map(([type, costs]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${currencyNames[type]} <small>${formatCount(player.currencies[type])} held</small>${moteBlurbHtml(type)}</span><button data-mutate-mote="${type}" ${canMutateMote(type) ? "" : "disabled"}>${Object.entries(costs).map(([cost, n]) => `<b class="cur-${cost}">${n} ${currencyNames[cost].replace(" Mote", "")}</b>`).join(", ")}</button></div>`).join(""));
     // Break Down: worn gear isn't offered; locked items show but can't be broken down until unlocked.
     const pack = player.inventory.filter(item => !equippedSlotForItem(item)),
         pips = Array.from({ length: RELIC_SHARDS_PER_CASE }, (_, i) => `<i${i < player.relicShards ? ` class="on"` : ""}></i>`).join(""),
@@ -893,7 +939,7 @@ function worldZoneFactsHtml(key) {
         foeType = zone.enemies.find(foe => foe.name === info.enemy)?.type || "physical",
         fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
     return fact("Monster level", `Your level, held to ${zone.min}–${zone.max}`)
-        + fact("Monster power", `${(zone.hp * ZONE_MONSTER_LIFE).toLocaleString()}–${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (1 + top * .12)).toLocaleString()} Life · ${zone.damage}–${Math.floor(zone.damage * (1 + top * .08))} damage`)
+        + fact("Monster power", `${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1)).toLocaleString()}–${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1) * (1 + top * .12)).toLocaleString()} Life · ${Math.floor(zone.damage * (zone.packDamage || 1))}–${Math.floor(zone.damage * (zone.packDamage || 1) * (1 + top * .08))} damage`)
         + fact("Scaling", "+12% Life and +8% damage per level above the first")
         + fact("Resistances", zone.resPenalty ? `−${zone.resPenalty}% elemental${zone.chaosPenalty ? `, −${zone.chaosPenalty}% Chaos` : ""} while you fight here` : "No penalty")
         + fact("Dying", zone.deathXpLoss ? `Lose ${Math.round(zone.deathXpLoss * 100)}% of a level's experience and 8% of your gold` : "Lose 8% of your gold")
@@ -952,12 +998,11 @@ function townGoldHtml() {
     const gold = Math.floor(player.gold), text = gold < 1e7 ? gold.toLocaleString("en-US") : formatBig(gold);
     return `<span class="town-gold" data-tip="${gold.toLocaleString("en-US")} gold"><b>${text}</b> gold</span>`
 }
-// The Town Upgrades box over the map can be folded away (this browser remembers it); its arrow then waits above your gold.
-let townUpgradesHidden = false;
-try { townUpgradesHidden = localStorage.getItem("gravewake-town-upgrades-hidden") === "1" } catch {}
+// The Town Upgrades box over the map can be folded away; its arrow then waits above your gold.
+// Each character remembers its own choice; one still levelling (Labyrinth shut) shows it again on every load.
+const townUpgradesHidden = () => Boolean(player.townUpgradesHidden);
 function toggleTownUpgrades() {
-    townUpgradesHidden = !townUpgradesHidden;
-    try { localStorage.setItem("gravewake-town-upgrades-hidden", townUpgradesHidden ? "1" : "0") } catch {}
+    player.townUpgradesHidden = !townUpgradesHidden();
     setHtml("townBar", townBarHtml())
 }
 // Small gold marks for the Town Upgrade rows and the Tarefall service links (Town bar + Labyrinth).
@@ -979,8 +1024,8 @@ function townBarHtml() {
     const top = Math.max(...Object.keys(townUpgrades).map(key => player.town[key])),
         effects = {
             blacksmith: `+${townUpgrades.blacksmith.damage} Physical Damage to attacks per rank`,
-            garden: `Regenerate ${formatNumber(townUpgrades.garden.regenPct * 100)}% of maximum Life and ${formatNumber(townUpgrades.garden.esRegenPct * 100)}% of maximum Energy Shield per second per rank, in combat`,
-            cult: `+${townUpgrades.cult.damage} Spell Damage and +${townUpgrades.cult.manaRegen} Mana regenerated per second per rank, in combat`
+            garden: `Regenerate ${formatNumber(townUpgrades.garden.regenPct * 100)}% of maximum Life and ${townUpgrades.garden.manaRegen} Mana per second per rank, in combat`,
+            cult: `+${townUpgrades.cult.damage} Spell Damage and ${formatNumber(townUpgrades.cult.esRegenPct * 100)}% of maximum Energy Shield regenerated per second per rank, in combat`
         },
         // What your ranks give you now, on the row's second line.
         totals = {
@@ -997,7 +1042,7 @@ function townBarHtml() {
                 + (maxed ? `<span class="tu-cost">Max</span>` : `<span class="tu-cost">${cost.toLocaleString("en-US")}<i></i></span>`) + `</button>`
         };
     return `<div class="town-bar-group"><span class="tile-kicker">Tarefall</span>${townGoldHtml()}</div>`
-        + (townUpgradesHidden ? `<button class="town-upgrades-show" data-town-upgrades-toggle data-tip="Show Town Upgrades" aria-label="Show Town Upgrades"></button>`
+        + (townUpgradesHidden() ? `<button class="town-upgrades-show" data-town-upgrades-toggle data-tip="Show Town Upgrades" aria-label="Show Town Upgrades"></button>`
             : `<div class="town-bar-upgrades"><div class="town-upgrades-title">Town Upgrades<button class="town-upgrades-hide" data-town-upgrades-toggle data-tip="Hide" aria-label="Hide Town Upgrades"></button></div>${Object.keys(townUpgrades).map(upgrade).join("")}</div>`)
         + `<div class="town-bar-group town-bar-services">${serviceLinksHtml()}</div>`
 }
@@ -1062,7 +1107,13 @@ function fitWorldLabels() {
     worldLabelsFit = true
 }
 
-function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))) }
+// Every shown number: at most one decimal, no float noise. Under 1, a second decimal stays only when one would misstate
+// the value (0.25 stays 0.25, 0.30 shows 0.3).
+function fmtNum(value) {
+    const one = Math.round(value * 10) / 10;
+    return String(Math.abs(value) < 1 && Math.abs(value - one) > 1e-9 ? Number(value.toFixed(2)) : one)
+}
+function formatNumber(value) { return Number.isInteger(value) ? String(value) : fmtNum(value) }
 
 // Describes one passive stat, e.g. formatPassiveStat("lifePct", .04) → "+4% Maximum Life".
 function formatPassiveStat(stat, value) {
@@ -1080,9 +1131,12 @@ function describePassiveStats(stats, rank = 1) {
 // A web node's name: Notables, Keystones and the Heart have titles; small nodes are named after their stat.
 function passiveNodeTitle(node) { return node.title || formatPassiveStat(...Object.entries(node.stats)[0]) }
 
-// held → allocated (or the Heart); available → touches what you hold and can be taken now;
-// reachable → touches what you hold, but no points or the Keystone limit; locked → not connected yet.
+// held → allocated (or the Heart, or a chosen Mastery); available → touches what you hold and can be taken now
+// (or an open Mastery); reachable → touches what you hold, but no points; locked → not connected yet (or reserved).
 function passiveNodeState(key) {
+    const node = getClassTree().nodes[key];
+    if (node?.kind === "mastery") return masteryChoice(key) !== undefined ? "held" : masteryOpen(key) && !passiveBlockedReason(key) ? "available" : "locked";
+    if (node?.kind === "reserved") return "locked";
     if (key === getClassTree().heart || getPassiveRank(key)) return "held";
     if (canAllocatePassive(key)) return "available";
     return nodeRequirementsMet(key) ? "reachable" : "locked"
@@ -1115,6 +1169,23 @@ function allocationImpact(apply, undo, adding = true) {
     return { text: parts.length ? parts.map(part => part.text).join(" · ") : "no effect on your current build", parts, gain: adding ? Math.max(dps, ehp) : 0, label: dps >= ehp ? "DPS" : "Life" }
 }
 
+// What Apply would do for your build: the whole draft against the applied tree (called outside withTreeDraft).
+function treeDraftImpact() {
+    const draft = liveTreeDraft();
+    return draft && allocationImpact(() => TREE_DRAFT_PARTS.forEach(part => player[part] = draft[part]), () => TREE_DRAFT_PARTS.forEach(part => player[part] = draft.base[part]))
+}
+
+// What a web node does on its own, at the end of its path: the path without it against the path with it.
+function webNodeOwnImpact(key) {
+    const before = (passivePath(key) || []).filter(step => step !== key);
+    before.forEach(step => player.passives[step] = 1);
+    invalidateStats();
+    const impact = allocationImpact(() => player.passives[key] = 1, () => delete player.passives[key]);
+    before.forEach(step => delete player.passives[step]);
+    invalidateStats();
+    return impact
+}
+
 // What taking the path to a web node (or, for a node you hold, losing it) does for your build.
 function webNodeImpact(key) {
     if (getPassiveRank(key)) return { ...allocationImpact(() => delete player.passives[key], () => player.passives[key] = 1, false), held: true };
@@ -1122,40 +1193,44 @@ function webNodeImpact(key) {
     return allocationImpact(() => path.forEach(step => player.passives[step] = 1), () => path.forEach(step => delete player.passives[step]))
 }
 
-// The passive web is drawn by PixiJS (js/web-pixi.js) in the page: drag to pan, wheel or +/− to zoom, Reset for the home view (the Heart).
+// The passive web is drawn by PixiJS (js/web-pixi.js) in the page: drag to pan, wheel or +/− to zoom, Reset for the home view (your own sector).
 // Maximize lifts it over the screen below the hero bar, keeping the same view. webView is the view:
 // its centre (x, y) in web units and its zoom, where 1 fits the whole web in the box. webHover is the node
 // under the pointer: its path is lit and the hover card describes it.
-const WEB_ZOOM = [1, 4],
+const WEB_ZOOM = [1, 9.15], // 9.15: the closest zoom keeps its old size after the tree and its Astrolabe were spread out
     WEB_READABLE = .8, // screen pixels per web unit a search jump zooms in to, at least
-    WEB_HOME_HEIGHT = 720, // web units the home view shows from top to bottom, centred on the Heart
-    WEB_NODE_SIZE = { heart: 30, keystone: 24, notable: 18, minor: 11 },
-    WEB_LABEL_SIZE = { notable: 18, keystone: 22 };
+    WEB_HOME_HEIGHT = 860, // web units the home view shows from top to bottom
+    WEB_HOME_REACH = 800, // the home view's centre: this many web units out from the middle, along your Heart's angle (your own sector)
+    WEB_NODE_SIZE = { heart: 30, reserved: 26, keystone: 32, notable: 18, mastery: 32, minor: 11 }, // Masteries stay the size of Keystones
+    WEB_LABEL_SIZE = { heart: 20, reserved: 18, notable: 18, keystone: 22 },
+    WEB_KEYSTONE_GROWS = [1, 1.5, 2, 2.5, 3, 3.5]; // sizes a Keystone name is checked at: fitWebText grows it up to ~3x zoomed out
 let webView = { x: 0, y: 0, zoom: 1, home: true },
     webOpen = false,
     webHover = null;
 
 // Node colours follow the game's stat colours: a node takes the colour of its first stat (Fire, Cold and
-// Lightning together count as Elemental). Region glows use the same colours.
+// Lightning together count as Elemental). Attribute nodes are a neutral parchment (their S / D / I letter says which),
+// so red stays Life; Keystones take no colour (a gold rim instead, webNodeLook). Region glows use the same colours.
 const WEB_FAMILY_COLOURS = {
     physical: "#d8cfc6", fire: "var(--c-fire)", cold: "var(--c-cold)", lightning: "var(--c-lightning)", chaos: "var(--c-chaos)",
     elemental: "var(--c-elemental)", spell: "var(--c-int)", crit: "#ffd372", speed: "var(--c-dex)", life: "var(--c-life)",
     mana: "var(--c-mana)", es: "var(--c-es)", armour: "var(--c-armour)", evasion: "var(--c-evasion)",
-    str: "var(--c-str)", dex: "var(--c-dex)", int: "var(--c-int)"
+    attribute: "#bfb39b"
 };
 const WEB_STAT_FAMILY = Object.fromEntries(Object.entries({
-    physical: ["physical", "damage", "twoHandDamage", "oneHandDamage", "bowDamage", "executeDamage", "lowLifeDamage"],
-    fire: ["fire"], cold: ["cold"], lightning: ["lightning"], chaos: ["chaos", "chaosAsRandom", "chaosRes"],
+    physical: ["physical", "damage", "twoHandDamage", "twoHandMeleeDamage", "oneHandDamage", "bowDamage", "executeDamage", "lowLifeDamage"],
+    fire: ["fire"], cold: ["cold"], lightning: ["lightning"], chaos: ["chaos", "chaosAsRandom", "chaosRes", "dotDamage", "dotDuration"],
     elemental: ["elemental", "elementalRes", "maxRes"], spell: ["spell", "spellDamage", "castSpeed", "doubleCast"],
-    crit: ["crit", "spellCrit", "critMulti"], speed: ["attackSpeed", "dualWieldSpeed", "dualWield", "doubleStrike"],
+    crit: ["crit", "spellCrit", "critMulti", "critMore", "spellCritMore"], speed: ["attackSpeed", "dualWieldSpeed", "dualWield", "doubleStrike", "bowDoubleStrike", "meleeDoubleStrike"],
     life: ["life", "lifePct", "regen", "regenPct", "leech", "leechIncreased", "lifeOnKillPct"],
     mana: ["mana", "manaPct", "manaRegen", "manaOnKillPct", "manaShield", "manaCostReduction"],
     es: ["energyShield", "energyShieldPct", "esLeech"],
     armour: ["armour", "armourPct", "block", "damageReduction", "armourVsElemental", "blockToArmour"],
-    evasion: ["evasion", "evasionPct"], str: ["str"], dex: ["dex"], int: ["int"]
+    evasion: ["evasion", "evasionPct", "evadeFlat"], attribute: ["str", "dex", "int"]
 }).flatMap(([family, stats]) => stats.map(stat => [stat, family])));
 
 function webNodeFamily(node) {
+    if (node.kind === "keystone") return "";
     const stats = Object.keys(node.stats).filter(stat => node.stats[stat] > 0);
     if (["fire", "cold", "lightning"].filter(stat => stats.includes(stat)).length > 1) return "elemental";
     return stats.map(stat => WEB_STAT_FAMILY[stat]).find(Boolean) || ""
@@ -1168,14 +1243,18 @@ function webNodeFamily(node) {
 const webLayouts = {};
 function webLayout(tree = getClassTree()) { return webLayouts[tree.heart] ||= layoutWeb(tree) }
 function layoutWeb(tree) {
-    const nodes = Object.values(tree.nodes),
+    const nodes = Object.entries(tree.nodes).filter(([, node]) => node.kind !== "reserved").map(([key, node]) => Object.assign(Object.create(node), { key })), // other Hearts aren't drawn
         edges = Object.entries(tree.adjacent).flatMap(([a, list]) => list.filter(b => a < b).map(b => [tree.nodes[a], tree.nodes[b]])),
         boxes = [],
         labels = {},
         pad = 5,
         width = (text, size, bold) => text.length * size * (bold ? .6 : .55),
         unit = (x, y) => { const length = Math.hypot(x, y) || 1; return { x: x / length, y: y / length } };
-    const hitsNode = (box, node) => Math.hypot(node.x - clamp(node.x, box.x0, box.x1), node.y - clamp(node.y, box.y0, box.y1)) < WEB_NODE_SIZE[node.kind] + pad;
+    // Does the box come within `pad` of the node? Keystones are diamonds (squares turned 45°), the rest circles.
+    const hitsNode = (box, node) => {
+        const dx = Math.abs(node.x - clamp(node.x, box.x0, box.x1)), dy = Math.abs(node.y - clamp(node.y, box.y0, box.y1));
+        return node.kind === "keystone" ? dx + dy < (WEB_NODE_SIZE.keystone + pad) * Math.SQRT2 : Math.hypot(dx, dy) < WEB_NODE_SIZE[node.kind] + pad
+    };
     const hitsEdge = (box, [a, b]) => { // Liang–Barsky: does the segment a→b cross the box?
         let t0 = 0, t1 = 1;
         const dx = b.x - a.x, dy = b.y - a.y;
@@ -1196,14 +1275,15 @@ function layoutWeb(tree) {
     };
     const clashes = box => nodes.filter(node => hitsNode(box, node)).length + edges.filter(edge => hitsEdge(box, edge)).length + boxes.filter(other => overlaps(box, other)).length;
     const titles = tree.regions.map(region => {
-        const keystone = tree.nodes[region.keys.at(-1)],
-            box = boxAt(keystone, unit(keystone.x, keystone.y), WEB_NODE_SIZE.keystone + 26, Math.max(width(region.title, 30, true), width(region.text, 16)), 58);
+        const tip = region.tip || tree.nodes[region.keys.at(-1)],
+            box = boxAt(tip, unit(tip.x, tip.y), WEB_NODE_SIZE.keystone + 26, Math.max(width(region.title, 30, true), width(region.text, 16)), 58);
         boxes.push(box);
-        return { title: region.title, text: region.text, x: Math.round(box.cx), y: Math.round(box.y0 + 26) }
+        return { title: region.title, text: region.text, x: Math.round(box.cx), y: Math.round(box.y0 + 26), tip: { x: tip.x, y: tip.y } }
     });
-    const named = Object.entries(tree.nodes).filter(([, node]) => WEB_LABEL_SIZE[node.kind]).sort(([, a], [, b]) => (b.kind === "keystone") - (a.kind === "keystone"));
-    named.forEach(([key, node]) => {
-        const size = WEB_LABEL_SIZE[node.kind], w = width(passiveNodeTitle(node), size, node.kind === "keystone"), h = size * 1.15,
+    // Notable and Heart names: the clearest of 72 spots near the node (they're placed first; Keystone names keep clear of them).
+    const nameSpots = [];
+    Object.entries(tree.nodes).filter(([, node]) => WEB_LABEL_SIZE[node.kind] && node.kind !== "keystone" && node.kind !== "reserved").forEach(([key, node]) => {
+        const size = WEB_LABEL_SIZE[node.kind], w = width(passiveNodeTitle(node), size, false), h = size * 1.15,
             axis = unit(node.x, node.y);
         let best = null;
         [2, 18, 36].forEach(gap => {
@@ -1216,10 +1296,61 @@ function layoutWeb(tree) {
             }
         });
         boxes.push(best);
+        nameSpots.push({ node, x: best.cx - node.x, y: best.cy - node.y, w, h, ink: h });
         labels[key] = { x: Math.round(best.cx), y: Math.round(best.cy + size * .35), clash: best.cost >= 1000 }
     });
-    const xs = [...nodes.map(node => node.x), ...boxes.flatMap(box => [box.x0, box.x1])],
-        ys = [...nodes.map(node => node.y), ...boxes.flatMap(box => [box.y0, box.y1])],
+    // Keystone names. Each tries spots around its diamond (just clear of it, then further out), on one line or two, and
+    // keeps those clear of every node, connector and other name at each size fitWebText grows it to when zoomed out
+    // (WEB_KEYSTONE_GROWS; Notable names only show at the first two). labels[key].options: best first, each clear up to
+    // its `grow`; fitWebText shows the first that fits the zoom, so a name that can't stay put moves into clear space.
+    const growBox = (o, g) => { // the name's box at size g, grown away from its node as fitWebText does
+        const length = Math.hypot(o.x, o.y) || 1, reach = (g - 1) * (Math.abs(o.x) * o.w + Math.abs(o.y) * o.h) / 2 / length,
+            cx = o.node.x + o.x * (1 + reach / length), cy = o.node.y + o.y * (1 + reach / length);
+        return { x0: cx - g * o.w / 2, x1: cx + g * o.w / 2, y0: cy - g * o.ink / 2, y1: cy + g * o.ink / 2 }
+    };
+    const segmentGap = (p, [a, b]) => { const dx = b.x - a.x, dy = b.y - a.y, t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1); return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y) },
+        clearOf = (box, near, others) => !near.nodes.some(node => hitsNode(box, node)) && !near.edges.some(edge => hitsEdge(box, edge)) && !others.some(other => overlaps(box, other)),
+        top = WEB_KEYSTONE_GROWS.at(-1),
+        // Names to keep clear of at each size: other Keystones' (added as they're placed) and, while they show, Notables' (they grow ~13% more).
+        grownNames = WEB_KEYSTONE_GROWS.map(g => g <= 1.5 ? nameSpots.map(o => growBox(o, g * 1.13)) : []);
+    nodes.filter(node => node.kind === "keystone").forEach(node => {
+        const key = node.key, words = passiveNodeTitle(node).split(" "), texts = [words.join(" ")], axis = unit(node.x, node.y), candidates = [];
+        if (words.length > 1) { // two lines, split nearest the middle
+            const middle = i => Math.abs(words.slice(0, i).join(" ").length * 2 - words.join(" ").length),
+                at = words.slice(1).reduce((best, _, i) => middle(i + 1) < middle(best) ? i + 1 : best, 1);
+            texts.push(`${words.slice(0, at).join(" ")}\n${words.slice(at).join(" ")}`)
+        }
+        const near = { nodes: nodes.filter(other => Math.hypot(other.x - node.x, other.y - node.y) < 1400), edges: edges.filter(edge => segmentGap(node, edge) < 1400) };
+        texts.forEach((text, lines) => {
+            const { w, h } = measureWebLabel(text), ink = h * .82;
+            for (let i = 0; i < 24; i++) {
+                const u = { x: Math.cos(i * Math.PI / 12), y: Math.sin(i * Math.PI / 12) };
+                let d = WEB_NODE_SIZE.keystone * .7; // just clear of its own diamond
+                while (hitsNode(boxAt(node, u, d, w, ink), node)) d++;
+                [0, 12, 28, 48, 80, 120].forEach(gap => {
+                    const at = boxAt(node, u, d + gap, w, ink),
+                        o = { text, node, x: at.cx - node.x, y: at.cy - node.y, w, h, ink, cost: 40 * Math.abs(u.x * axis.x + u.y * axis.y) + 2 * gap + 30 * lines },
+                        // Each size's box holds the smaller ones, so only what the biggest touches needs checking.
+                        big = growBox(o, top), reach = { x0: big.x0 - 60, x1: big.x1 + 60, y0: big.y0 - 60, y1: big.y1 + 60 },
+                        local = { nodes: near.nodes.filter(other => other.x > reach.x0 && other.x < reach.x1 && other.y > reach.y0 && other.y < reach.y1), edges: near.edges.filter(edge => hitsEdge(reach, edge)) };
+                    let grow = 0;
+                    for (const [level, g] of WEB_KEYSTONE_GROWS.entries()) { if (!clearOf(growBox(o, g), local, grownNames[level])) break; grow = g }
+                    if (grow) candidates.push({ ...o, grow, score: o.cost - (grow >= top ? 60 : 0) })
+                })
+            }
+        });
+        // Best first; a later spot is kept only if it stays clear to a bigger size. Nothing clear: straight out from the centre.
+        const options = [];
+        candidates.sort((p, q) => p.score - q.score).forEach(o => { if (!options.length || o.grow > options.at(-1).grow) options.push(o) });
+        if (!options.length) { const { w, h } = measureWebLabel(texts[0]), at = boxAt(node, axis, WEB_NODE_SIZE.keystone * Math.SQRT2 + pad + 12, w, h * .82); options.push({ text: texts[0], node, x: at.cx - node.x, y: at.cy - node.y, w, h, ink: h * .82, grow: top }) }
+        const shown = g => options.find(o => o.grow >= g - 1e-6) || options.at(-1);
+        WEB_KEYSTONE_GROWS.forEach((g, level) => grownNames[level].push(growBox(shown(g), g)));
+        boxes.push(growBox(shown(1), 1));
+        labels[key] = { options: options.map(o => ({ text: o.text, x: Math.round(o.x), y: Math.round(o.y), w: o.w, h: o.h, grow: o.grow })), clash: !candidates.length }
+    });
+    const sky = astrolabeRim(nodes) + 150, // the Astrolabe's rim and sector stars (web-pixi.js)
+        xs = [...nodes.map(node => node.x), ...boxes.flatMap(box => [box.x0, box.x1]), -sky, sky],
+        ys = [...nodes.map(node => node.y), ...boxes.flatMap(box => [box.y0, box.y1]), -sky, sky],
         margin = 30,
         bounds = { x: Math.min(...xs) - margin, y: Math.min(...ys) - margin };
     bounds.width = Math.max(...xs) + margin - bounds.x;
@@ -1239,25 +1370,78 @@ function webTipHtml(key) {
         node = tree.nodes[key];
     if (!node) return "";
     const region = tree.regions.find(r => r.key === node.region),
-        kind = node.kind === "heart" ? "Start" : node.kind === "keystone" ? "Keystone" : node.kind === "notable" ? "Notable" : "Small node",
-        lines = Object.entries(node.stats).map(([stat, value]) => {
-            const level = passiveStatLevel(stat), dormant = player.level < level;
-            return `<li${dormant ? ` class="tip-dormant"` : ""}>${escapeHtml(formatPassiveStat(stat, value))}${level ? ` <span class="tiny">(${dormant ? "active from" : "from"} level ${level})</span>` : ""}</li>`
-        }).join(""),
-        head = `<h3 class="tip-title kind-${node.kind}">${escapeHtml(passiveNodeTitle(node))}</h3><span class="tiny">${kind}${region ? ` · ${escapeHtml(region.title)}` : node.kind !== "heart" ? " · Road" : ""}</span>${lines ? `<ul>${lines}</ul>` : ""}`;
-    if (node.kind === "heart") return head + `<p class="tiny">Every path starts here.</p>`;
+        kind = { heart: "Start", reserved: "Start", keystone: "Keystone", notable: "Notable", mastery: "Mastery" }[node.kind] || (node.attribute ? "Attribute node" : "Small node"),
+        lines = Object.entries(node.stats).map(([stat, value]) => `<li>${escapeHtml(formatPassiveStat(stat, value))}</li>`).join(""),
+        head = `<h3 class="tip-title kind-${node.kind}">${escapeHtml(passiveNodeTitle(node))}</h3><span class="tiny">${kind}${region ? ` · ${escapeHtml(region.title)}` : ""}</span>${lines ? `<ul>${lines}</ul>` : ""}`;
+    if (node.kind === "heart") return head + `<p class="tiny">Your start. Every path begins here. ${brillianceOpen() ? `Click it to open ${player.brilliancePath ? "your Brilliance Path" : "Brilliance and choose a Path"}.` : "Brilliance opens here with your first Labyrinth boss kill."}</p>`;
+    if (node.kind === "reserved") return head + `<p class="tiny">Another class starts here.</p>`;
+    if (node.kind === "mastery") return head + masteryEffectsHtml(key, false);
     const impact = webNodeImpact(key),
         path = passivePath(key) || [],
-        reason = passiveBlockedReason(key),
-        refund = respecCostPerPoint();
-    if (impact.held) return head + impactHtml(impact, "It gives you") + `<p class="tiny">${canRefundPassive(key) ? `Allocated. Click or right-click to refund${refund ? ` (${refund} gold)` : ""}.` : "Allocated. Nodes further out depend on it."}</p>`;
-    return head + impactHtml(impact, path.length > 1 ? `Path of ${path.length} points` : "Taking it")
-        + `<p class="tiny">${reason ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${path.length > 1 ? `all ${path.length} points` : "it"}.`}</p>`
+        reason = passiveBlockedReason(key);
+    if (impact.held) {
+        const refund = passiveRefundSet(key), paid = respecCost(refund.filter(step => treeChange("passives", step) !== "add").length),
+            beyond = refund.length > 1 ? ` and the ${refund.length - 1} node${refund.length === 2 ? "" : "s"} beyond it` : "";
+        return head + impactHtml(impact, "It gives you") + `<p class="tiny">${treeChange("passives", key) === "add" ? `Not applied yet. Click to take it back${beyond}.` : !passiveRespecMode ? "Allocated. Turn on Respec to refund it." : `Click to mark it${beyond} for refund${paid ? ` (${paid.toLocaleString()} gold)` : ""}.`}</p>`
+    }
+    // A node at the end of a longer path: what it gives on its own first, then the whole path.
+    return head + (path.length > 1 ? impactHtml(webNodeOwnImpact(key), "On its own") : "") + impactHtml(impact, path.length > 1 ? `Path of ${path.length} points` : "Taking it")
+        + `<p class="tiny">${treeChange("passives", key) === "refund" ? "Marked for refund. " : ""}${reason ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${path.length > 1 ? `all ${path.length} points` : "it"}.`}</p>`
+}
+
+// A Mastery's effects: a list for its hover card, or (buttons) the rows of its picker, each with its DPS / Life impact.
+function masteryEffectsHtml(key, buttons) {
+    const node = getClassTree().nodes[key], open = masteryOpen(key), chosen = masteryChoice(key);
+    const rows = passiveMasteries[node.mastery].effects.map((effect, i) => {
+        const holder = masteryEffectHolder(node.mastery, i, key), text = escapeHtml(describePassiveStats(effect).join(", ")),
+            note = holder ? "Held by another Mastery" : chosen === i ? "Chosen" : "";
+        if (!buttons) return `<li class="${chosen === i ? "mastery-chosen" : holder ? "mastery-taken" : ""}">${text}${note ? ` <span class="tiny">(${note.toLowerCase()})</span>` : ""}</li>`;
+        return `<button type="button" class="mastery-option${chosen === i ? " chosen" : ""}" data-mastery-choose="${key}:${i}"${holder ? " disabled" : ""}><span class="mastery-text">${text}</span>${note ? `<span class="tiny">${note}</span>` : impactHtml(masteryImpact(key, i))}</button>`
+    });
+    if (buttons) return rows.join("");
+    // "Requires Bow": red while the weapon isn't equipped.
+    const needs = masteryRequirement(key), requires = needs ? `<p class="tiny${needs.met() ? "" : " web-blocked"}">${needs.text}</p>` : "";
+    if (chosen !== undefined) return requires + `<ul><li class="mastery-chosen">${escapeHtml(describePassiveStats(passiveMasteries[node.mastery].effects[chosen]).join(", "))}</li></ul><p class="tiny">Click to change it (${MASTERY_CHANGE_GOLD.toLocaleString()} gold).</p>`;
+    const foot = !open ? "Take a Notable in this cluster to open it." : needs && !needs.met() ? `Equip a ${needs.text.replace(/^Requires (a )?/, "")} to choose one.` : "Click to choose one effect (free).";
+    return requires + `<ul>${rows.join("")}</ul><p class="tiny">${foot} Each effect can be held once on the tree.</p>`
+}
+function masteryImpact(key, index) {
+    const before = player.masteries[key];
+    return allocationImpact(() => player.masteries[key] = index, () => { if (before === undefined) delete player.masteries[key]; else player.masteries[key] = before })
+}
+
+// The Mastery picker: a small panel beside the Mastery's crest (placed like the hover card).
+function openMasteryPicker(key) {
+    if (!treeDraftDepth && liveTreeDraft()) return withTreeDraft(() => openMasteryPicker(key));
+    const node = getClassTree().nodes[key], at = webNodeScreen(key);
+    if (!node || !at) return;
+    hideWebTip();
+    let picker = el("masteryPicker");
+    if (!picker) {
+        picker = document.createElement("div");
+        picker.id = "masteryPicker";
+        picker.className = "web-tip mastery-picker";
+        picker.setAttribute("role", "dialog");
+        document.body.appendChild(picker)
+    }
+    const chosen = masteryChoice(key);
+    picker.dataset.key = key;
+    picker.setAttribute("aria-label", node.title);
+    picker.innerHTML = `<div class="mastery-head"><h3>${escapeHtml(node.title)}</h3><button type="button" class="mastery-close" data-mastery-close aria-label="Close">✕</button></div>`
+        + `<p class="tiny">${chosen === undefined ? "Choose one effect. The first choice is free." : `Changing it costs ${MASTERY_CHANGE_GOLD.toLocaleString()} gold.`} Each effect can be held once on the tree.</p><div class="mastery-options">${masteryEffectsHtml(key, true)}</div>`;
+    picker.hidden = false;
+    const width = picker.offsetWidth, height = picker.offsetHeight, x = at.x / uiZoom, y = at.y / uiZoom;
+    picker.style.left = `${clamp(x - width / 2, 8, viewW() - width - 8)}px`;
+    picker.style.top = `${Math.max(8, y + 12 + height > viewH() - 8 ? y - 40 - height : y + 12)}px`
+}
+function closeMasteryPicker() {
+    const picker = el("masteryPicker");
+    if (picker) picker.hidden = true
 }
 
 // Node hover card: appears WEB_TIP_DELAY ms after the pointer settles on a node, just below the pointer,
 // and follows it. Once one is showing, moving to the next node swaps the card at once (no second wait).
-const WEB_TIP_DELAY = 800,
+const WEB_TIP_DELAY = 120,
     WEB_TIP_WARM = 400; // ms after a card hides during which the next one shows at once
 let webTip = { key: null, timer: 0, shownAt: 0, hiddenAt: 0, x: 0, y: 0 };
 
@@ -1285,6 +1469,7 @@ function scheduleWebTip(key, at, now = false) {
 }
 
 function showWebTip() {
+    if (!treeDraftDepth && liveTreeDraft()) return withTreeDraft(showWebTip);
     const tip = webTipElement(),
         [kind, key] = (webTip.key || "").split(":"),
         html = kind === "web" ? webTipHtml(key) : kind === "brl" ? brillianceTipHtml(key) : "";
@@ -1323,35 +1508,64 @@ function setWebHover(key) {
     drawWeb()
 }
 
+// The tree page, drawn with the pending draft in place (js/town.js). Apply's card (what all the changes do) is worked
+// out against the applied tree once per change, outside the draft.
 function renderPassiveTree() {
     if (!player) return;
+    const changes = treeDraftChanges();
+    if (changes) liveTreeDraft().impact ||= treeDraftImpact();
+    withTreeDraft(() => drawPassiveTree(changes))
+}
+function drawPassiveTree(changes) {
     const available = getPassivePointsAvailable(),
         spent = getPassivePointsSpent(),
-        refundCost = respecCostPerPoint(),
-        keystones = keystoneCount(player.passives);
-    el("passiveSummary").innerHTML = `<b>${available}</b> point${available === 1 ? "" : "s"} available · ${spent} / ${getTotalPassivePoints()} spent · ${keystones} / ${keystoneLimit()} Keystone${keystoneLimit() === 1 ? "" : "s"}${keystoneLimit() < MAX_KEYSTONES ? ` (next at level ${KEYSTONE_LEVELS[keystoneLimit()]})` : ""} · Refunds ${refundCost ? `cost ${refundCost} gold per point` : "are free until level 10"}${brillianceOpen() ? ` · <b class="brilliance-count">${getBrillianceMotesAvailable()}</b> Brilliance Mote${getBrillianceMotesAvailable() === 1 ? "" : "s"}` : ""}`;
-    el("resetPassivesButton").disabled = !spent || player.gold < spent * refundCost;
-    el("resetPassivesButton").textContent = spent && refundCost ? `Reset Tree (${(spent * refundCost).toLocaleString()}g)` : "Reset Tree";
+        applied = getPassivePointsSpent((liveTreeDraft()?.base || player).passives), // Reset Tree works on the applied tree
+        refundCost = respecCostPerPoint();
+    // The host bar over the web: Infinite progress on the left, the search in the centre with spent points (and Brilliance
+    // Motes) right of it, Respec and Reset Tree in the right corner.
+    el("passiveSummary").innerHTML = `${spent} / ${getTotalPassivePoints()} spent${brillianceOpen() ? ` · <b class="brilliance-count">${getBrillianceMotesAvailable()}</b> Brilliance Mote${getBrillianceMotesAvailable() === 1 ? "" : "s"}` : ""}`;
+    el("resetPassivesButton").disabled = !applied || player.gold < applied * refundCost;
+    el("resetPassivesButton").textContent = applied && refundCost ? `Reset Tree (${(applied * refundCost).toLocaleString()}g)` : "Reset Tree";
     // The web's frame is built once; PixiJS draws the web into its canvas (or a notice shows, without WebGL).
-    if (!el("webFrame")) el("passiveTree").innerHTML = `<div id="passiveTop"></div><div id="webFrame" class="web-frame">${pixiSupported() ? "" : PIXI_NO_WEBGL}<div id="webControls" class="web-zoom"></div></div><div id="passiveBottom"></div>`;
+    if (!el("webFrame")) {
+        el("passiveTree").innerHTML = `<div id="webFrame" class="web-frame">${pixiSupported() ? "" : PIXI_NO_WEBGL}<div id="passiveAvailable" class="web-points" hidden></div><div id="passivePending" class="web-pending" hidden><button type="button" id="passiveApplyButton" class="primary">Apply</button><button type="button" id="passiveDiscardButton">Discard</button></div><div id="webControls" class="web-zoom"></div></div><div id="passiveBottom"></div>`;
+        el("webFrame").append(el("passiveHost"))
+    }
+    el("passiveAvailable").hidden = !available && !changes;
+    el("passiveAvailable").innerHTML = `Passives Available: <b>${available}</b>`;
+    // Apply / Discard under it while the tree holds unapplied changes. Apply's card: what they do, and their gold.
+    el("passivePending").hidden = !changes;
+    if (changes) {
+        const apply = el("passiveApplyButton"), short = player.gold < changes.gold, impact = liveTreeDraft().impact;
+        apply.textContent = changes.gold ? `Apply (${changes.gold.toLocaleString()} gold)` : "Apply";
+        apply.disabled = short;
+        apply.dataset.tip = short ? `These changes cost ${changes.gold.toLocaleString()} gold; you have ${player.gold.toLocaleString()}.`
+            : `Apply ${changes.count} change${changes.count === 1 ? "" : "s"} (Enter): ${impact?.text || "no effect on your current build"}.${changes.refunds ? ` Refunds ${changes.refunds} point${changes.refunds === 1 ? "" : "s"}.` : ""}`;
+        el("passiveDiscardButton").dataset.tip = "Drop every change you haven't applied (Backspace)."
+    }
+    el("passiveInfinite").hidden = !infiniteUnlocked();
+    if (infiniteUnlocked()) setHtml("passiveInfinite", renderInfiniteBar());
     if (pixiSupported()) {
         const stage = webStage();
         if (!stage.canvas.isConnected) { stage.canvas.setAttribute("role", "img"); stage.canvas.setAttribute("aria-label", "Passive web"); el("webFrame").prepend(stage.canvas) }
     }
 
     const bonuses = Object.entries(getPassiveStats()).filter(([stat, value]) => value && passiveStatLabels[stat]).map(([stat, value]) => `<li>${escapeHtml(formatPassiveStat(stat, value))}</li>`).join("");
-    setHtml("passiveTop", renderMilestones() + `${treeNotice ? `<p class="tree-notice" role="status">${escapeHtml(treeNotice)}</p>` : ""}`
-        + ``);
+    // Respec: pressed while Respec mode is on (the gold shows on Apply).
+    const respecButton = el("passiveRespecButton");
+    respecButton.setAttribute("aria-pressed", passiveRespecMode);
+    respecButton.dataset.tip = `Respec: refunds ${refundCost ? `cost ${refundCost.toLocaleString()} gold per point` : "are free until level 10"}. Click passive or Brilliance nodes you hold to mark them, and every node that depends on them, for refund, then Apply.`;
     setHtml("webControls", `<button type="button" data-web-zoom="in" aria-label="Zoom in">+</button><button type="button" data-web-zoom="out" aria-label="Zoom out">−</button><button type="button" data-web-zoom="reset" data-tip="Back to the home view, centred on the Heart">Centre</button>`
         + (webOpen ? `<button type="button" data-web-zoom="close">Minimize</button>` : `<button type="button" data-web-zoom="open">Maximize</button>`));
-    setHtml("passiveBottom", renderBrillianceRow()
-        + `<details class="tree-bonuses"><summary>Total bonuses from your passive tree</summary>${bonuses ? `<ul>${bonuses}</ul>` : `<p class="tiny">No points allocated yet.</p>`}</details>`);
+    setHtml("passiveBottom", `<details class="tree-bonuses"><summary>Total bonuses from your passive tree</summary>${bonuses ? `<ul>${bonuses}</ul>` : `<p class="tiny">No points allocated yet.</p>`}</details>`);
     el("passiveView").querySelector(".content-panel").classList.toggle("web-open", webOpen);
     el("passiveBackdrop").hidden = !webOpen;
     drawWeb();
     drawBrilliance();
     applyPassiveSearch();
     applyWebView();
+    const picker = el("masteryPicker");
+    if (picker && !picker.hidden) { if (masteryOpen(picker.dataset.key)) openMasteryPicker(picker.dataset.key); else closeMasteryPicker() }
     if (webTip.key && !webTipElement().hidden) showWebTip()
 }
 
@@ -1362,12 +1576,16 @@ function webFitScale() {
 }
 const webUnitsPerPixel = () => 1 / (webFitScale() * webView.zoom);
 
-// Fits the view to the box: the home view is centred on the Heart; otherwise it pans and zooms inside the web's bounds.
+// Fits the view to the box: the home view is centred out in your own sector (WEB_HOME_REACH); otherwise it pans and zooms inside the web's bounds.
 function applyWebView() {
     const canvas = el("passiveTree").querySelector(".web-svg"), fit = webFitScale();
     if (!fit) return;
     const box = canvas.getBoundingClientRect(), bounds = webLayout().bounds;
-    if (webView.home) webView = { x: 0, y: 0, zoom: webHomeZoom(box, fit), home: true };
+    if (webView.home) {
+        const heart = getClassTree().nodes[getClassTree().heart], angle = Math.atan2(heart.y, heart.x),
+            centre = { x: WEB_HOME_REACH * Math.cos(angle), y: WEB_HOME_REACH * Math.sin(angle) };
+        webView = { ...centre, zoom: webHomeZoom(box, fit, centre), home: true }
+    }
     else {
         webView.zoom = clamp(webView.zoom, ...WEB_ZOOM);
         const w = box.width / (fit * webView.zoom), h = box.height / (fit * webView.zoom),
@@ -1378,15 +1596,15 @@ function applyWebView() {
     placeWeb(webView.x, webView.y, fit * webView.zoom)
 }
 
-// The home view shows about WEB_HOME_HEIGHT web units, centred on the Heart (a tall frame, like Maximize, keeps the
+// The home view shows about WEB_HOME_HEIGHT web units around its centre (a tall frame, like Maximize, keeps the
 // same scale and so shows more, not less). It eases out a little (at most 30%) until no region title is cut by the
 // frame's edge: each title is either fully in view or fully out.
-function webHomeZoom(box, fit) {
+function webHomeZoom(box, fit, centre = { x: 0, y: 0 }) {
     const base = Math.min(box.height, box.width / 3) / WEB_HOME_HEIGHT / fit, titles = webLayout().titles || [];
     for (let step = 0; step <= 15; step++) {
         const zoom = base * (1 - step * .02), halfW = box.width / (fit * zoom) / 2, halfH = box.height / (fit * zoom) / 2,
             cut = titles.some(t => {
-                const w = Math.max(t.title.length * 17, (t.text || "").length * 8) / 2, x0 = t.x - w, x1 = t.x + w, y0 = t.y - 26, y1 = t.y + 36;
+                const w = Math.max(t.title.length * 17, (t.text || "").length * 8) / 2, x0 = t.x - centre.x - w, x1 = t.x - centre.x + w, y0 = t.y - centre.y - 26, y1 = t.y - centre.y + 36;
                 const inX = x1 > -halfW && x0 < halfW, inY = y1 > -halfH && y0 < halfH;
                 return inX && inY && (x0 < -halfW || x1 > halfW || y0 < -halfH || y1 > halfH)
             });
@@ -1401,12 +1619,32 @@ function setWebView(view) {
     applyWebView()
 }
 
+// Brilliance in the Heart: open, the centre of the web shows your Path's tree (js/web-pixi.js), framed in view.
+let brillianceView = false;
+function setBrillianceView(open) {
+    brillianceView = open;
+    hideWebTip();
+    drawBrilliance();
+    const box = el("passiveTree").querySelector(".web-svg")?.getBoundingClientRect(), fit = webFitScale();
+    if (open && box?.width && fit) setWebView({ x: 0, y: 0, zoom: Math.min(box.width, box.height) / (heartDiscRadius() * 2 + 120) / fit })
+}
+
 // Maximizes the web over the page (or puts it back), keeping the same view.
 function setWebOpen(open) {
     webOpen = open;
     hideWebTip();
-    if (open) el("passiveView").querySelector(".content-panel").style.setProperty("--web-top", `${Math.max(16, layoutRect(el("game").querySelector(".hero-bar")).bottom + 8)}px`);
+    closeMasteryPicker();
     renderPassiveTree()
+}
+
+// After the Tier 10 boss: progress to the next Infinite rank, faint in the host bar's left corner (clear on hover).
+function renderInfiniteBar() {
+    const rank = getInfiniteRank(),
+        into = player.infiniteKills % INFINITE_KILLS_PER_RANK,
+        tip = `×${formatNumber(infiniteMore())} more Life, Energy Shield, Armour, Evasion and Damage · +${INFINITE_RANK_YIELD * rank}% Quantity and Rarity in Infinite maps · Next reward at rank ${(Math.floor(rank / INFINITE_REWARD_EVERY) + 1) * INFINITE_REWARD_EVERY} · Level Milestones +${Math.round(milestoneBonus() * 100)}%\nEach rank: +${Math.round(INFINITE_RANK_MORE * 100)}% more Life, Energy Shield, Armour, Evasion and Damage, and +${INFINITE_RANK_YIELD}% Item Quantity and Rarity in Infinite maps. Every ${INFINITE_REWARD_EVERY} ranks: a reward. Infinite monsters scale too, but slower.`;
+    return `<div class="web-infinite-body" data-tip="${escapeHtml(tip)}"><b>Infinite Tier · Rank ${rank}</b>`
+        + `<span class="web-infinite-track"><span style="width:${(into / INFINITE_KILLS_PER_RANK * 100).toFixed(1)}%"></span></span>`
+        + `<span>${(INFINITE_KILLS_PER_RANK - into).toLocaleString()} packs to rank ${rank + 1}</span></div>`
 }
 
 // Passive search: outlines every web and Brilliance node whose name or text contains the query (any case).
@@ -1415,9 +1653,10 @@ let passiveSearchFlash = null, // { key, at }: the node last jumped to (it flash
     passiveSearchHits = new Set();
 const PASSIVE_SEARCH_FLASH_MS = 1500;
 function passiveSearchEntries() {
-    const web = Object.entries(getClassTree().nodes).filter(([, node]) => node.kind !== "heart").map(([key, node]) => {
-        const title = passiveNodeTitle(node);
-        return { key, title, text: `${title} ${describePassiveStats(node.stats).join(" ")}` }
+    const web = Object.entries(getClassTree().nodes).filter(([, node]) => node.kind !== "heart" && node.kind !== "reserved").map(([key, node]) => {
+        const title = passiveNodeTitle(node),
+            effects = node.kind === "mastery" ? passiveMasteries[node.mastery].effects.map(effect => describePassiveStats(effect).join(" ")).join(" ") : "";
+        return { key, title, text: `${title} ${describePassiveStats(node.stats).join(" ")} ${effects}` }
     });
     if (!brillianceOpen() || !player.brilliancePath) return web;
     return web.concat(Object.values(getBrillianceNodes()).filter(node => node.pathKey === player.brilliancePath).map(node => ({
@@ -1443,39 +1682,14 @@ function showPassiveSearchList(matches) {
         : `<li class="tiny">No nodes found</li>`;
     el("passiveSearchList").hidden = false
 }
-// Centres the web on a node, zoomed in enough to read (or scrolls to a Brilliance node), and flashes it.
+// Centres the web on a node, zoomed in enough to read (or opens the Heart's Brilliance disc), and flashes it.
 function jumpToPassiveNode(key) {
     const node = getClassTree().nodes[key], fit = webFitScale();
     if (!node && !getBrillianceNodes()[key]) return;
     passiveSearchFlash = { key, at: Date.now() };
     applyPassiveSearch();
     if (node) setWebView({ x: node.x, y: node.y, zoom: Math.max(webView.zoom, fit ? WEB_READABLE / fit : 1) });
-    else el("passiveTree").querySelector(".brilliance-stage")?.scrollIntoView({ behavior: "smooth", block: "center" })
-}
-
-// Milestones bar: fills with your level; a node every MILESTONE_EVERY levels lights up once reached.
-function renderMilestones() {
-    if (infiniteUnlocked()) return renderInfiniteBar();
-    const count = getMilestones(),
-        bonus = Math.round(milestoneBonus() * 100),
-        each = Math.round(MILESTONE_BONUS * 100),
-        progress = player.level >= MAX_LEVEL ? 1 : (player.level + player.xp / Math.max(1, player.xpNext)) / MAX_LEVEL,
-        nodes = Array.from({ length: Math.floor(MAX_LEVEL / MILESTONE_EVERY) }, (_, i) => {
-            const level = (i + 1) * MILESTONE_EVERY,
-                tip = `Level ${level} Milestone${player.level >= level ? " (reached)" : ""}: +${each}% increased maximum Life and Energy Shield, +${each}% increased Damage, +${MILESTONE_POINTS} passive points`;
-            return `<span class="milestone-node${player.level >= level ? " reached" : ""}" style="left:${level / MAX_LEVEL * 100}%" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${level}</span>`
-        }).join("");
-    return `<div class="milestones"><div class="milestone-head"><b>Milestones</b><span class="tiny">${count ? `+${bonus}% increased maximum Life, Energy Shield and Damage · +${count * MILESTONE_POINTS} passive points` : `First Milestone at level ${MILESTONE_EVERY}`}</span></div>`
-        + `<div class="milestone-track"><div class="milestone-fill" style="width:${Math.min(100, progress * 100).toFixed(1)}%"></div>${nodes}</div></div>`
-}
-
-// After the Tier 10 boss the Milestones bar becomes the Infinite Tier bar: progress to the next rank.
-function renderInfiniteBar() {
-    const rank = getInfiniteRank(),
-        into = player.infiniteKills % INFINITE_KILLS_PER_RANK,
-        tip = `Each rank: +${Math.round(INFINITE_RANK_MORE * 100)}% more Life, Energy Shield, Armour, Evasion and Damage, and +${INFINITE_RANK_YIELD}% Item Quantity and Rarity in Infinite maps. Every ${INFINITE_REWARD_EVERY} ranks: a reward. Infinite monsters scale too, but slower.`;
-    return `<div class="milestones" data-tip="${escapeHtml(tip)}"><div class="milestone-head"><b>Infinite Tier · Rank ${rank}</b><span class="tiny">×${formatNumber(infiniteMore())} more Life, Energy Shield, Armour, Evasion and Damage · +${INFINITE_RANK_YIELD * rank}% Quantity and Rarity in Infinite maps · ${(INFINITE_KILLS_PER_RANK - into).toLocaleString()} packs to rank ${rank + 1} · Next reward at rank ${(Math.floor(rank / INFINITE_REWARD_EVERY) + 1) * INFINITE_REWARD_EVERY} · Level Milestones +${Math.round(milestoneBonus() * 100)}%</span></div>`
-        + `<div class="milestone-track"><div class="milestone-fill" style="width:${(into / INFINITE_KILLS_PER_RANK * 100).toFixed(1)}%"></div></div></div>`
+    else setBrillianceView(true)
 }
 
 // A Brilliance end node's text (or downside) with its numbers filled in.
@@ -1527,26 +1741,10 @@ function brillianceTipHtml(key) {
         reason = held ? "" : brillianceBlockedReason(key),
         impact = brillianceOpen() ? brillianceImpact(key) : null,
         refund = respecCostPerPoint();
-    if (held) return head + (impact ? impactHtml(impact, impact.count > 1 ? `It and the ${impact.count - 1} node${impact.count === 2 ? "" : "s"} beyond it give you` : "It gives you") : "") + `<p class="tiny">Allocated. Click or right-click to refund${impact?.count > 1 ? ` it and the nodes beyond it` : ""}${refund ? ` (${formatBig(refund * (impact?.count || 1))} gold)` : ""}.</p>`;
+    if (held) return head + (impact ? impactHtml(impact, impact.count > 1 ? `It and the ${impact.count - 1} node${impact.count === 2 ? "" : "s"} beyond it give you` : "It gives you") : "") + `<p class="tiny">${treeChange("brilliance", key) === "add" ? `Not applied yet. Click to take it back${impact?.count > 1 ? " with the nodes beyond it" : ""}.` : !passiveRespecMode ? "Allocated. Turn on Respec to refund it." : `Click to mark it${impact?.count > 1 ? ` and the nodes beyond it` : ""} for refund${refund ? ` (${(refund * (impact?.count || 1)).toLocaleString()} gold)` : ""}.`}</p>`;
     const blocked = reason && !reason.startsWith("Path to it first");
     return head + (impact ? impactHtml(impact, impact.count > 1 ? `Path of ${impact.count} Motes` : "Taking it") : "")
-        + `<p class="tiny">${blocked ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${impact?.count > 1 ? `all ${impact.count} nodes` : "it"} (one Brilliance Mote each).`}</p>`
-}
-
-// The Brilliance section under the web: locked until the first Labyrinth boss, then a Path choice, then your Path's tree.
-function renderBrillianceRow() {
-    const open = brillianceOpen(),
-        path = getBrilliancePath(),
-        motes = getBrillianceMotes(),
-        free = getBrillianceMotesAvailable(),
-        status = !open ? "Opens with your first Labyrinth boss kill" : `${free} Mote${free === 1 ? "" : "s"} unspent · ${motes} / ${MAX_MAP_TIER} earned from Labyrinth bosses`;
-    let body;
-    if (!open) body = `<p class="tiny brilliance-rules">Defeat a Labyrinth boss to open Brilliance and choose one of your class's three Paths.</p>`;
-    else if (!path) body = `<p class="tiny brilliance-rules">Choosing is free; changing later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.</p><div class="brilliance-actions"><button type="button" data-path-picker>Choose your Path</button></div>`;
-    else body = `<p class="tiny brilliance-rules">Each node costs one Brilliance Mote, earned from each first Labyrinth boss kill.</p>`
-        + renderBrillianceTree(path.key, true)
-        + `<div class="brilliance-actions"><button type="button" data-path-picker>View other Paths</button></div>`;
-    return `<section class="brilliance${open ? "" : " locked"}"><header class="tier-head"><h3>✦ Brilliance${path ? ` · Path of the ${escapeHtml(path.title)}` : ""}</h3><span class="tiny">${status}</span></header>${body}</section>`
+        + `<p class="tiny">${treeChange("brilliance", key) === "refund" ? "Marked for refund. " : ""}${blocked ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${impact?.count > 1 ? `all ${impact.count} nodes` : "it"} (one Brilliance Mote each).`}</p>`
 }
 
 // The Path picker: all three Paths side by side with hoverable trees (like PoE's Ascendancy choice).
@@ -1598,7 +1796,7 @@ function renderSkillTraining() {
         // A swap waiting for its confirm click (it would remove the Core Rune) keeps its skill picked.
         picked = armedButton?.startsWith("skillSwap:") ? armedButton.slice(10) : player.skill,
         core = player.runes.slots[0];
-    setHtml("townSkillTraining", `<article class="town-upgrade">${core ? `<p class="tiny rune-swap-warning">Changing skill removes your Core Rune (${escapeHtml(runeDef(core).name)}). The new skill offers its own Core Runes for free.</p>` : ""}<input type="hidden" id="townSkillSelect" value="${picked}"><div class="skill-picks">${skillsForClass(player.classKey).map(([key,skill])=>`<button class="skill-pick ${picked===key?"selected":""}" data-pick-skill="${key}" data-class="${skillClass(skill)}" data-tip="${escapeHtml(`${skill.description} ${skillTargetText(skill)}.`)}" ${player.skill!==key && !skillWeaponReady(key)?`aria-disabled="true"`:""}>${skill.name} <small>${skill.tags.join(", ")}${skillWeaponReady(key) ? "" : ` (needs ${skillWeaponLabel(skill)})`}</small>${skillPreviewText(key)}</button>`).join("")}</div><button id="townSkillSwapButton" style="width:100%;margin-top:10px" ${player.gold<cost||player.combatActive?"disabled":""}>${picked!==player.skill?`Confirm: change skill${cost?` for ${costText}`:""}${core?` and remove ${escapeHtml(runeDef(core).name)}`:""}`:`Change Skill (${costText}${cost&&player.gold<cost?", not enough gold":""})`}</button></article>`)
+    setHtml("townSkillTraining", `<article class="town-upgrade">${core ? `<p class="tiny rune-swap-warning">Changing skill removes your Core Rune (${escapeHtml(runeDef(core).name)}). The new skill offers its own Core Runes for free.</p>` : ""}<input type="hidden" id="townSkillSelect" value="${picked}"><div class="skill-picks">${skillsForClass(player.classKey).map(([key,skill])=>`<button class="skill-pick ${picked===key?"selected":""}" data-pick-skill="${key}" data-class="${skillClass(skill)}" data-tip="${escapeHtml(`${skillTargetText(skill)}.`)}" ${player.skill!==key && !skillWeaponReady(key)?`aria-disabled="true"`:""}>${skill.name} <small>${skill.tags.join(", ")}${skillWeaponReady(key) ? "" : ` (needs ${skillWeaponLabel(skill)})`}</small><span class="skill-desc">${escapeHtml(skill.description)}</span>${skillPreviewText(key)}</button>`).join("")}</div><button id="townSkillSwapButton" style="width:100%;margin-top:10px" ${player.gold<cost||player.combatActive?"disabled":""}>${picked!==player.skill?`Confirm: change skill${cost?` for ${costText}`:""}${core?` and remove ${escapeHtml(runeDef(core).name)}`:""}`:`Change Skill (${costText}${cost&&player.gold<cost?", not enough gold":""})`}</button></article>`)
 }
 
 // Currency counts: 999 stays as is, 1,234 shows as 1.2k, 1,250,000 as 1.3m.

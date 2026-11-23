@@ -15,6 +15,48 @@ const UI_BASE_W = 1920, UI_BASE_H = 1080, UI_FIT_W = 1600, UI_FIT_H = 860, UI_RE
     viewW = () => innerWidth / uiZoom,
     viewH = () => innerHeight / uiZoom,
     layoutRect = node => { const r = node.getBoundingClientRect(); return { left: r.left / uiZoom, top: r.top / uiZoom, right: r.right / uiZoom, bottom: r.bottom / uiZoom, width: r.width / uiZoom, height: r.height / uiZoom } };
+// The Hero Bar is never touched or overlapped (his rule): floating windows treat its divider line like a
+// screen edge (and the strip under it on the right, where they reach it), and one that would still cross it
+// (a window too short to hold it) is hidden until it fits. `left`/`width` are the window's span in layout px.
+function heroBarFloor(left = 0, width = 0) {
+    const bar = document.querySelector("#game:not([hidden]) .hero-bar");
+    if (!bar) return 0;
+    let floor = layoutRect(bar.querySelector(".hb-row") || bar).bottom;
+    for (const part of bar.querySelectorAll(".hb-strip > *")) {
+        const r = layoutRect(part);
+        if (r.width && left < r.right && left + width > r.left) floor = Math.max(floor, r.bottom)
+    }
+    return Math.max(0, Math.ceil(floor))
+}
+// The top a floating window may take at `left`: below the Hero Bar, on screen where it can be.
+function floatingTop(box, left, y) {
+    const floor = heroBarFloor(left, box.offsetWidth);
+    return clamp(y, floor, Math.max(floor, viewH() - 40))
+}
+// Put a floating window's top-left at (x, y) in layout px, kept on screen and below the Hero Bar.
+function placeFloating(box, x, y) {
+    const left = clamp(x, 0, Math.max(0, viewW() - 60)), top = floatingTop(box, left, y);
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+    box.style.visibility = top + 40 > viewH() ? "hidden" : ""
+}
+// Floating windows re-place themselves when the Hero Bar may have moved (resize, scroll).
+function onHeroBarMove(place) {
+    addEventListener("resize", place);
+    addEventListener("scroll", place, { passive: true })
+}
+// Drag a floating window by a handle (Combat Popout, Killing Blow Summary). `target` gets the pointerdown;
+// `selector` (optional) limits it to a handle inside it that may be rebuilt. onMove gets the window's new
+// top-left in layout px, kept on screen and below the Hero Bar; onEnd runs on release.
+function dragByHandle(target, box, can, onMove, onEnd = () => {}, selector = null) {
+    target.addEventListener("pointerdown", event => {
+        if (event.button !== 0 || !can() || event.target.closest("button") || (selector && !event.target.closest(selector))) return;
+        const r = layoutRect(box), ox = event.clientX / uiZoom - r.left, oy = event.clientY / uiZoom - r.top;
+        const move = e => { const x = clamp(e.clientX / uiZoom - ox, 0, Math.max(0, viewW() - 60)); onMove(x, floatingTop(box, x, e.clientY / uiZoom - oy)) };
+        const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); onEnd() };
+        addEventListener("pointermove", move); addEventListener("pointerup", up); event.preventDefault()
+    })
+}
 function applyUiZoom() {
     const root = document.documentElement;
     const scale = Math.min(innerWidth / UI_BASE_W, innerHeight / UI_BASE_H),
@@ -36,18 +78,42 @@ const el = id => document.getElementById(id),
 
 // Only replaces an element's HTML when it actually changed. The game re-renders every second
 // during combat; rebuilding unchanged buttons would swallow clicks and reset open dropdowns.
-// While the mouse is held down inside an element it isn't rebuilt either (that would swap the
-// button between press and release and lose the click); releasing it catches the render up.
+// While the mouse is held down on something inside an element, or an item is being dragged out
+// of it, that element isn't rebuilt either (that would swap the button between press and release,
+// or pull the dragged tile out from under the cursor). The press is tracked from pointer and drag
+// events rather than CSS :active, which Chrome leaves stuck on a drag source after a drop until the
+// next click; the moment the press or drag ends, one catch-up render runs.
 const lastHtml = new Map();
-let renderDeferred = false;
+const heldInput = { target: null, dragging: false, deferred: false, timer: 0 };
 function setHtml(id, html) {
     if (lastHtml.get(id) === html) return;
-    const node = el(id);
-    if (node.querySelector(":active")) { renderDeferred = true; return }
+    const node = el(id), held = heldInput.target;
+    if (held && node.contains(held)) { heldInput.deferred = true; return }
     lastHtml.set(id, html);
     node.innerHTML = html
 }
-document.addEventListener("pointerup", () => { if (renderDeferred) { renderDeferred = false; setTimeout(renderAll) } });
+function releaseHeldInput(dragOver) {
+    if (dragOver) heldInput.dragging = false;
+    if (heldInput.dragging) return;
+    heldInput.target = null;
+    if (!heldInput.deferred || heldInput.timer) return;
+    // After the click/drop handlers of this same event have run, so one render covers them all.
+    heldInput.timer = setTimeout(() => { heldInput.timer = 0; if (heldInput.deferred) { heldInput.deferred = false; renderAll() } })
+}
+document.addEventListener("pointerdown", event => { if (event.button === 0) heldInput.target = event.target }, true);
+// Bubble phase on window, so it runs after every other dragstart handler: a drag one of them cancelled (a Mote on the
+// cursor blocks dragging) never starts, and sends no drop or dragend to end it, so it must not count as one.
+window.addEventListener("dragstart", event => { if (!event.defaultPrevented) { heldInput.dragging = true; heldInput.target = event.target } });
+// Capture phase: a drop's own handler (equipping, slotting a map) must render straight away.
+["drop", "dragend"].forEach(type => document.addEventListener(type, () => releaseHeldInput(true), true));
+// pointercancel also fires when a native drag begins, so it only releases a press that isn't dragging.
+["pointerup", "pointercancel"].forEach(type => document.addEventListener(type, () => releaseHeldInput(false), true));
+// A button released outside the window never sends pointerup.
+document.addEventListener("pointermove", event => { if (heldInput.target && !heldInput.dragging && !event.buttons) releaseHeldInput(false) }, { capture: true, passive: true });
+window.addEventListener("blur", () => releaseHeldInput(true));
+// A click means the press is over and no drag is under way. Capture phase, registered before every other click
+// handler, so whatever the click changes (a Mote used on an item, an equip) is drawn at once, never held back.
+document.addEventListener("click", () => releaseHeldInput(true), true);
 
 // Two-click buttons (Sell, the expensive bench actions): the first click arms one button for a few
 // seconds and the second does it. Renders draw the armed button, so a re-render keeps "Confirm?".
@@ -126,7 +192,7 @@ function spendGold(amount) {
 }
 
 function createDefaultPlayer(classKey, skillKey) {
-    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, infiniteKills: 0, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), gateBosses: [], firstDrops: {} }
+    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {} }
 }
 
 // Copies known per-zone flags from a save, following zone renames and dropping unknown zones.
@@ -247,7 +313,7 @@ function normalizeMinions(saved) {
     Object.entries(saved.cores && typeof saved.cores === "object" ? saved.cores : {}).forEach(([type, core]) => {
         const keys = minionTypes[type] ? coreRuneKeys(ARMY_POOLS[type]) : [];
         if (!keys.length || !core) return;
-        army.cores[type] = { rune: keys.includes(core.rune) ? core.rune : null, offer: Array.isArray(core.offer) && core.offer.length && core.offer.every(key => keys.includes(key)) ? core.offer.slice(0, RUNE_OFFERS) : null }
+        army.cores[type] = { rune: keys.includes(core.rune) ? core.rune : null, offer: Array.isArray(core.offer) && core.offer.length && core.offer.every(key => keys.includes(key)) ? core.offer.slice(0, RUNE_OFFERS) : null, choice: core.choice === true }
     });
     return army
 }
@@ -306,12 +372,16 @@ function normalizeLoadedState(state) {
     // Passive points from Player Level (The Atanhoa's) on worn gear count too.
     const wornIds = new Set(Object.values(saved.equipped || {})),
         savedBonusLevels = (Array.isArray(saved.inventory) ? saved.inventory : []).filter(raw => wornIds.has(raw?.id)).flatMap(raw => Array.isArray(raw.mods) ? raw.mods : []).reduce((sum, mod) => sum + (mod?.chase && mod.key === "playerLevel" ? Math.max(0, toNumber(mod.value, 0)) : 0), 0);
-    p.passives = sanitizePassiveAllocation(saved.passives, p.classKey, passivePointsAt(p.level, savedBonusLevels), p.level);
+    // A rebuilt tree (PASSIVE_TREE_VERSION) refunds every point and Mastery once, for free.
+    const oldTree = saved.passiveVersion !== PASSIVE_TREE_VERSION;
+    p.passiveVersion = PASSIVE_TREE_VERSION;
+    p.passives = oldTree ? {} : sanitizePassiveAllocation(saved.passives, p.classKey, passivePointsAt(p.level, savedBonusLevels));
+    p.masteries = oldTree ? {} : sanitizeMasteries(saved.masteries, p.passives, p.classKey);
     const savedRanks = Object.values(saved.passives || {}).reduce((sum, rank) => sum + (rank === true ? 1 : Math.max(0, Math.floor(toNumber(rank, 0)))), 0),
         keptRanks = getPassivePointsSpent(p.passives);
     if (savedRanks > keptRanks) notes.push(savedRanks && !keptRanks ?
         `The passive tree has been rebuilt for Gravewake ${GAME_VERSION}: all your passive points have been refunded. Open the Passive Tree to spend them.` :
-        `${savedRanks - keptRanks} passive point${savedRanks - keptRanks === 1 ? "" : "s"} refunded from nodes that no longer exist, can't be reached or are Keystones your level hasn't unlocked yet.`);
+        `${savedRanks - keptRanks} passive point${savedRanks - keptRanks === 1 ? "" : "s"} refunded from nodes that no longer exist, or can't be reached.`);
 
     const seenIds = new Set();
     p.inventory = (Array.isArray(saved.inventory) ? saved.inventory : []).map(raw => normalizeItem(raw, p.level)).filter(item => item && !seenIds.has(item.id) && seenIds.add(item.id));
@@ -344,11 +414,17 @@ function normalizeLoadedState(state) {
     }
     p.depths = normalizeDepths(saved.depths);
     p.autoRunMaps = Boolean(saved.autoRunMaps);
+    p.tomeAutoFill = Boolean(saved.tomeAutoFill);
+    p.aura = Object.hasOwn(auras, saved.aura) ? saved.aura : null;
+    // Killing Blow Summary: the last death until it is dismissed, and where its window sits.
+    p.deathRecap = sanitizeDeathRecap(saved.deathRecap);
+    if (saved.recapWindow && typeof saved.recapWindow === "object") p.recapWindow = { x: Number.isFinite(saved.recapWindow.x) ? saved.recapWindow.x : null, y: Number.isFinite(saved.recapWindow.y) ? saved.recapWindow.y : null, pinned: saved.recapWindow.pinned === true };
     p.infiniteKills = Math.max(0, Math.floor(toNumber(saved.infiniteKills, 0)));
     // Per-character counters kept by a unique's key (Laak's Fists: Rare packs slain), shared by every copy of it.
     p.uniqueCounters = Object.fromEntries(Object.entries(saved.uniqueCounters && typeof saved.uniqueCounters === "object" ? saved.uniqueCounters : {}).map(([key, count]) => [key, Math.max(0, Math.floor(toNumber(count, 0)))]));
     p.lifetime = normalizeLifetime(saved.lifetime);
     p.expeditionMode = saved.expeditionMode === "labyrinth" ? "labyrinth" : "zones";
+    p.townUpgradesHidden = saved.townUpgradesHidden === true;
     // Rajan's stock: kept as saved (repriced if it predates VENDOR_PRICE_VERSION); a stale key just restocks him the next time the Vendor opens.
     p.vendor = {
         key: Number.isFinite(saved.vendor?.key) ? saved.vendor.key : null,
@@ -534,6 +610,7 @@ function loadGameFromStorage(saveId, mode = gameMode) {
         const state = normalizeLoadedState(record.state);
         ({ player, enemy, itemId, activeTab, lootQueue } = state);
         player.saveId = record.saveId;
+        if (!labyrinthOpen()) player.townUpgradesHidden = false;
         resetWarbandCache();
         validateEquipment().forEach(name => state.notes.push(`${name} was unequipped (it no longer fits that slot).`));
         player.hp = clamp(player.hp ?? getMaxHp(), 1, getMaxHp());
@@ -553,7 +630,9 @@ function loadGameFromStorage(saveId, mode = gameMode) {
         showTab(activeTab);
         renderAll();
         updateLootModal();
-        updateRoamerModal()
+        updateRoamerModal();
+        clearRecapHits();
+        showDeathRecap() // an undismissed Killing Blow Summary comes back; another character's closes
     } catch (error) {
         console.warn("Failed to load save.", error);
         ({ player, enemy, itemId, activeTab, lootQueue } = previous);

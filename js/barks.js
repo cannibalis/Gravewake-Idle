@@ -5,19 +5,19 @@
 // Ambient barks come every BARK_GAP_SECONDS of real time, either your hero on a kill or a monster as it
 // appears (a monster without lines hands the turn to your hero). Setting out (a new character's first fight, or
 // the first Begin Combat after loading one), dying, finding a Tier 0-1 Unique and a Reflected Mote always get a line. Purely visual: nothing here runs without a real page (the balance simulator).
-const BARK_SECONDS = 5, BARK_GAP_SECONDS = [80, 240];
+const BARK_SECONDS = 5, BARK_GAP_SECONDS = [60, 120];
 const classBarks = {
     marauder: {
         start: ["I go forth."],
-        setOut: ["Shield's polished enough...", "No more rest...", "I venture forth.", "Into the wastes."],
-        mirror: ["I am unworthy to hold this treasure..."],
-        kill: ["Taste fury!", "Die!", "You are weak!", "Fall to me!", "Another head on my belt...", "My fury is endless...", "You die well!", "Blood will run!", "Harder, faster!", "Fall upon me!", "For the Khaulia!"],
+        setOut: ["My shield is polished enough.", "I thirst for blood.", "No more rest.", "I venture forth...", "Into the wastes..."],
+        mirror: ["I have never laid eyes on such a treasure..."],
+        kill: ["Taste fury!", "Die!", "You are weak!", "Fall to me!", "Another head on my belt...", "My fury is endless...", "You die well!", "Blood will run!", "Harder, faster!", "Fall upon me!", "Turaumakua!", "For the Khaulia!"],
         death: ["Impossible!", "I... broke..?", "No, not yet!", "I cannot... die!", "How!?"],
         find: ["A worthy relic.", "This will strengthen me.", "A good find."]
     },
     witch: {
         start: ["Finally, a playground..."],
-        setOut: ["More power to accumulate...", "More souls to fetch...", "More dead to burn..."],
+        setOut: ["More power to accumulate...", "More souls to fetch...", "More dead to collect...", "Another journey."],
         mirror: ["Atan's tentacles, it actually exists..."],
         kill: ["Such fun!", "Perish!", "Taste my magics!", "You'll become my pawn.", "Powerless!", "Your soul is mine.", "Your spirit is brittle!", "I'll extract your essence!", "Feel the weight of power.", "For the Cult!"],
         death: ["Aiiieee!", "Ack!", "Help me!", "My power!", "I won't let it end here!"],
@@ -25,18 +25,18 @@ const classBarks = {
     },
     ranger: {
         start: ["My time to shine."],
-        setOut: ["All suited up...", "Ready for anything...", "Let's do this..."],
+        setOut: ["All suited up.", "Let's go!", "Ready for anything!", "Let's do this."],
         mirror: ["By Laak, thought I'd never see one of these..."],
-        kill: ["I strike true!", "Another kill!", "No sweat.", "Easy!", "Try harder next time.", "I can go all day!", "Who's next?", "I get faster!", "Another!", "For Gravewake!"],
-        death: ["Well, that hurt.", "Ouch.", "I'll have to bandage that.", "Not again...", "I've had worse."],
-        find: ["Who'd leave this lying around?", "That's a good pull.", "This'd fetch a pretty penny...", "Uh, wow."]
+        kill: ["I strike true!", "Another kill!", "No sweat.", "Easy!", "Try harder next time.", "I can go all day!", "Who's next?", "I get faster!", "Tally another!", "Too slow!", "For Gravewake!"],
+        death: ["Well, that hurt.", "Ouch.", "I'll have to bandage that.", "Not again...", "I've felt worse."],
+        find: ["Who'd just leave this lying around?", "That's a good pull.", "This'd fetch a pretty penny...", "Uh, wow."]
     }
 };
 const monsterBarks = {
     undead: ["Brains...", "Must... feed...", "Urrgggh....", "Fresh... meat...", "Rotting...", "Join... us..."],
-    skeleton: ["*Clack clack clack*", "Dust to dust!", "Break!", "No heart to pierce!", "Rattle...", "Yield your marrow!"],
+    skeleton: ["*Clack clack clack*", "Dust to dust...", "Break...", "No heart to pierce...", "*Rattle*", "Yield... marrow..."],
     wraith: ["Sufferrrrr....", "Cold... so cold...", "Your soul is mine!", "Join the void...", "I hear your heartbeat...", "Freeze in horror!"],
-    pyromancer: ["Burn to ash!", "Feel the ignite!", "Purified by flame!", "Cinder consumes all!", "Smolder!", "Welcome the inferno!"],
+    pyromancer: ["Burn to ash!", "Feel the char!", "Purified by flame!", "Cinder consumes all!", "Smolder!", "Welcome the inferno!"],
     knight: ["Die.", "Pain!", "Kneel, weakling!", "My blade hungers.", "No mercy.", "Fall!", "A worthless strike."],
     fiend: ["Bleed for me!", "I'll turn you into a coat!", "Is that all?", "I'll rip you apart!", "Your trip ends here!", "Another corpse for the pile..."]
 };

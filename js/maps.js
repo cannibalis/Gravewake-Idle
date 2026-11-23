@@ -120,6 +120,7 @@ function mapOpenBlockedReason(item) {
     if (player.mapRun) return "Finish or abandon your current map first.";
     if (!item) return "Place a map or Boss Key in the device.";
     if (lootQueue.length) return "Deal with your full inventory first.";
+    if (overburdened()) return OVERBURDENED_BLOCK;
     if (item.mapTier > lab.frontier) return `Tier ${item.mapTier} is sealed. Defeat the Tier ${lab.frontier} boss to go deeper.`;
     if (item.bossKey && !lab.bossesDefeated.includes(item.mapTier)) {
         const missing = missingBiomes(item.mapTier);
@@ -230,15 +231,17 @@ function createMapEnemy(run) {
     }
     const pool = zones[labyrinthBiomes[run.biome].zone].enemies,
         foe = pool[roll(0, pool.length - 1)],
-        hp = Math.floor(baseHp * life * (.90 + Math.random() * .20));
-    return markTomePack(run, { name: foe.name, damageType: foe.type, zoneKey: "wastes", level, hp, maxHp: hp, damage: Math.floor(baseHit * damage), crit, mapEnemy: true })
+        hp = Math.floor(baseHp * life * (wastes.packLife || 1) * (.90 + Math.random() * .20));
+    return markTomePack(run, { name: foe.name, damageType: foe.type, zoneKey: "wastes", level, hp, maxHp: hp, damage: Math.floor(baseHit * damage * (wastes.packDamage || 1)), crit, mapEnemy: true })
 }
 
 // Extra elemental damage from "Monsters deal X% of their damage as extra <element>" map mods.
-function mapExtraElementalDamage(raw) {
+// recapParts (optional): each extra part is added for the Killing Blow Summary.
+function mapExtraElementalDamage(raw, recapParts = null) {
     return (player.mapRun?.mods || []).filter(mod => mod.key === "monsterElemental").reduce((sum, mod) => {
-        const extra = raw * mod.value / 100;
-        return sum + Math.round(extra * getHitMultiplier(mod.element || "fire", extra))
+        const extra = raw * mod.value / 100, type = mod.element || "fire", mult = getHitMultiplier(type, extra);
+        recapParts?.push({ type, pre: extra, mult });
+        return sum + Math.round(extra * mult)
     }, 0)
 }
 
@@ -454,12 +457,17 @@ function autoRunNextMap(maxTier, infinite = false) {
         notice("Auto-Run paused: your inventory is full.");
         return false
     }
+    if (overburdened()) {
+        showOverburdened();
+        return false
+    }
     const next = nextAutoRunMap(maxTier, infinite);
     if (!next) {
         notice(infinite ? `Auto-Run stopped: no Tier ${MAX_MAP_TIER} maps left for the Infinite Tier.` : `Auto-Run stopped: no Tier ${maxTier} or lower maps left.`);
         return false
     }
     player.deviceMapId = next.id;
+    if (player.tomeAutoFill) refillTomes();
     openMap();
     return Boolean(player.mapRun)
 }
@@ -511,7 +519,7 @@ function renderMapCard(item, inDevice = false) {
             <div class="map-yield"><span>Item Quantity <b>+${getMapQuantity(item)}%</b></span><span>Item Rarity <b>+${getMapRarity(item)}%</b></span></div>
             <div class="mods">${mods}</div>
             <div class="item-actions">${slotButton}</div>
-        </article>${inWarband ? "" : craftRail(item)}</div>`
+        </article>${inDevice ? craftRail(item) : ""}</div>`
 }
 
 const mapOrder = (a, b) => Number(b.bossKey) - Number(a.bossKey) || b.mapTier - a.mapTier || a.biome.localeCompare(b.biome);
@@ -589,7 +597,7 @@ function renderLabyrinth() {
         frontier = lab.frontier;
 
     const power = stat => Math.round(((stat === "damage" ? MAP_BASE_DAMAGE : MAP_BASE_LIFE) * mapMonsterPower(frontier, stat) - 1) * 100);
-    setHtml("labTierLine", unlocked ? `<strong>${lab.bossesDefeated.includes(MAX_MAP_TIER) ? "Conquered" : "Current tier"} · Tier ${frontier}</strong><span>Monsters <b>+${power()}% life</b>, <b>+${power("damage")}% damage</b></span><span><b>${mapKillsRequired(frontier)}</b> packs per map</span><span>Base quantity <b>+${MAP_TIER_QUANTITY * frontier}%</b> / rarity <b>+${MAP_TIER_RARITY * frontier}%</b></span>${infiniteUnlocked() ? `<span data-tip="Every Tier ${MAX_MAP_TIER} map you open is an Infinite map: each pack slain counts toward a rank (${INFINITE_KILLS_PER_RANK.toLocaleString()} packs each). Monsters there scale with your rank, but slower than you do.">Infinite rank <b>${getInfiniteRank()}</b></span>` : ""}` : "");
+    setHtml("labTierLine", unlocked ? `<strong>${lab.bossesDefeated.includes(MAX_MAP_TIER) ? "Conquered" : "Current tier"} · Tier ${frontier}</strong><span>Monsters <b>+${power()}% life</b>, <b>+${power("damage")}% damage</b></span><span><b>${mapKillsRequired(frontier)}</b> packs per map</span><span>Base quantity <b>+${MAP_TIER_QUANTITY * frontier}%</b> / rarity <b>+${MAP_TIER_RARITY * frontier}%</b></span>${infiniteUnlocked() ? `<span data-tip="Every Tier ${MAX_MAP_TIER} map you open is an Infinite map: each pack slain counts toward a rank (${INFINITE_KILLS_PER_RANK.toLocaleString()} packs each). Monsters there grow with your rank, a little faster each rank, until only better gear lets you climb.">Infinite rank <b>${getInfiniteRank()}</b></span>` : ""}` : "");
 
     let device;
     if (!unlocked) device = `<p class="map-locked">The Labyrinth's gate stays shut until you ${player.level < MAP_UNLOCK_LEVEL ? `reach level ${MAP_UNLOCK_LEVEL}` : `slay the ${gateBosses.labyrinthSentinel.name}`}. Maps you find from level ${MAP_DROP_LEVEL} wait in your Map Stash.</p>`;
@@ -607,6 +615,9 @@ function renderLabyrinth() {
             ${reason && item ? `<p class="tiny map-blocked">${escapeHtml(reason)}</p>` : noCount ? `<p class="tiny map-blocked">Won't complete the Tier ${item.mapTier} ${labyrinthBiomes[item.biome].name}: ${mapBand(item.mapTier).name} need ${mapBandRule(item.mapTier)}.</p>` : ""}`;
     }
     if (unlocked) device += `<label class="auto-run" data-tip="When a map is cleared, open your next map of the same or a lower tier automatically (Boss Keys are never used)"><input type="checkbox" id="autoRunToggle" ${player.autoRunMaps && !autoRunLockedByBoss() ? "checked" : ""} ${autoRunLockedByBoss() ? `disabled data-tip="Auto-Run is unavailable in a Boss Arena"` : ""}> Auto-Run Next Map</label>`;
+    // Auto-Fill Tomes: shown with a Tome in the device (or, while ticked, one waiting to be refilled);
+    // it can be switched on any time, but not off inside a map.
+    if (unlocked && (player.tomeSlots.some(Boolean) || player.tomeAutoFill && player.tomeRefill.some(Boolean))) device += `<label class="auto-run" data-tip="${player.tomeAutoFill && run ? "Auto-Fill Tomes can't be turned off inside a map" : "While Auto-Run is on, refill each Tome that runs out before the next map: the same Tome, else a lower tier of its kind"}"><input type="checkbox" id="tomeAutoFillToggle" ${player.tomeAutoFill ? "checked" : ""} ${player.tomeAutoFill && run ? "disabled" : ""}> Auto-Fill Tomes</label>`;
     setHtml("mapDevice", device);
 
     // Tier rail, Maps / Boss Keys tabs and the list: Map Stash plus War Chest maps (unless hidden).
@@ -697,6 +708,7 @@ function formatModPlain(mod) {
         localDefencePct: `+${Math.round(mod.value * 100)}% increased ${mod.defence || "Armour, Evasion or Energy Shield"}`,
         attackDamage: `+${Math.round(mod.value * 100)}% increased Attack Damage`,
         elemental: `+${Math.round(mod.value * 100)}% increased Elemental Damage`,
+        attackElemental: `+${Math.round(mod.value * 100)}% increased Elemental Damage with Attack Skills`,
         critMulti: `+${Math.round(mod.value * 100)}% to Critical Strike Multiplier`,
         lifePct: `+${Math.round(mod.value * 100)}% increased Maximum Life`,
         esPct: `+${Math.round(mod.value * 100)}% increased Maximum Energy Shield`,
@@ -745,7 +757,7 @@ function formatMod(mod) { return modSideTag(mod) + formatModLine(mod) }
 
 function formatModLine(mod) {
     const range = modTierRange(mod),
-        text = `${keywordMarkup(escapeHtml(formatModPlain(mod)))}${mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? `<span class="tiny alt-show" data-tip="${range ? `${escapeHtml(tierName(mod.tier))} rolls ${range}` : ""}"> (${escapeHtml(tierName(mod.tier))}${range ? ` ${range}` : ""})</span>` : ""}${modTagsHtml(mod)}`;
+        text = `${effectMarkup(keywordMarkup(escapeHtml(formatModPlain(mod))))}${mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? `<span class="tiny alt-show" data-tip="${range ? `${escapeHtml(tierName(mod.tier))} rolls ${range}` : ""}"> (${escapeHtml(tierName(mod.tier))}${range ? ` ${range}` : ""})</span>` : ""}${modTagsHtml(mod)}`;
     if (isChaseMod(mod)) {
         const def = chaseModDefs[mod.key],
             chase = `<span class="mod-chase" data-tip="Chase mod: its tier can never be raised"><b class="mod-chase-name">${escapeHtml(def.name)}</b> ${text}</span><span class="mod-tagline">“${escapeHtml(def.tagline)}”</span>`;

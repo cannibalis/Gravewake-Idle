@@ -214,6 +214,7 @@ function depthsDescendBlockedReason() {
     if (!board) return "Prepare a board first.";
     if (player.mapRun) return "Finish or abandon your current map first.";
     if (lootQueue.length) return "Deal with your full inventory first.";
+    if (overburdened()) return OVERBURDENED_BLOCK;
     if (!board.lanes.some(depthsLaneBuilt)) return "Fill every slot of at least one lane.";
     return ""
 }
@@ -270,9 +271,9 @@ function createDepthsEnemy(run) {
     const biome = labyrinthBiomes[randomBiome()],
         pool = zones[biome.zone].enemies,
         foe = pool[roll(0, pool.length - 1)],
-        hp = Math.floor(base.hp * (.90 + Math.random() * .20)),
+        hp = Math.floor(base.hp * (zones.wastes.packLife || 1) * (.90 + Math.random() * .20)),
         last = run.depths.stageKills === stage.monsters - 1;
-    return { name: foe.name, damageType: foe.type, zoneKey: "wastes", level: base.level, hp, maxHp: hp, damage: Math.floor(base.hit), crit: 5, mapEnemy: true, ...(last && depthsTiles[stage.tile].vault ? { forceRarity: "Rare", vaultRare: true } : {}) }
+    return { name: foe.name, damageType: foe.type, zoneKey: "wastes", level: base.level, hp, maxHp: hp, damage: Math.floor(base.hit * (zones.wastes.packDamage || 1)), crit: 5, mapEnemy: true, ...(last && depthsTiles[stage.tile].vault ? { forceRarity: "Rare", vaultRare: true } : {}) }
 }
 
 function createDepthsBoss(run, stage, base) {

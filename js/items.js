@@ -1,22 +1,22 @@
-function buildItemName(item) { 
-    if (item.rarity === "Normal") return item.baseName; 
-    if (item.rarity === "Unique") return uniqueDefs[item.uniqueKey]?.name || item.name; 
-    const statMod = item.mods?.find(mod => ["str", "dex", "int"].includes(mod.key));
-    const statNames = {
-        str: { prefixes: ["Mighty", "Brutal", "Titan's"], suffixes: ["of Strength", "of the Bear", "of the Colossus"] },
-        dex: { prefixes: ["Agile", "Lithe", "Swift"] , suffixes: ["of Dexterity", "of the Fox", "of the Wind"] },
-        int: { prefixes: ["Sage", "Arcane", "Erudite"], suffixes: ["of Intelligence", "of Insight", "of the Mind"] }
-    };
-    const names = statMod ? statNames[statMod.key] : null;
-    if (item.rarity === "Magic") return `${(names?.prefixes || prefixes)[roll(0, (names?.prefixes || prefixes).length - 1)]} ${item.baseName}`; 
-    if (item.rarity === "Rare") {
-        const prefixPool = names?.prefixes || rarePrefixes;
-        const suffixPool = names?.suffixes || rareSuffixes;
-        return `${prefixPool[roll(0, prefixPool.length - 1)]} ${item.baseName} ${names ? suffixPool[roll(0, suffixPool.length - 1)] : `of ${suffixPool[roll(0, suffixPool.length - 1)]}`}`;
-    }
-    
-    // Fallback to baseName if item.name is missing/undefined
-    return item.name || item.baseName; 
+// The name a mod gives an item (see affixNames): its tier's entry, or the last one for tiers past the list.
+function affixName(mod) {
+    const own = affixNames[mod?.key],
+        names = typeof own === "string" ? affixNames[own] : own;
+    return names?.[clamp(tierOrder.indexOf(mod.tier), 0, names.length - 1)]
+}
+
+function buildItemName(item) {
+    if (item.rarity === "Normal") return item.baseName;
+    if (item.rarity === "Unique") return uniqueDefs[item.uniqueKey]?.name || item.name;
+    if (item.rarity !== "Magic" && item.rarity !== "Rare") return item.name || item.baseName;
+    // Each side is named by its chase mod, else its highest-tier mod (the first rolled wins a tie).
+    const rank = mod => (mod.chase ? tierOrder.length : 0) + tierOrder.indexOf(mod.tier),
+        namer = side => item.mods.filter(mod => modSide(mod) === side && affixName(mod)).reduce((best, mod) => !best || rank(mod) > rank(best) ? mod : best, null),
+        pick = pool => pool[roll(0, pool.length - 1)],
+        prefix = namer("prefix"), suffix = namer("suffix");
+    // Magic: "Prefix Base of Suffix", either part only when that side has a named mod. Rare: both, from the fallback pools if needed.
+    if (item.rarity === "Magic") return prefix || suffix ? [prefix && affixName(prefix), item.baseName, suffix && `of ${affixName(suffix)}`].filter(Boolean).join(" ") : `${pick(prefixes)} ${item.baseName}`;
+    return `${prefix ? affixName(prefix) : pick(rarePrefixes)} ${item.baseName} of ${suffix ? affixName(suffix) : pick(rareSuffixes)}`
 }
 
 function affix(key, value, tier) { return { key, value, tier } }
@@ -39,6 +39,7 @@ const ASCEND_TOP_TIER = tierOrder.indexOf("Exalted");
 // "shield" = shields only, "martial" = non-caster weapons, "attackGear" = rings, amulets, quivers and
 // martial gloves, "nonWeapon" = anything but a weapon, "evasion" = items with base Evasion, plus accessories that drop for a Ranger,
 // "damageGear" = weapons, rings, amulets, gloves, quivers, foci and Witch ES shields,
+// "attackAccessory" = rings, amulets, belts and martial gloves,
 // "critMultiGear" = weapons, amulets and quivers, "casterWeapon" = wands, staves and scepters,
 // "heavyArmour" = Heavy Armor body armours, "localDefence" = body armour, helmets, gloves, boots and shields
 // with a base Armour, Evasion or Energy Shield.
@@ -81,6 +82,8 @@ const affixDefs = {
     dex: { tags: ["attribute"], side: "suffix", min: 2, max: 5, kind: "flat" },
     int: { tags: ["attribute"], side: "suffix", min: 2, max: 5, kind: "flat" },
     fire: { tags: ["fire"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
+    // Increased Fire, Cold and Lightning Damage for attacks only (see elementIncreased).
+    attackElemental: { tags: ["fire", "cold", "lightning", "attack"], side: "prefix", min: 6, max: 12, kind: "percent", on: "attackAccessory" },
     lightning: { tags: ["lightning"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
     cold: { tags: ["cold"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
     chaos: { tags: ["chaos"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
@@ -129,6 +132,7 @@ const affixDefs = {
     jAttackDamage: { tags: ["attack"], side: "prefix", min: 4, max: 8, kind: "percent", on: "jewel", stat: "attackDamage", power: 1.6 },
     jSpell: { tags: ["caster"], side: "prefix", min: 4, max: 8, kind: "percent", on: "jewel", stat: "spell", power: 1.6 },
     jElemental: { tags: ["fire", "cold", "lightning"], side: "prefix", min: 4, max: 8, kind: "percent", on: "jewel", stat: "elemental", power: 1.6 },
+    jAttackElemental: { tags: ["fire", "cold", "lightning", "attack"], side: "prefix", min: 5, max: 10, kind: "percent", on: "jewel", stat: "attackElemental", power: 1.6 },
     jLifePct: { tags: ["life", "defence"], side: "prefix", min: 3, max: 6, kind: "percent", on: "jewel", stat: "lifePct", power: 1.7 },
     jEsPct: { tags: ["defence"], side: "prefix", min: 4, max: 8, kind: "percent", on: "jewel", stat: "esPct", power: 1.7 },
     jArmourPct: { tags: ["defence"], side: "prefix", min: 6, max: 12, kind: "percent", on: "jewel", stat: "armourPct", power: 2 },
@@ -204,7 +208,7 @@ const chaseModDefs = {
     globalDamage: { tags: [], side: "prefix", name: "The Warbringer's", tagline: "Peace was never on the table.", slots: ["armor"], weight: .004,
         tiers: [{ tier: "Lesser", weight: 60, min: 15, max: 15 }, { tier: "Greater", weight: 30, min: 20, max: 20 }, { tier: "Exalted", weight: 10, min: 30, max: 30 }],
         text: v => `${v}% increased Global Damage` },
-    surgeon: { tags: ["critical"], side: "suffix", name: "The Surgeon's", tagline: "Every cut finds the artery.", slots: [...ACCESSORY_SLOTS, "gloves"], weight: .01,
+    surgeon: { tags: ["critical"], side: "suffix", name: "The Surgeon's", tagline: "Every cut finds an artery.", slots: [...ACCESSORY_SLOTS, "gloves"], weight: .01,
         tiers: [{ tier: "Lesser", weight: 55, min: 16, max: 24 }, { tier: "Greater", weight: 33, min: 25, max: 29 }, { tier: "Exalted", weight: 12, min: 30, max: 43 }],
         text: v => `+${v}% to Critical Strike Chance and +${v}% Critical Damage` },
     actionSpeed: { tags: ["speed", "attack", "caster"], side: "suffix", name: "The Runner's", tagline: "Gone before the echo lands.", slots: ["ring", "gloves"], weight: .01,
@@ -268,7 +272,7 @@ function weightedPicks(entries, count) {
 }
 
 // Stats stored as fractions (0.18 = 18%) or with one decimal, for mods that aren't in affixDefs (unique mods).
-const percentStats = ["fire", "lightning", "cold", "chaos", "physical", "spell", "localPhysPct", "localSpellPct", "physReduction", "localDefencePct", "attackDamage", "elemental", "critMulti", "lifePct", "esPct", "armourPct", "evasionPct", "strPct", "dexPct", "intPct", "esRecharge", "chargeDuration", "reservationEff", "itemRarity", "lifeOnKill", "manaCostReduction", "physAsChaos", "physAsFire", "physAsCold", "physAsLightning", "chaosAsFire", "chaosAsCold", "chaosAsLightning", "chaosAsPhysical"],
+const percentStats = ["fire", "lightning", "cold", "chaos", "physical", "spell", "localPhysPct", "localSpellPct", "physReduction", "localDefencePct", "attackDamage", "elemental", "attackElemental", "critMulti", "lifePct", "esPct", "armourPct", "evasionPct", "strPct", "dexPct", "intPct", "esRecharge", "chargeDuration", "reservationEff", "itemRarity", "lifeOnKill", "manaCostReduction", "physAsChaos", "physAsFire", "physAsCold", "physAsLightning", "chaosAsFire", "chaosAsCold", "chaosAsLightning", "chaosAsPhysical"],
     decimalStats = ["regen", "manaRegen"];
 
 // Crafting Bench enchantments: one utility stat per item, kept apart from its mods (item.enchant).
@@ -452,6 +456,7 @@ function canRollAffix(key, item) {
     if (on === "casterWeapon") return item.slot === "weapon" && isCasterItem(item);
     if (on === "heavyArmour") return item.slot === "armor" && item.type === "Heavy Armor";
     if (on === "attackGear") return ["ring", "amulet"].includes(item.slot) || item.type === "Quiver" || (item.slot === "gloves" && item.type !== "Wraps");
+    if (on === "attackAccessory") return ["ring", "amulet", "belt"].includes(item.slot) || (item.slot === "gloves" && item.type !== "Wraps");
     if (on === "nonWeapon") return item.slot !== "weapon";
     if (on === "martial") return item.slot === "weapon" && !isCasterItem(item);
     if (on === "localDefence") return (["armor", "helmet", "gloves", "boots"].includes(item.slot) || item.type === "Shield") && item.base.some(mod => LOCAL_DEFENCE_KEYS.includes(mod.key));
@@ -681,9 +686,16 @@ function buildUnique(key, itemLevel = player.level, tierFor = tierForLevel) {
     item.base = rollUniqueBase(def, level, item.hands);
     item.mods = [];
     item.mods = def.craftable ? rollAffixes(item, rareModCount(item), level, { chase: false, tierFor }) : shuffle(uniqueModPool(def)).slice(0, def.mods ?? 2).map(stat => scaledAffix(stat, level, tierFor));
+    if (!def.craftable && def.mods !== 0) item.mods.push(...shuffle(uniqueDefenceStats(def, item.mods)).slice(0, UNIQUE_DEFENCE_MODS[def.tier] || 0).map(stat => scaledAffix(stat, level, tierFor)));
     rollUniqueEffects(item, def);
     return item
 }
+
+// Uniques of the weaker tiers also roll defence mods from their pool (Life, Energy Shield, Armour, Evasion,
+// resistances, Block), so their defences stand next to a Rare's. Weapons and Heirlooms have none in their pools.
+const UNIQUE_DEFENCE_MODS = { 5: 1, 6: 1, 7: 2, 8: 2, 9: 2 },
+    UNIQUE_DEFENCE_STATS = ["life", "energyShield", "armour", "evasion", "block", "fireRes", "coldRes", "lightningRes", "chaosRes", "elementalRes"];
+const uniqueDefenceStats = (def, rolled) => def.slot === "weapon" ? [] : uniqueModPool(def).filter(stat => UNIQUE_DEFENCE_STATS.includes(stat) && !rolled.some(mod => mod.key === stat));
 
 // Craftable uniques take a Rare's crafting (their unique effect never changes).
 const craftsAsRare = item => item?.rarity === "Rare" || (item?.rarity === "Unique" && Boolean(uniqueDefs[item.uniqueKey]?.craftable));
@@ -759,6 +771,9 @@ function uniqueEffectLines(item) {
     }))
 }
 
+// The "(min–max)" range on a Unique's effect line shows only while Alt is held.
+const altRanges = html => html.replace(/\((-?[\d.]+–-?[\d.]+)\)/g, `<span class="alt-show">($1)</span>`);
+
 // Total of one unique effect across worn gear (1 for multiplier effects when none is worn).
 function uniqueStat(key) {
     const value = getGearStats().unique[key];
@@ -810,36 +825,38 @@ function esRechargeWhileHit() { return ENERGY_SHIELD_RECHARGE * (hasChaosInocula
 // becomes faster Energy Shield recharge (esRechargeFaster).
 const treeLifeToEs = () => uniqueStat("treeLifeToEs") > 0;
 
-function esRechargeFaster() { return (treeLifeToEs() ? getPassiveStats().lifePct : 0) + getGearStats().esRecharge }
+function esRechargeFaster() { return (treeLifeToEs() ? getPassiveStats().lifePct : 0) + getGearStats().esRecharge + auraStat("esRecharge") }
 
-// Share of maximum Energy Shield recovered per second (gameTick): recharge plus the Herb Garden's
+// Share of maximum Energy Shield recovered per second (gameTick): recharge plus the Cult's
 // regeneration. Drowned Warden's Shield reads it unhit and adds esRegenIncreased (with another Depths Unique).
 function esRecoveryRate(hit = false) {
-    // Void Shell: no recharge (the Herb Garden's regeneration still works).
+    // Void Shell: no recharge (the Cult's regeneration still works).
     // Raise Army reserving from Energy Shield (Eldritch Battery) makes it recharge half as fast.
-    const recharge = brillianceRank("brl_voidShell") ? 0 : getReservation().es > 0 ? MINION_ES_RESERVED_RECHARGE : 1;
-    return ((hit ? esRechargeWhileHit() : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster()) * (1 - uniqueStat("esRechargeSlow")) * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.garden * townUpgrades.garden.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
+    const recharge = getReservation().es > 0 ? MINION_ES_RESERVED_RECHARGE : 1;
+    return ((hit ? esRechargeWhileHit() : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster()) * (1 - uniqueStat("esRechargeSlow")) * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.cult * townUpgrades.cult.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
 }
 
 // Energy Shield: gear + passives, increased by 1% for every INT_PER_ES_PERCENT Intelligence.
 const INT_PER_ES_PERCENT = 5;
+// Mind Ascendant: Intelligence grants no Energy Shield.
+const intelligenceEsPct = () => getPassiveStats().mindAscendant ? 0 : Math.floor(getAttribute("int") / INT_PER_ES_PERCENT) / 100;
 
 // Passives and Milestones add to the increase. Brilliance: Undying Vessel adds unreserved Mana as flat Energy
 // Shield; Void Shell and Eternal Ward are more; Phantom Edge ignores gear Energy Shield; Glass Cannon is less.
 // Maximum Energy Shield before Raise Army's reservation (getMaxEs is what's left).
 function getTotalEs() {
-    const gearEs = brillianceRank("brl_phantomEdge") ? 0 : getGearStats().energyShield,
-        // Undying Vessel reads Mana minus what Raise Army reserves, so it never loops through Eldritch Battery.
-        vessel = brillianceRank("brl_undyingVessel") ? Math.floor(getTotalMana() * (1 - minionReservePct()) * brillianceValue("brl_undyingVessel", "share")) : 0,
+    const gearEs = getGearStats().energyShield,
+        // Undying Vessel reads Mana minus what Raise Army and your aura reserve, so it never loops through Eldritch Battery.
+        vessel = brillianceRank("brl_undyingVessel") ? Math.floor(getTotalMana() * Math.max(0, 1 - minionReservePct() - auraManaPct()) * brillianceValue("brl_undyingVessel", "share")) : 0,
         more = (1 + brillianceValue("brl_voidShell", "more")) * (1 + brillianceValue("brl_eternalWard", "more")) * (1 - getPassiveStats().lessLifeEs);
-    const increased = Math.floor(getAttribute("int") / INT_PER_ES_PERCENT) / 100 - brillianceValue("brl_boneCommander", "es") + getGearStats().globalDefences / 100 + getGearStats().esPct + uniqueStat("esIncreased") + getPassiveStats().energyShieldPct + milestoneBonus() + runeStat("esPct");
-    return Math.max(0, Math.floor((gearEs + getPassiveStats().energyShield + uniqueStat("esFlat") + (treeLifeToEs() ? getPassiveStats().life : 0)) * (1 + increased) * uniqueStat("esMore") * more * (1 - mapModTotal("playerEs") / 100) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore()) + vessel)
+    const increased = intelligenceEsPct() - brillianceValue("brl_boneCommander", "es") + getGearStats().globalDefences / 100 + getGearStats().esPct + uniqueStat("esIncreased") + getPassiveStats().energyShieldPct + milestoneBonus() + runeStat("esPct");
+    return Math.max(0, Math.floor((gearEs + getPassiveStats().energyShield + uniqueStat("esFlat") + (treeLifeToEs() ? getPassiveStats().life : 0)) * (1 + increased) * uniqueStat("esMore") * (1 + auraStat("esMore")) * more * (1 - mapModTotal("playerEs") / 100) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore()) + vessel)
 }
 
 function getMaxEs() { return Math.max(0, getTotalEs() - getReservation().es) }
 
-// Most Life you can heal to (Glutton's Maw caps it).
-function getLifeCap() { return Math.max(1, Math.floor(getMaxHp() * (uniqueStat("lifeCap") || 1))) }
+// Most Life you can heal to (Glutton's Maw caps it; with Blood Magic your aura reserves part of it).
+function getLifeCap() { return Math.max(1, Math.floor(getMaxHp() * (uniqueStat("lifeCap") || 1) * (1 - auraLifePct()))) }
 
 // ----- Magic and Rare monsters -----
 function rareMonsterName() { return `${rareNameStarts[roll(0, rareNameStarts.length - 1)]}${rareNameEnds[roll(0, rareNameEnds.length - 1)]}` }
@@ -937,10 +954,12 @@ function spreadPackHit(foe, main, splash, struck) {
 const enemyHasMod = key => Boolean(enemy?.mods?.includes(key));
 
 // Extra elemental damage from Fireborn / Frostborn / Stormborn monsters (25% of the hit each).
-function monsterExtraElementalDamage(raw) {
+// recapParts (optional): each extra part is added for the Killing Blow Summary.
+function monsterExtraElementalDamage(raw, recapParts = null) {
     return (enemy?.mods || []).filter(key => monsterModDefs[key].element).reduce((sum, key) => {
-        const extra = raw * .25;
-        return sum + Math.round(extra * getHitMultiplier(monsterModDefs[key].element, extra))
+        const extra = raw * .25, type = monsterModDefs[key].element, mult = getHitMultiplier(type, extra);
+        recapParts?.push({ type, pre: extra, mult });
+        return sum + Math.round(extra * mult)
     }, 0)
 }
 
@@ -948,7 +967,7 @@ function buffSummary() {
     const counts = {};
     player.buffs.forEach(buff => { counts[buff.key] = counts[buff.key] || { stacks: 0, remaining: 0 }; counts[buff.key].stacks++; counts[buff.key].remaining = Math.max(counts[buff.key].remaining, buff.remaining) });
     const heartstone = (player.heartstone || []).reduce((sum, part) => sum + part.perSecond * part.seconds, 0);
-    const names = { adrenaline: "Adrenaline", brokenFaith: "Broken Faith", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity" };
+    const names = { adrenaline: "Adrenaline", brokenFaith: "Broken Faith", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload", momentum: "Momentum" };
     return Object.entries(counts).map(([key, info]) => {
         const name = key.startsWith("hh:") ? `${monsterModDefs[key.slice(3)].name} (stolen)` : names[key] || key;
         return { text: `${name}${info.stacks > 1 ? ` ×${info.stacks}` : ""} ${Math.ceil(info.remaining)}s`, title: buffTooltip(key) }
@@ -965,7 +984,10 @@ function buffTooltip(key) {
         shockedKills: `Each Shocked kill: adds 1 to 15 Lightning Damage (up to ${SHOCKED_KILL_MAX}).`,
         overloadShock: `You are Shocked: you take ${Math.round(SHOCK_EFFECT * 100)}% more Damage from Hits.`,
         felineGrace: "Feline Grace: 100% increased Evasion Rating.",
-        bloodImmune: "Blood Immunity: immune to monster attacks."
+        bloodImmune: "Blood Immunity: immune to monster attacks.",
+        fortify: `Fortify: ${Math.round(Math.min(FORTIFY_LESS_CAP, FORTIFY_LESS * fortifyEffect()))}% less Damage taken from Hits. Marauder Melee hits without a shield grant it for ${FORTIFY_DURATION} seconds; with a shield, his Blocks do.`,
+        momentum: `Momentum: ${Math.round((skills.whirlingBlades.effects.momentum.speed) * 100)}% increased Attack Speed with Whirling Blades. Each kill grants it for ${skills.whirlingBlades.effects.momentum.duration} seconds.`,
+        elementalOverload: `Elemental Overload: ${Math.round(getPassiveStats().elementalOverload * 100)}% more Fire, Cold and Lightning Damage. Your Critical Strikes grant it for ${OVERLOAD_SECONDS} seconds.`
     }[key] || chargeTooltip(key)
 }
 
@@ -981,6 +1003,41 @@ function chargeTooltip(key) {
         node = { endurance: "brl_chargemaster", frenzy: "brl_frenzied", power: "brl_inklingsOfPower" }[key];
     return `Each ${name} Charge: ${base}, ${CHARGE_DAMAGE}% increased Damage.${brillianceRank(node) ? ` ${getBrillianceNodes()[node].title}: you always have the maximum.` : ""}`
 }
+
+// Hover text for the ailments your hits inflict (Shock, Ignite, Poison...), as named on item cards.
+function ailmentTooltip(key) {
+    return {
+        shock: `Shocked: takes ${Math.round(shockEffect() * 100)}% more damage.`,
+        chill: `Chilled: deals ${Math.round(CHILL_EFFECT * 100)}% less damage.`,
+        freeze: "Frozen: can't attack until it thaws.",
+        petrify: "Petrified: turned to stone, it can't attack until it wears off.",
+        stun: `Stunned: can't attack. It can't be Stunned again for ${STUN_IMMUNITY}s afterwards (bosses ${BOSS_STUN_IMMUNITY}s, and Stuns on them last half as long).`,
+        stagger: "Staggered: loses its next attack.",
+        ignite: "Ignited (Burning): takes Fire damage over time. Only the strongest Ignite burns unless your Ignites stack.",
+        poison: "Poisoned: takes Chaos damage over time. Poisons stack without limit.",
+        bleed: "Bleeding: takes Physical damage over time. Bleeds stack up to a limit.",
+        drain: "Drained: takes Chaos damage over time.",
+        wither: "Withered: takes 5% more damage per stack.",
+        rend: "Rended: takes 6% more Physical damage per stack.",
+        aftershock: "Aftershock: part of the hit erupts again as Physical damage a few seconds later."
+    }[key] || ""
+}
+
+// Effect names in item text get a dotted underline and their hover text: buffs say what buffTooltip says in the
+// Buffs list, ailments what ailmentTooltip says. A new effect needs its words here and a line in one of the two.
+const EFFECT_TERMS = {
+    shock: "Shock(?:s|ed)?", chill: "Chill(?:s|ed)?", freeze: "Freez(?:e|es)|Frozen", petrify: "Petrify", stun: "Stun(?:s|ned)?", stagger: "Stagger(?:s|ed)?",
+    ignite: "Ignite(?:s|d)?|Burning", poison: "Poison(?:s|ed)?", bleed: "Bleed(?:s|ing)?", drain: "Drain(?:s|ed)?", wither: "Wither(?:s|ed)?", rend: "Rend(?:s|ed)?", aftershock: "Aftershocks?",
+    adrenaline: "Adrenaline", knell: "Tolls?", frenzy: "Frenzy Charges?", endurance: "Endurance Charges?", power: "Power Charges?", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload"
+};
+// Capitalised words only, and not inside a longer name (Aftershock's "shock", Essence Drain, Bone Rend).
+const EFFECT_PATTERN = new RegExp(`(?<![\\w'-]|Essence |Bone )(?:${Object.entries(EFFECT_TERMS).map(([key, words]) => `(?<${key}>${words})`).join("|")})\\b`, "g");
+const effectTooltip = key => ailmentTooltip(key) || buffTooltip(key);
+// Takes escaped text (or keywordMarkup's output), never raw HTML with attributes that could hold these words.
+const effectMarkup = html => html.replace(EFFECT_PATTERN, (word, ...args) => {
+    const groups = args.at(-1), tip = effectTooltip(Object.keys(groups).find(key => groups[key]));
+    return tip ? `<span class="fx-term" data-tip="${escapeHtml(tip)}">${word}</span>` : word
+});
 
 // ----- Map items -----
 // Maps are items with slot "map" kept in player.maps (the Map Stash), separate from the gear
