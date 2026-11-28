@@ -127,9 +127,61 @@ function confirmTwice(key) {
     return false
 }
 
+// The game's own confirm popup (#confirmPopup), in place of the browser's: a header band, a line or two, Cancel
+// and the action. Resolves true (confirmed) or false. danger: the action button wears the red confirming rim.
+// type: the action waits until that word is typed. ask: a text box holding `ask`; resolves its text, or null.
+// Enter confirms (when it can), Esc or a click outside cancels. A new popup cancels the one before it.
+let confirmResolve = null;
+function confirmPopup({ title, text = "", ok = "Confirm", danger = false, type = "", ask = null }) {
+    closeConfirmPopup(ask === null ? false : null);
+    const input = el("confirmInput"), okButton = el("confirmOk"), typed = Boolean(type) || ask !== null;
+    el("confirmTitle").textContent = title;
+    el("confirmText").textContent = text;
+    el("confirmText").hidden = !text;
+    input.hidden = !typed;
+    input.value = ask ?? "";
+    input.placeholder = type;
+    okButton.textContent = ok;
+    okButton.classList.toggle("confirming", danger);
+    okButton.dataset.type = type;
+    okButton.dataset.ask = ask === null ? "" : "1";
+    okButton.disabled = Boolean(type);
+    el("confirmPopup").hidden = false;
+    hideHint();
+    (typed ? input : el(danger ? "confirmCancel" : "confirmOk")).focus();
+    return new Promise(resolve => confirmResolve = resolve)
+}
+function closeConfirmPopup(result) {
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    el("confirmPopup").hidden = true;
+    if (resolve) updateHints();
+    resolve?.(result)
+}
+const confirmPopupAnswer = () => el("confirmOk").dataset.ask ? el("confirmInput").value.trim() : true;
+const confirmPopupCancel = () => el("confirmOk").dataset.ask ? null : false;
+function wireConfirmPopup() {
+    const popup = el("confirmPopup"), okButton = el("confirmOk");
+    okButton.addEventListener("click", () => { if (!okButton.disabled) closeConfirmPopup(confirmPopupAnswer()) });
+    el("confirmCancel").addEventListener("click", () => closeConfirmPopup(confirmPopupCancel()));
+    popup.addEventListener("click", event => { if (event.target === popup) closeConfirmPopup(confirmPopupCancel()) });
+    el("confirmInput").addEventListener("input", event => {
+        if (okButton.dataset.type) okButton.disabled = event.target.value.trim() !== okButton.dataset.type;
+        else if (okButton.dataset.ask) okButton.disabled = !event.target.value.trim()
+    });
+    // First in line for Enter and Esc while it is open, so nothing behind it reacts.
+    addEventListener("keydown", event => {
+        if (popup.hidden || !["Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.key === "Escape") closeConfirmPopup(confirmPopupCancel());
+        else if (!okButton.disabled) closeConfirmPopup(confirmPopupAnswer())
+    }, true)
+}
+
 function getXpRequired(level) {
     if (level >= MAX_LEVEL) return 1;
-    return Math.max(1, Math.floor(100 * Math.pow(1.24, Math.max(0, level - 1))));
+    return Math.max(1, Math.floor(XP_REQUIRED_BASE * Math.pow(1.24, Math.max(0, level - 1))));
 }
 
 function migrateXpProgression(target) {
@@ -143,13 +195,33 @@ function migrateXpProgression(target) {
     }
 }
 
+// Every search bar: the text is a case-insensitive regex when it parses as one, else plain text. Null when empty.
+// A leading "!" keeps only what does NOT match: the result's test() is inverted and it carries neg: true (callers
+// that mark hits skip marking then).
+function searchRegex(query) {
+    const q = String(query ?? "").trim(), neg = q.startsWith("!"), body = neg ? q.slice(1).trim() : q;
+    if (!body) return null;
+    let re;
+    try { re = new RegExp(body, "i") } catch { re = new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") }
+    return neg ? { neg: true, source: re.source, test: text => !re.test(text) } : re
+}
+// Esc in any search bar with text clears it first (and only that), wherever it sits.
+addEventListener("keydown", event => {
+    const box = event.key === "Escape" && event.target.matches?.('input[type="search"]') ? event.target : null;
+    if (!box?.value) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }))
+}, true);
+
 function escapeHtml(text) { return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;") }
 
 const zoneFlags = value => Object.fromEntries(Object.keys(zones).map(key => [key, value])),
     toNumber = (value, fallback) => Number.isFinite(Number(value)) && value !== null && value !== "" ? Number(value) : fallback,
     clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-// ----- Lifetime stats (Global Stats panel) -----
+// ----- Lifetime stats (Lifetime Stats panel) -----
 // Motes (and Heirlooms) stay out of the UI until the player first holds one; then they stay for good.
 const moteSeen = key => {
     const seen = player.seen ||= {};
@@ -160,7 +232,7 @@ const CURRENCY_KEYS = ["transmute", "alteration", "binding", "chaos", "scouring"
 
 function defaultLifetime() {
     return {
-        createdAt: Date.now(), combatSeconds: 0, kills: 0, magicKills: 0, rareKills: 0, bossKills: 0, deaths: 0,
+        createdAt: Date.now(), playSeconds: 0, combatSeconds: 0, kills: 0, magicKills: 0, rareKills: 0, bossKills: 0, deaths: 0,
         damageDealt: 0, highestHit: 0, crits: 0, damageTaken: 0, hitsEvaded: 0, hitsBlocked: 0,
         goldEarned: 0, goldSpent: 0, goldLost: 0, itemsLooted: 0, uniquesFound: 0, mapsFound: 0, itemsSold: 0,
         mapsCompleted: 0, mapsFailed: 0,
@@ -192,7 +264,7 @@ function spendGold(amount) {
 }
 
 function createDefaultPlayer(classKey, skillKey) {
-    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {} }
+    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, masteryVersion: MASTERY_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {}, hints: {}, progressLog: defaultProgressLog(), prestige: defaultPrestige() }
 }
 
 // Copies known per-zone flags from a save, following zone renames and dropping unknown zones.
@@ -208,6 +280,15 @@ function normalizeMod(raw) {
     if (value === null) return null;
     const mod = { ...raw, value };
     if (typeof mod.tier !== "string") mod.tier = "Lesser";
+    // Chase mods refit to the current tier numbers from their roll; The Runner's attack-and-cast mod (actionSpeed) became
+    // The Runner's (attack) and The Thaumaturge's (cast) on 2026-11-24, and old ones are The Runner's.
+    if (mod.chase) {
+        if (mod.key === "actionSpeed") mod.key = "runner";
+        if (chaseModDefs[mod.key]) {
+            mod.roll = Number.isFinite(mod.roll) ? clamp(mod.roll, 0, 1) : .5;
+            setChaseValues(mod)
+        }
+    }
     return mod
 }
 
@@ -222,9 +303,29 @@ function normalizeItem(raw, fallbackLevel = 1) {
     item.baseName = String(item.baseName || item.name || "Unknown Item");
     item.name = String(item.name || item.baseName);
     item.base = (Array.isArray(item.base) ? item.base : []).map(normalizeMod).filter(Boolean);
+    // The Mana Sapphire Ring became the Lapis Ring (2026-11-26); Sapphire Ring is now the Cold Resistance base.
+    if (item.slot === "ring" && item.baseName === "Sapphire Ring" && !item.base.some(mod => mod.key === "coldRes")) {
+        const rename = name => String(name).replace("Sapphire Ring", "Lapis Ring");
+        item.baseName = "Lapis Ring";
+        item.name = rename(item.name);
+        if (item.unidentified?.name) item.unidentified.name = rename(item.unidentified.name)
+    }
     item.mods = (Array.isArray(item.mods) ? item.mods : []).map(normalizeMod).filter(Boolean);
     item.corrupted = Boolean(item.corrupted);
     item.mirrored = Boolean(item.mirrored);
+    // Atan-touched (Mindscape drops): a mod cap of 5 or 6, kept for good. Never on Uniques or Jewels: Atan-touched Jewels
+    // (possible before 2026-11-27) are deleted.
+    if (item.slot === "heirloom" && item.modCap) return null;
+    if ([5, 6].includes(Number(item.modCap)) && item.rarity !== "Unique") item.modCap = Number(item.modCap);
+    else delete item.modCap;
+    // Atan's Slot (item.atan). Atan's Mote's first builds (2026-11-23) only flagged the item: that becomes an empty slot.
+    if (item.reflectedSide || item.atanSlot === true) item.atan ||= { side: "prefix", mod: null, origin: null };
+    delete item.reflectedSide;
+    delete item.atanSlot;
+    if (item.atan && typeof item.atan === "object") {
+        const mod = normalizeMod(item.atan.mod);
+        item.atan = { side: item.atan.side === "suffix" ? "suffix" : "prefix", mod, origin: mod ? (item.atan.origin === "rolled" ? "rolled" : "crafted") : null }
+    } else delete item.atan;
     item.mods.forEach(migrateAffixRoll);
     item.mods.forEach(refreshJewelMod);
     // Unidentified gear keeps its rolled mods and real name hidden until it's identified.
@@ -260,9 +361,8 @@ function normalizeItem(raw, fallbackLevel = 1) {
     if (item.rarity !== "Unique" && definition?.evasion && !item.base.some(mod => mod.key === "evasion")) {
         item.base.push(affix("evasion", scaleBaseStat("evasion", definition.evasion, estimateItemLevel(item, definition, fallbackLevel)), "Base"))
     }
-    // Robes no longer carry base Armour, and Witch-only gear no longer rolls Armour mods.
+    // Robes no longer carry base Armour.
     if (item.type === "Robe") item.base = item.base.filter(mod => mod.key !== "armour");
-    if (item.rarity !== "Unique") item.mods = item.mods.filter(mod => mod.key !== "armour" || fitsClassAffinity("armour", item));
     // Critical Chance mods were toned down: rolled ones are recalculated in their tier's current range.
     item.mods.forEach(mod => { if (mod.key === "crit" && tierOrder.includes(mod.tier) && Number.isFinite(mod.quality) && Number.isFinite(mod.level)) mod.value = affixValue("crit", mod.quality, mod.level, mod.tier, mod.craftScale || 1) });
     // Unique names, bases and flavor come from the current definitions, so renames reach old saves.
@@ -276,8 +376,16 @@ function normalizeItem(raw, fallbackLevel = 1) {
     // value they always had (the top of the range).
     if (item.rarity === "Unique") {
         const keys = rangedUniqueEffects(definition);
-        if (keys.length) item.uniqueRolls = Object.fromEntries(keys.map(key => [key, uniqueEffectValue({ uniqueRolls: raw.uniqueRolls && typeof raw.uniqueRolls === "object" ? raw.uniqueRolls : {} }, key, definition)]));
-        else delete item.uniqueRolls
+        // A reworked Unique (rerollMissing) rolls its new ranged lines fresh instead of loading at the top of the range.
+        const stored = raw.uniqueRolls && typeof raw.uniqueRolls === "object" ? raw.uniqueRolls : {};
+        if (keys.length) item.uniqueRolls = Object.fromEntries(keys.map(key => [key, definition.rerollMissing && !Number.isFinite(Number(stored[key])) ? rollUniqueValue(definition.effect[key]) : uniqueEffectValue({ uniqueRolls: stored }, key, definition)]));
+        else delete item.uniqueRolls;
+        // Abyssal Eye: its two rolled lines, kept inside their current ranges.
+        if (definition.auraLines) {
+            const lines = (Array.isArray(raw.auraLines) ? raw.auraLines : []).filter(line => definition.auraLines[line?.i] && Number.isFinite(Number(line.value)))
+                .map(line => ({ i: line.i, value: clamp(Number(line.value), ...definition.auraLines[line.i].range) }));
+            item.auraLines = lines.length ? lines : rollAuraLines(definition)
+        } else delete item.auraLines
     }
     // Items from before item levels were stored get an estimate.
     item.itemLevel = clamp(Math.floor(toNumber(raw.itemLevel, definition && item.rarity !== "Unique" ? estimateItemLevel(item, definition, fallbackLevel) : Math.max(fallbackLevel, ...item.mods.map(mod => mod.level).filter(Number.isFinite)))), 1, mapItemLevel(MAX_MAP_TIER));
@@ -348,12 +456,14 @@ function normalizeLoadedState(state) {
         p.gold += townRefund;
         notes.push(`The town has been rebuilt with ${TOWN_RANK_CAP} ranks per building: your upgrades were reset and ${townRefund} gold refunded.`)
     }
-    Object.keys(p.orbsBought).forEach(key => p.orbsBought[key] = Math.max(0, Math.floor(toNumber(saved.orbsBought?.[key], 0))));
+    Object.keys(p.orbsBought).forEach(key => p.orbsBought[key] = Math.max(0, Math.round(toNumber(saved.orbsBought?.[key], 0) * 1000) / 1000));
     p.zone = zoneRenames[saved.zone] || saved.zone;
     if (!zones[p.zone] || p.level < zones[p.zone].min) p.zone = "beach";
     // Campaign bosses slain. Characters from before they existed count every boss they have outlevelled as slain.
     p.gateBosses = Array.isArray(saved.gateBosses) ? saved.gateBosses.filter(key => gateBosses[key]) : Object.keys(gateBosses).filter(key => p.level >= gateBosses[key].level);
     // First-drop pop-ups already shown. Characters from before they existed count them all as seen.
+    p.ui = saved.ui && typeof saved.ui === "object" && !Array.isArray(saved.ui) ? saved.ui : {};
+    p.hints = saved.hints && typeof saved.hints === "object" && !Array.isArray(saved.hints) ? saved.hints : null; // null: legacyHints on first use
     p.firstDrops = Object.fromEntries(Object.keys(FIRST_DROP_POPUPS).map(key => [key, saved.firstDrops ? Boolean(saved.firstDrops[key]) : true]));
     p.wellUsed = normalizeZoneFlags(saved.wellUsed, p.wellUsed);
     p.transitionRewards = normalizeZoneFlags(saved.transitionRewards, p.transitionRewards);
@@ -376,7 +486,11 @@ function normalizeLoadedState(state) {
     const oldTree = saved.passiveVersion !== PASSIVE_TREE_VERSION;
     p.passiveVersion = PASSIVE_TREE_VERSION;
     p.passives = oldTree ? {} : sanitizePassiveAllocation(saved.passives, p.classKey, passivePointsAt(p.level, savedBonusLevels));
-    p.masteries = oldTree ? {} : sanitizeMasteries(saved.masteries, p.passives, p.classKey);
+    const savedMasteryVersion = Number.isInteger(saved.masteryVersion) ? saved.masteryVersion : 0,
+        swapped = Object.entries(MASTERY_SWAPS).filter(([version]) => +version > savedMasteryVersion).flatMap(([, keys]) => keys),
+        masteries = Object.fromEntries(Object.entries(saved.masteries && typeof saved.masteries === "object" ? saved.masteries : {}).filter(([key]) => !swapped.includes(key)));
+    p.masteryVersion = MASTERY_VERSION;
+    p.masteries = oldTree ? {} : sanitizeMasteries(masteries, p.passives, p.classKey);
     const savedRanks = Object.values(saved.passives || {}).reduce((sum, rank) => sum + (rank === true ? 1 : Math.max(0, Math.floor(toNumber(rank, 0)))), 0),
         keptRanks = getPassivePointsSpent(p.passives);
     if (savedRanks > keptRanks) notes.push(savedRanks && !keptRanks ?
@@ -400,6 +514,7 @@ function normalizeLoadedState(state) {
     // Brilliance Paths (version 3): older constellation saves are refunded in full and pick a Path.
     p.brilliancePath = saved.brillianceVersion === BRILLIANCE_VERSION && brilliancePaths[p.classKey]?.some(path => path.key === saved.brilliancePath) ? saved.brilliancePath : null;
     p.brilliance = sanitizeBrilliance(saved.brilliance, p.classKey, p.brilliancePath, p.labyrinth.bossesDefeated.length, saved.brillianceVersion);
+    p.prestige = sanitizePrestige(saved.prestige, notes);
     const droppedMotes = Object.values(saved.brilliance || {}).reduce((sum, rank) => sum + Math.max(0, Math.floor(toNumber(rank, 0))), 0) - Object.values(p.brilliance).reduce((sum, rank) => sum + rank, 0);
     if (droppedMotes > 0) notes.push(saved.brillianceVersion !== BRILLIANCE_VERSION ? `Brilliance is now a Path tree: all ${droppedMotes} of your Brilliance Mote${droppedMotes === 1 ? " was" : "s were"} refunded. Open the Passive Tree to choose your Path.` : `${droppedMotes} Brilliance Mote${droppedMotes === 1 ? "" : "s"} refunded from nodes that can no longer be reached.`);
     // Runic Supports: older saves start empty, so every slot their Milestones opened offers a choice.
@@ -413,16 +528,19 @@ function normalizeLoadedState(state) {
         notes.push(`Carlisle and Genevieve have left the Labyrinth (Labyrinth Tomes replace Map Juicing): their enchantments are gone and ${juiceRefund.toLocaleString()} gold was refunded.`)
     }
     p.depths = normalizeDepths(saved.depths);
-    p.autoRunMaps = Boolean(saved.autoRunMaps);
+    p.autoRunMaps = Boolean(saved.autoRunMaps) && !p.prestige.regrown; // a regrown Prestige board pauses Auto-Run until the points are spent
+    delete p.prestige.regrown;
     p.tomeAutoFill = Boolean(saved.tomeAutoFill);
     p.aura = Object.hasOwn(auras, saved.aura) ? saved.aura : null;
+    p.aura2 = Object.hasOwn(auras, saved.aura2) && saved.aura2 !== p.aura ? saved.aura2 : null; // Choir-Bound Pendant's socket
     // Killing Blow Summary: the last death until it is dismissed, and where its window sits.
     p.deathRecap = sanitizeDeathRecap(saved.deathRecap);
     if (saved.recapWindow && typeof saved.recapWindow === "object") p.recapWindow = { x: Number.isFinite(saved.recapWindow.x) ? saved.recapWindow.x : null, y: Number.isFinite(saved.recapWindow.y) ? saved.recapWindow.y : null, pinned: saved.recapWindow.pinned === true };
-    p.infiniteKills = Math.max(0, Math.floor(toNumber(saved.infiniteKills, 0)));
+    p.infiniteKills = Math.max(0, Math.round(toNumber(saved.infiniteKills, 0) * 2) / 2); // Mindscape packs count 1.5
     // Per-character counters kept by a unique's key (Laak's Fists: Rare packs slain), shared by every copy of it.
     p.uniqueCounters = Object.fromEntries(Object.entries(saved.uniqueCounters && typeof saved.uniqueCounters === "object" ? saved.uniqueCounters : {}).map(([key, count]) => [key, Math.max(0, Math.floor(toNumber(count, 0)))]));
     p.lifetime = normalizeLifetime(saved.lifetime);
+    p.progressLog = normalizeProgressLog(saved.progressLog); // older saves start an empty log (js/progress-log.js)
     p.expeditionMode = saved.expeditionMode === "labyrinth" ? "labyrinth" : "zones";
     p.townUpgradesHidden = saved.townUpgradesHidden === true;
     // Rajan's stock: kept as saved (repriced if it predates VENDOR_PRICE_VERSION); a stale key just restocks him the next time the Vendor opens.
@@ -430,7 +548,7 @@ function normalizeLoadedState(state) {
         key: Number.isFinite(saved.vendor?.key) ? saved.vendor.key : null,
         stock: (Array.isArray(saved.vendor?.stock) ? saved.vendor.stock : []).map(offer => {
             const item = normalizeItem(offer?.item, p.level), price = toNumber(offer?.price, 0);
-            return { item, price: Math.round(saved.vendor.priceVersion === VENDOR_PRICE_VERSION || !item ? price : vendorRepriced(item, price, saved.vendor.priceVersion || 1, p.level)) }
+            return { item, price: Math.round(saved.vendor.priceVersion === VENDOR_PRICE_VERSION || !item ? price : vendorRepriced(item) ?? price) }
         }).filter(offer => offer.item && offer.price > 0 && !seenIds.has(offer.item.id) && seenIds.add(offer.item.id)),
         priceVersion: VENDOR_PRICE_VERSION
     };
@@ -519,7 +637,7 @@ function writeSave() {
         saveId,
         savedAt: new Date().toISOString(),
         label: `${classTitle()} · Level ${player.level}`,
-        state: { player, enemy, itemId, activeTab, lootQueue }
+        state: (captureUiMemory(), { player, enemy, itemId, activeTab, lootQueue })
     };
     try {
         const [prefix, ...legacy] = savePrefixes();
@@ -627,6 +745,7 @@ function loadGameFromStorage(saveId, mode = gameMode) {
         if (!loopId) loopId = setInterval(heartbeat, 500);
         resumeCompany();
         closeSaveLoadModal();
+        restoreUiMemory();
         showTab(activeTab);
         renderAll();
         updateLootModal();
@@ -711,13 +830,21 @@ function warbandItemCount(text) {
     return record ? ["gear", "maps", "tabs", "mapTabs", "uniques", "removeOnly"].reduce((sum, key) => sum + count(record[key]), 0) : 0
 }
 
-function importBackup(text) {
+async function importBackup(text) {
     let backup;
     try { backup = JSON.parse(text) } catch {}
     if (backup?.kind !== BACKUP_KIND || !backup.entries || typeof backup.entries !== "object") return setBackupStatus("That file isn't a Gravewake backup.", true);
     const entries = Object.entries(backup.entries).filter(([key, value]) => key.startsWith(STORAGE_PREFIX) && typeof value === "string"),
         savedAt = value => { try { return new Date(JSON.parse(value).savedAt).getTime() || 0 } catch { return 0 } },
-        replacedIds = [];
+        replacedIds = [], keepChests = new Set();
+    // A backup's War Chest replaces yours only if you say so (asked before anything is written).
+    for (const [key, value] of entries) {
+        if (!isWarbandKey(key)) continue;
+        let current = null;
+        try { current = localStorage.getItem(key) } catch {}
+        const have = warbandItemCount(current), theirs = warbandItemCount(value);
+        if (current && current !== value && have && !(await confirmPopup({ title: "Replace your War Chest?", text: `Yours holds ${have} item${have === 1 ? "" : "s"}; the backup's holds ${theirs}.`, ok: "Replace", danger: true }))) keepChests.add(key)
+    }
     let added = 0, updated = 0, filtersAdded = 0, warbandRestored = false, refused = 0, deleted;
     try {
         // Deletions from both copies count (latest time per character), before any save is checked against them.
@@ -729,8 +856,7 @@ function importBackup(text) {
             const current = localStorage.getItem(key);
             if (current === value || key === DELETED_SAVES_KEY) return;
             if (isWarbandKey(key)) {
-                const have = warbandItemCount(current);
-                if (current && have && !window.confirm(`Replace your current War Chest (${have} item${have === 1 ? "" : "s"}) with the one in this backup (${warbandItemCount(value)} item${warbandItemCount(value) === 1 ? "" : "s"})?`)) return;
+                if (keepChests.has(key)) return;
                 if (current) localStorage.setItem(`${key}-backup`, current);
                 localStorage.setItem(key, value);
                 warbandRestored = true;
@@ -758,8 +884,8 @@ function importBackup(text) {
             }
             // The Codex: keep everything either copy has discovered.
             if (key === CODEX_KEY) { localStorage.setItem(key, mergeCodex(current, value)); return }
-            // Unique maps completed: keep every map either copy has done.
-            if (key === UNIQUE_MAPS_DONE_KEY) { try { localStorage.setItem(key, JSON.stringify([...new Set([...(JSON.parse(current) || []), ...JSON.parse(value)])])) } catch {} return }
+            // Unique maps completed and Labyrinth bosses beaten (Labyrinth memory): keep everything either copy has done.
+            if (key === UNIQUE_MAPS_DONE_KEY || key === LAB_BOSSES_BEATEN_KEY) { try{ localStorage.setItem(key, JSON.stringify([...new Set([...(JSON.parse(current) || []), ...JSON.parse(value)])])) } catch {} return }
             if (current === null) localStorage.setItem(key, value)
         })
     } catch {

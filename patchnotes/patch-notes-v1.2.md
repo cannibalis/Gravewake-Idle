@@ -1,0 +1,33 @@
+# Gravewake v1.2 notes
+
+Everything since v1.1 Patch 2 (shipped 2026-11-10). Live in v1.2 (2026-11-10).
+
+- The Stash is now the War Chest: one stash shared by every character in a mode, free for everyone (the War Chest button at the top). Your old Hoard moves in automatically the first time each character loads: Uniques go to the new Unique tab and the rest to Tab 1. Anything that doesn't fit waits in a Remove-only tab until you take it out. Your old Warband gear and map tabs become Tab 1 and Maps 1.
+- War Chest tabs look like Path of Exile's. Tab 1 is free, and Tabs 2-5 cost 50,000, 100,000, 250,000 and 500,000 gold. Maps 1 is free, and Maps 2-3 cost 50,000 and 100,000 gold. Bought tabs are shared by all your characters.
+- Map tabs show one tier at a time with I-X tier buttons, plus a Uniques section for Unique maps.
+- New tabs: Uniques (unlimited, sorted by slot with icon buttons), Tomes (by category and tier) and Treasures (by kind). For Tomes and Treasures, click to move all of a kind or Shift-click to move one.
+- A search box looks through the whole War Chest: matches glow, tabs show how many they hold, and picking a result (or pressing Enter) takes you straight to it.
+- War Chest Gold: type how much gold the War Chest should hold and press Set Gold. The difference comes from your character or goes back to it, so any of your characters can take out what another put in.
+- Text and buttons are larger at 1080p and smaller windows. The game now keeps everything close to its 1440p size and fits the layout around it, instead of shrinking the whole screen. 1440p and 4K look the same as before.
+- The title screen no longer shows the three exiles. Instead, monsters from every zone slowly wander along the shore, a few at a time, coming in from one side and walking off the other. They keep wandering, softly blurred, behind every New Game screen.
+- The rune circles on the Inventory paperdoll now sit on the points of the carved hexagram: the Core Rune on the top point, Secondary Runes top left, top right, bottom left and bottom right. The sixth socket (Haureth's Chain of Office) takes the bottom point.
+- Uniques now fit on the Crafting Bench, for Enchant and the new Unique Infusion only (the craftable Labyrinth Depths Uniques still craft like Rares). Unique Infusion has four crafts:
+  - Borrowed Infusion (free): consume a duplicate of the Unique to re-roll its unique effects, favouring high rolls.
+  - Unpredictable Infusion (50 Augmentation + 50 Twisted + 50,000 gold): its random mods become Holy mods, and it corrupts.
+  - Predictable Infusion (50 Havoc + 25 Augmentation + 25,000 gold): re-roll its random mods around a mod tag you choose.
+  - Destructive Refusion (50 Twisted + 50,000 gold): turns it into a random different Unique of the same slot, and it corrupts. A Legendary Unique of that slot turns up 1 in 2,000 Refusions.
+- Rune rerolls: an open rune slot's offer can now be rerolled for gold, 2,500 for the first reroll, then 5,000, then 10,000 (Reroll button under the offer, click twice to confirm). After three rerolls that slot has none left: choose a rune, and respeccing it later gives the slot its three rerolls back. Changing skill also resets the Core slot's rerolls.
+- Every Unique map now has its own Battleground backdrop: a beached treasure galleon in Tarnan's Folly, the Eldersquid's watching eye in Dweller's Depths, a ruined sunset temple in Forgotten Paradise, a bone aerie on the mesas in Peregrine's Landing, a drowned survey camp in Cartographer's Bog, a slit-eyed blood moon over Azini's Nightmare, a Havoc vortex tearing open the sky in Chaotic Maelstrom, a fanged lair in Apex Predator Hideout, a city hanging in pieces in Delirious Ruins, and a crowned mausoleum in black water in Flooded Royal Cemetery.
+- Labyrinth Depths now counts toward your Infinite Tier rank: every pack slain on a Depths path counts as one pack, the same as in an Infinite map (500 packs per rank). As in maps, bosses don't count.
+- The Passive Tree is no longer stretched sideways: the web keeps its true round shape, its nodes sit a little further apart, and it opens closer in on the Heart, so you pan and zoom to explore it (or zoom all the way out to see the whole web).
+- Brilliance end-node names sit a little lower, so they no longer clip the bottom of their diamond.
+- Loot toasts (item, map, currency, Treasure and Tome drops) no longer pop up while the Inventory is open, so they don't cover its buttons, and any showing are cleared when you open it. System toasts on the left still show.
+- The Mote Guide (the ? on your Currency Hoard) now opens during combat too, just like Tutorials and the Codex, and its window uses the same warm stone-black colour as the other windows.
+- New Treasures, found only inside maps: Delver's Hoards, which hold Labyrinth Tomes. Right-click one to open it. A Spoiled Delver's Hoard (about as common as a Relic Box) grants 2 random Tomes, mostly Tattered. An Intact Delver's Hoard (half as common) grants 4, often Prime. An Immaculate Delver's Hoard (a quarter as common) grants 8 Prime or Exquisite Tomes, never Tattered.
+- Tutorials are much shorter and easier to read, and most of the grey hint lines under window titles are gone. The Mote Guide, welcome message, Crafting Bench, Company and Labyrinth Depths texts were trimmed too.
+- The headstones on Choose Your Hero and the Town hero card, and every stone button, now use a rougher old-fieldstone texture with faint cracks and lichen, instead of the dotted grain.
+- The Load Game window now uses the same warm stone-black colours as the other windows. If you have characters in two or more Modes, a drop down lets you view one Mode at a time or All Modes; it opens on the Mode of the character you last played.
+- The Loot drop down in the Inventory now matches the rest of the game: a stone button that opens a grey, see-through list, so it reads apart from Custom Filter Settings. The text on stone buttons is also a touch darker, so it's easier to read, and Custom Filter Settings is now a gold button.
+- The game is now version 1.2 (shown on the title screen and in About). Your v1.1 characters, War Chest, Company, Codex and loot filters all carry over as they are.
+- A small headstone with a waking eye cut through it now sits beside the Gravewake title, on the title screen and at the top of the game.
+- In Town, the Blacksmith, Herb Garden and Cult upgrades now stand in a column over the left edge of the Expedition Map, rising from your Tarefall gold (Cult lowest, Blacksmith on top), and Vendor, Mote Merchant and Crafting Bench sit centred under the map.

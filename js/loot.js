@@ -84,7 +84,8 @@ function passesCustomFilter(item, filter) {
     const base = filter.bases[item.type];
     if (base && !base.pickup) return false;
     if (base && (item.itemLevel || 1) <= base.minIlvl) return false;
-    return !filter.upgradesOnly || isDefiniteUpgrade(item)
+    // Upgrades only: an unidentified Rare can't be judged until it's identified, so it's kept as a maybe.
+    return !filter.upgradesOnly || (item.rarity === "Rare" && Boolean(item.unidentified)) || isDefiniteUpgrade(item)
 }
 
 function passesLootFilter(item) {
@@ -103,7 +104,7 @@ function passesMapFilter(item) {
     return !filter.enabled || item.bossKey || Boolean(item.uniqueMapKey) || filter.mapTiers[item.mapTier] !== false
 }
 
-// The "See Popup" rule a picked-up item matches, if any.
+// The "Announce" rule a picked-up item matches, if any: it lands as a grand drop (GRAND_DROPS.filter, js/combat.js).
 function lootFilterAlert(item) {
     const filter = getLootFilter();
     if (!filter.enabled) return "";
@@ -142,10 +143,10 @@ function receiveItem(item, force = false) {
         return false
     }
     player.inventory.push(item);
-    bgDrop({ item });
+    const drop = { item, alert: force ? "" : lootFilterAlert(item) }, grand = grandDropKind(drop);
+    bgDrop(drop);
     track("itemsLooted");
-    const alert = force ? "" : lootFilterAlert(item);
-    if (alert) showToast(`<span class="toast-label">Loot Filter · ${escapeHtml(alert)}</span><b>${escapeHtml(item.name)}</b>`, item.rarity.toLowerCase(), true);
+    if (grand) showGrandDrop(grand, item.name, drop);
     else if (item.rarity === "Rare") showToast(`<span class="toast-label">Rare Item Drop</span><b>${escapeHtml(item.name)}</b>`, "rare", true);
     else if (item.rarity === "Unique") showToast(`<span class="toast-label">${isLegendary(item) ? "Legendary" : "Unique"} Found!</span><b>${escapeHtml(item.name)}</b>`, "unique", true);
     if (item.rarity === "Unique") track("uniquesFound");
@@ -153,6 +154,14 @@ function receiveItem(item, force = false) {
     if (item.rarity === "Unique") noteFirstDrop("unique");
     barkOnFind(item);
     return true
+}
+
+// A drop handed over like a reward (a boss's Rares): it must pass the loot filter (else the Shack, if set),
+// but once kept it waits in the Keep or Discard window on a full bag instead of being lost.
+function receiveFilteredReward(item) {
+    if (passesLootFilter(item)) return receiveItem(item, true);
+    if (getLootFilter().toShack) sendToShack(item);
+    return false
 }
 
 // ----- Item identification -----
@@ -253,7 +262,7 @@ function applyUniqueMapLoot(item) {
         divineChance = uniqueMapEffect("divineChance");
     if (minTier && item.rarity === "Rare") item.mods.forEach(mod => {
         if (tierOrder.indexOf(mod.tier) < tierOrder.indexOf(minTier)) setModTier(mod, minTier);
-        if (Math.random() < divineChance) setModTier(mod, "Divine")
+        if (Math.random() < divineChance * tierRaiseChance(mod, "Divine")) setModTier(mod, "Divine")
     });
     if (!uniqueMapEffect("corruptedExalted")) return;
     if (item.rarity === "Rare") {
@@ -267,7 +276,7 @@ function upgradeMapRare(item, run, rarity) {
     if (!run || item.rarity !== "Rare") return;
     if (run.tier >= MAX_MAP_TIER && item.mods.length < maxMods(item) && Math.random() < .10) item.mods.push(...rollAffixes(item, 1, item.itemLevel, { chase: false, tierFor: unidentifiedTier }));
     const bump = Math.min(.25, rarity * .05); // 200% Rarity = 10% per mod, capped at 25%
-    item.mods.forEach(mod => { if (Math.random() < bump && canRaiseTierOn(mod, item)) setModTier(mod, tierOrder[tierOrder.indexOf(mod.tier) + 1]) })
+    item.mods.forEach(mod => { const next = tierOrder[tierOrder.indexOf(mod.tier) + 1]; if (canRaiseTierOn(mod, item) && Math.random() < bump * tierRaiseChance(mod, next)) setModTier(mod, next) })
 }
 
 // What every kill does for you, rewards aside (also used by the Training Grounds): spread ailments, Dran's Heartstone,
@@ -280,10 +289,19 @@ function applyKillEffects(defeated) {
     player.hp = Math.min(getLifeCap(), player.hp + getMaxHp() * getLifeOnKill());
     const manaOnKill = getPassiveStats().manaOnKillPct + getGearStats().manaOnKill + uniqueStat("manaOnKill");
     if (manaOnKill > 0) player.mana = Math.min(getMaxMana(), player.mana + getMaxMana() * manaOnKill);
-    if (uniqueStat("esOnKill")) player.es = Math.min(getMaxEs(), player.es + getMaxEs() * uniqueStat("esOnKill"));
+    // Uniques and the skill itself (Essence Drain) can restore Energy Shield on kill.
+    const esOnKill = uniqueStat("esOnKill") + getPassiveStats().esOnKillPct + (getSkillStats(player.skill)?.esOnKill || 0);
+    if (esOnKill > 0) player.es = Math.min(getMaxEs(), player.es + getMaxEs() * esOnKill);
     runeKillEffects(defeated);
     if (uniqueStat("adrenaline")) addBuff("adrenaline", 5);
     if (uniqueStat("frenzyOnKill")) gainFrenzyCharge();
+    // Khaulia War-Sash: a stack of Attack Speed per kill. Bilge-Plate Hauberk: an Endurance Charge per Rare.
+    if (uniqueStat("killSpeedStacks")) {
+        addBuff("warSash", WAR_SASH_SECONDS, true);
+        const stacks = player.buffs.filter(buff => buff.key === "warSash");
+        if (stacks.length > WAR_SASH_STACKS) player.buffs.splice(player.buffs.indexOf(stacks.reduce((low, buff) => buff.remaining < low.remaining ? buff : low)), 1)
+    }
+    if (uniqueStat("rareKillEndurance") && defeated.rarity === "Rare") gainEnduranceCharge();
     if (uniqueStat("powerOnKill")) gainPowerCharge();
     if (uniqueStat("shockedKillLightning") && defeated.status?.shock?.remaining > 0) gainCharge("shockedKills", SHOCKED_KILL_MAX, SHOCKED_KILL_SECONDS);
     if (uniqueStat("knell")) gainCharge("knell", KNELL_MAX, KNELL_DURATION);
@@ -293,11 +311,14 @@ function applyKillEffects(defeated) {
     }
 }
 // Gear chance per Normal pack (Magic x1.5, Rare x3). Item Quantity and find bonuses never add gear.
-// Maps slide from 20% at Tier 1 to 12% at Tier 10, flat after (Infinite maps are Tier 10).
+// Maps slide from 20% at Tier 1 to 12% at Tier 10, flat after (Infinite maps are Tier 10), times MAP_GEAR_SCALE.
+// The Labyrinth Depths drop no gear (defeatEnemy).
 const ZONE_GEAR_CHANCE = { beach: .06, caves: .04, marsh: .04, keep: .07, wastes: .12 };
 // Extra Mote chance per zone: a bit more early, fading out by Zone 5 (maps use the Zone 5 rates).
 const ZONE_MOTE_MORE = { beach: 1.5, caves: 1.35, marsh: 1.2, keep: 1.1, wastes: 1 };
-function gearChance(run) { return run ? Math.max(.12, .20 - .009 * (run.tier - 1)) : ZONE_GEAR_CHANCE[player.zone] }
+// Inside maps Augmentation Motes drop at this share, so they stay rarer than Havoc Motes there.
+const MAP_AUG_SHARE = .2;
+function gearChance(run) { return run ? MAP_GEAR_SCALE * Math.max(.12, .20 - .009 * (run.tier - 1)) * (run.mindscape ? MINDSCAPE_GEAR_MORE : 1) : ZONE_GEAR_CHANCE[player.zone] }
 function defeatEnemy() {
     // A Depths boss can refuse to die: a phase gate holds it at its threshold, or Laak rises once.
     if (enemy?.depthsBoss && depthsBossEndures()) return;
@@ -315,12 +336,13 @@ function defeatEnemy() {
         reward = monsterRarityRewards[defeated.gate ? "Rare" : defeated.rarity] || monsterRarityRewards.Normal,
         currencyScale = (run ? (1 + runQuantity(run) / 100) * MAP_CURRENCY_MORE * (1 + MAP_TIER_YIELD * run.tier) : 1) * reward.loot,
         rarity = (run ? runRarity(run) / 100 : 0) + uniqueStat("itemRarity") + runeStat("itemRarity") + gear.itemRarity + reward.rarity + (run?.depths ? uniqueStat("depthsPathRarity") : 0),
-        gold = Math.floor(roll(zone.goldMin, zone.goldMax) * GOLD_GAIN_RATE * (1 + passives.gold + uniqueStat("goldFind") + runeStat("goldFind") + gear.goldFind) * reward.loot * (run ? (1 + .10 * run.tier) * MAP_CURRENCY_MORE : 1));
+        gold = Math.floor(roll(zone.goldMin, zone.goldMax) * GOLD_GAIN_RATE * (1 + passives.gold + uniqueStat("goldFind") + runeStat("goldFind") + gear.goldFind) * reward.loot * (run ? (1 + .10 * run.tier) * MAP_CURRENCY_MORE : 1) * prestigeGoldMore(defeated));
     player.gold += gold;
     bgKill(defeated, gold);
     track("goldEarned", gold);
     track("kills");
     codexKill(defeated);
+    prestigeOnKill(defeated);
     if (defeated.rarity === "Magic") track("magicKills");
     if (defeated.rarity === "Rare") {
         track("rareKills");
@@ -344,10 +366,11 @@ function defeatEnemy() {
         itemLevel = run ? mapItemLevel(run.tier) : defeated.level,
         accessories = uniqueMapEffect("rareAccessories") || tomeEffect("rareAccessories");
     for (let i = rollDropCount(itemChance); i > 0; i--) {
-        const item = Math.random() < uniqueChance ? makeUnique(itemLevel, Boolean(run), { slots: accessories ? ACCESSORY_SLOTS : null, tierFor: unidentifiedTier }) :
+        const item = Math.random() < uniqueChance ? makeUnique(itemLevel, Boolean(run), { slots: accessories ? ACCESSORY_SLOTS : null, tierFor: unidentifiedTier, weight: mindscapeUniqueWeight(run) }) :
             makeItem(randomGearSlot(accessories ? ACCESSORY_SLOTS : GEAR_SLOTS), accessories || uniqueMapEffect("corruptedExalted") || tomeEffect("allRareGear") ? "Rare" : rollLootRarity(itemLevel, rarity, !run), itemLevel, null, uniqueMapEffect("chaseWeight") || 1, unidentifiedTier);
         applyUniqueMapLoot(item); 
 		        upgradeMapRare(item, run, rarity);
+        if (run?.mindscape) atanTouch(item, mindscapeAtanChance(run));
         if (item.rarity === "Rare" && tomeEffect("twistRares")) twistOutcome(item);
         if (uniqueMapEffect("itemsToGold")) {
             const value = sellValue(item);
@@ -361,10 +384,12 @@ function defeatEnemy() {
     const currencyQuantity = depthsLootScale(run) * currencyScale * (1 + findBonus + gear.currencyFind) * (uniqueMapEffect("currencyFind") || 1) * tormentScale(TORMENT_DROPS) * (ZONE_MOTE_MORE[player.zone] || 1);
         lowCurrency = currencyQuantity * (1 + uniqueStat("lowCurrencyFind")) * (run && !run.depths ? MAP_LOW_MOTE_SHARE : 1),
         highMotes = 1 + (tomeEffect("highMotes") || 0),
-        orbRarity = { exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: 1 + rarity / 2 };
+        // Augmentation, Twisted and Void Motes drop at MAP_HIGH_MOTE_SCALE inside maps (not the Depths).
+        mapHighMote = type => run && !run.depths && ["exalted", "twisting", "annulment"].includes(type) ? MAP_HIGH_MOTE_SCALE : 1,
+        orbRarity ={ exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: 1 + rarity / 2 };
     const dropOrbs = (type, chance) => { for (let i = rollDropCount(chance) * (type === "chaos" && uniqueMapEffect("doubleChaos") ? 2 : 1); i > 0; i--) dropRunMote(type) };
     ["transmute", "alteration", "binding", "chaos", "scouring"].forEach(type => dropOrbs(type, currencyDropRates[type][player.zone] * lowCurrency));
-    ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"].forEach(type => dropOrbs(type, currencyDropRates[type][player.zone] * currencyQuantity * orbRarity[type] * (type === "mirror" ? 1 : highMotes)));
+    ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"].forEach(type => dropOrbs(type, currencyDropRates[type][player.zone] * currencyQuantity * orbRarity[type] * (type === "mirror" ? 1 : highMotes) * (type === "exalted" && run && !run.depths ? MAP_AUG_SHARE : 1) * mapHighMote(type)));
     // Treasures use the item drop rules: Item Quantity and find bonuses, plus Item Rarity (half of it for the rarest).
     const treasureQuantity = (run?.depths ? 0 : 1) * currencyScale * (1 + findBonus) * tormentScale(TORMENT_DROPS) * TREASURE_ZONE_SCALE[player.zone] * (1 + (tomeEffect("treasureFind") || 0));
     Object.entries(treasureDefs).forEach(([key, def]) => { if (def.zones && !def.zones.includes(player.zone) || def.maps && !run) return; for (let i = rollDropCount(def.rate * treasureQuantity * (1 + rarity * (def.rarity ?? 1))); i > 0; i--) dropTreasure(key) });
@@ -375,7 +400,7 @@ function defeatEnemy() {
     enemy = createEnemy()
 }
 
-// Opens one Treasure: gold, a stack of one random Mote (never Reflected), or a unique of its tiers.
+// Opens one Treasure: gold, a stack of one random Mote (never Reflected), or a unique of its tiers (legendaryChance: now and then a Legendary instead).
 // Uniques come from every class's pool, slightly favour jewellery and Heirlooms (TREASURE_FAVOURED_UNIQUE_WEIGHT),
 // and are handed over identified, at your level; they need a free pack slot.
 function openTreasure(key, quiet = false) {
@@ -400,7 +425,7 @@ function openTreasure(key, quiet = false) {
         for (let i = 0; i < count; i++) gainTome(categories[roll(0, categories.length - 1)] + (Math.random() < exquisite ? 2 : Math.random() < prime ? 1 : 0))
     } else {
         const [minTier, maxTier] = def.uniqueTiers,
-            item = makeUnique(player.level, Boolean(def.tierWeights), { legendary: false, minTier, maxTier, weight: def.tierWeights ? tier => def.tierWeights[tier] || 0 : undefined,
+            item = makeUnique(player.level, Boolean(def.tierWeights), { legendary: def.legendaryChance || false, minTier, maxTier, weight: def.tierWeights ? tier => def.tierWeights[tier] || 0 : undefined,
                 anyClass: true, slotWeight: slot => [...ACCESSORY_SLOTS, "heirloom"].includes(slot) ? TREASURE_FAVOURED_UNIQUE_WEIGHT : 1 });
         if (!quiet) notice(`You open the ${def.name}.`);
         receiveItem(item, true)
@@ -426,10 +451,26 @@ function openAllTreasures(key) {
 // Speed Up toggle: a fixed 500ms heartbeat banks game time and runs at most one tick per beat,
 // so toggling never restarts the timer, drops a tick, or bursts several at once.
 let gameSpeed = 1, tickClock = 0;
+// Playtime counts every second the character is open, in Town or AFK too. Each beat adds the real time since the
+// last one, at most 5s, so a sleeping PC or a long gap between sessions adds nothing.
+let lastPlayBeat = 0;
+// Esc pauses combat (setCombatPaused): its ticks stop, while the Company, autosave and playtime keep going.
+let combatPaused = false;
+function setCombatPaused(on) {
+    combatPaused = Boolean(on);
+    el("bgStage")?.classList.toggle("paused", combatPaused);
+    el("returnTownButton")?.closest(".combat-controls")?.classList.toggle("paused", combatPaused)
+}
 function heartbeat() {
+    const now = Date.now();
+    if (player) player.lifetime.playSeconds += lastPlayBeat ? Math.min(5, Math.max(0, (now - lastPlayBeat) / 1000)) : 0;
+    lastPlayBeat = now;
     if (Date.now() - lastSaveAt >= AUTOSAVE_IDLE_MS) requestAutosave();
     companyHeartbeat();
     codexHeartbeat();
+    decayOrbPrices();
+    if (combatPaused && !player?.combatActive) setCombatPaused(false); // left combat some other way (death, a lost map)
+    if (combatPaused) return;
     tickClock += 500 * gameSpeed;
     if (tickClock < 1000) return;
     tickClock -= 1000;
@@ -462,12 +503,13 @@ function gameTick() {
     track("combatSeconds");
     if (player.mapRun) player.mapRun.seconds = (player.mapRun.seconds || 0) + 1;
     if (enemy?.depthsBoss) depthsBossTick();
+    if (enemy?.labTrial) labBossTick();
     if (enemy?.gate) gateBossTurn(false);
     tickBuffs();
     keepPathCharges();
     player.hp = Math.min(getLifeCap(), player.hp + getLifeRegen());
     tickRecoup();
-    if (tickHeartstone()) return renderAll();
+    if (tickHeartstone() || tickUnflinching()) return renderAll();
     tickLeech();
     player.mana = Math.min(getMaxMana(), player.mana + getManaRegen());
     const maxEs = getMaxEs();
@@ -481,7 +523,7 @@ function gameTick() {
         // Monsters regenerate only after MONSTER_REGEN_DELAY seconds without taking damage.
         enemy.fightSeconds = (enemy.fightSeconds || 0) + 1;
         const resting = enemy.fightSeconds - (enemy.lastHitAt ?? -Infinity) >= MONSTER_REGEN_DELAY,
-            regen = (enemyHasMod("regenerating") ? .03 : 0) + mapModTotal("monsterRegen") / 100;
+            regen = (enemyHasMod("regenerating") ? .03 : 0) + mapModTotal("monsterRegen") / 100 + (enemy.boss ? 0 : mapModTotal("packRegen") / 100);
         if (resting && regen) enemy.hp = Math.min(enemy.maxHp, Math.round(enemy.hp + enemy.maxHp * regen));
         // Safety net for idle play: a fight that drags on forever ends with the monster retreating.
         if (!enemy.boss && enemy.fightSeconds >= STALEMATE_SECONDS) {
@@ -544,6 +586,7 @@ function selectZone(key) {
         return
     }
     player.zone = key;
+    dropStolenMods();
     enemy = null;
     renderAll()
 }
@@ -633,7 +676,8 @@ function attributeRequirement(item) {
 const meetsAttributeRequirement = item => (attributeRequirement(item) || []).every(req => getAttribute(req.stat) >= req.value);
 const attributeRequirementText = item => (attributeRequirement(item) || []).map(req => `${req.value} ${ATTRIBUTE_LABELS[req.stat]}`).join(", ");
 
-function canGoInOffhand(item) { return item.slot === "offhand" || (item.slot === "weapon" && (item.hands === 1 || hasHeaveTheEarth()) && isDualWieldUnlocked()) }
+// Mainhand-only Uniques (The Unbent Oath, The Long Swing, The Founding Stone) never go in the off-hand.
+function canGoInOffhand(item) { return item.slot === "offhand" || (item.slot === "weapon" && (item.hands === 1 || hasHeaveTheEarth()) && isDualWieldUnlocked() && !(item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.mainhandOnly)) }
 
 // A taken-off item goes to the end of the pack (the first empty cell), so the grid never reshuffles.
 function unequipSlot(slot, reason) {
@@ -682,7 +726,7 @@ function equipItem(id, targetSlot = null) {
         HEIRLOOM_SLOTS.find(slot => chaseHeirloomWorn(item, slot === "heirloom" ? "heirloom2" : "heirloom")) || HEIRLOOM_SLOTS.find(slot => heirloomSlotOpen(slot) && player.equipped[slot] === null) || "heirloom";
     const slot = item.slot === "weapon" ? (targetSlot === "offhand" ? "offhand" : "weapon") : item.slot === "ring" ? ringSlot() : item.slot === "heirloom" ? heirloomSlot() : item.slot;
     if (chaseHeirloomWorn(item, slot)) {
-        notice(`You're already wearing ${item.name}. Chase Heirlooms are Unique-Equipped.`);
+        notice(`You're already wearing ${item.name}. It is Unique-Equipped.`);
         renderAll();
         return
     }
@@ -766,7 +810,7 @@ function canModify(item) { return Boolean(item) && !item.corrupted && !item.mirr
 // Fractured mods (Crafting Bench) are locked: no currency or bench action changes or removes them.
 const unfracturedMods = item => item.mods.filter(mod => !mod.fractured);
 // Fractured mods and the prefix or suffix a Special Craft locks: re-rolls and removals leave these alone.
-const isLockedMod = (mod, item) => mod.fractured || (!mod.special && item.mods.some(craft => craft.special && craft.lock === mod.key)),
+const isLockedMod = (mod, item) => mod.fractured || (!mod.special && item.mods.some(craft => craft.special && SPECIAL_CRAFTS[craft.key]?.locks && SPECIAL_CRAFTS[craft.key].locks === modSide(mod))),
     lockedMods = item => item.mods.filter(mod => isLockedMod(mod, item)),
     changeableMods = item => item.mods.filter(mod => !isLockedMod(mod, item));
 
@@ -902,16 +946,15 @@ const affixHasRange = mod => { const range = affixTierRanges(mod.key, mod.level,
 function isDivinableMod(mod) {
     if (mod.fractured) return false;
     if (mapModDefs[mod.key]) return Number.isFinite(mod.roll);
-    if (isChaseMod(mod)) { const range = chaseTierRange(mod.key, mod.tier); return Boolean(range) && range.min !== range.max }
+    if (isChaseMod(mod)) { const range = chaseTierRange(mod.key, mod.tier); return Boolean(range) && (range.min !== range.max || range.min2 !== range.max2) }
     if (Array.isArray(mod.range)) return mod.range[0] !== mod.range[1];
     return Boolean(affixDefs[mod.key]) && Number.isFinite(mod.quality) && Number.isFinite(mod.level) && affixHasRange(mod)
 }
 
 function rerollModValue(mod) {
     if (isChaseMod(mod)) {
-        const { min, max } = chaseTierRange(mod.key, mod.tier);
         mod.roll = Math.random();
-        mod.value = Math.round(min + mod.roll * (max - min));
+        setChaseValues(mod);
         return
     }
     if (mapModDefs[mod.key]) {
@@ -957,9 +1000,10 @@ function divineItem(id) {
     renderAll()
 }
 
-// Reflected Mote (Path of Exile rules): makes a mirrored copy of any non-Unique, non-corrupted,
-// non-mirrored item (equipment now, maps later). The original is untouched; the copy is identical
-// but flagged `mirrored`, which blocks every kind of crafting on it (see canModify).
+// Mirrored copies (retired 2026-11-23, kept for a possible return, e.g. mirrored maps): mirrorItem makes a mirrored copy of
+// any non-Unique, non-corrupted, non-mirrored item. The original is untouched; the copy is identical but flagged
+// `mirrored`, which blocks every kind of crafting on it (see canModify). Nothing calls it now: the Reflected Mote
+// uses reflectItem below. Mirrored items already in saves keep working as before.
 function canMirror(item) { return canModify(item) && item.rarity !== "Unique" }
 
 function mirrorItem(id) {
@@ -982,6 +1026,31 @@ function mirrorItem(id) {
     renderAll()
 }
 
+// Atan's Mote (2026-11-23, key "mirror"), the rarest Mote: gives one uncorrupted, non-mirrored piece of gear (never a map,
+// nor an Heirloom, which the bench can't take) Atan's Slot for good (item.atan; see modsWithAtan in items.js). It opens
+// empty, as a prefix; the bench's Atan's Slot actions (town.js) set its side and fill it. Once per item.
+function reflectReason(item) {
+    if (!canModify(item)) return "Can't be modified";
+    if (isMapItem(item)) return "Only on gear";
+    if (item.slot === "heirloom") return "Heirlooms can't hold Atan's Slot";
+    if (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.noAtan) return "Can't hold Atan's Slot";
+    return item.atan ? "Already holds Atan's Slot" : ""
+}
+
+function reflectItem(id) {
+    const item = getItem(id);
+    if (!item || reflectReason(item)) return;
+    if (player.currencies.mirror < 1) {
+        notice(`You need ${withArticle(currencyNames.mirror)}.`);
+        renderAll();
+        return
+    }
+    spendCurrency("mirror");
+    item.atan = { side: "prefix", mod: null, origin: null };
+    notice(`${item.name} gains Atan's Slot. Craft or roll it at the Crafting Bench.`);
+    renderAll()
+}
+
 // Twisted Mote (like Path of Exile's Vaal Orb, without the outcomes that ruin an item): on any uncorrupted
 // equipment or map, one of three things happens at random, then the item is corrupted for good:
 //   - up to half its mods (at least one) are re-rolled: 1–2 on gear, 1–3 on maps; fractured mods stay,
@@ -998,13 +1067,13 @@ function rerollTwistedMods(item) {
     item.mods = item.mods.filter(mod => !picked.includes(mod));
     if (item.rarity === "Unique" && !isMapItem(item)) {
         const pool = uniqueModPool(uniqueDefs[item.uniqueKey]).filter(key => !item.mods.some(mod => mod.key === key));
-        item.mods.push(...shuffle(pool).slice(0, picked.length).map(stat => scaledAffix(stat, item.itemLevel)))
+        item.mods.push(...uniqueModPicks(item, pool, picked.length, item.itemLevel))
     } else item.mods.push(...rollAffixes(item, picked.length, itemModLevel(item)));
     return picked.length
 }
 
 function addTwistedMapMod(item) {
-    const keys = Object.keys(mapModDefs).filter(key => !item.mods.some(mod => mod.key === key));
+    const keys = mapModPool(item).filter(key => !item.mods.some(mod => mod.key === key));
     if (!keys.length) return null;
     const mod = makeMapMod(keys[roll(0, keys.length - 1)], item.mapTier);
     item.mods.push(mod);
@@ -1024,7 +1093,7 @@ function twistingItem(id) {
     spendCurrency("twisting");
     const result = twistOutcome(item);
     invalidateStats();
-    notice(`The Twisted Mote corrupts ${item.name}: ${result}.`);
+    notice(`The Twisted Mote twists ${item.name}: ${result}.`);
     normalizeVitals();
     renderAll()
 }
@@ -1054,12 +1123,13 @@ const canTierOrb = item => canModify(item) && !isMapItem(item) && (item.rarity =
 const canAnnul = item => canTierOrb(item) && changeableMods(item).length > 0;
 // Raisable mods: not fractured, not chase, below Divine, and the next tier fits the item level (ITEM_TIER_FLOORS).
 // The Transcendent Mote can lift them to Divine.
-const tierOrbRaisableMods = item => unfracturedMods(item).filter(mod => !isChaseMod(mod) && tierOrder.includes(mod.tier) && canRaiseTierOn(mod, item));
+// Crafted mods are left alone, so the bench's crafted mod can't be lifted to Holy.
+const tierOrbRaisableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.includes(mod.tier) && canRaiseTierOn(mod, item));
 // The Ascendant Mote stops at Exalted; only drops and the Transcendent Mote reach Divine.
 const sacredRaisableMods = item => tierOrbRaisableMods(item).filter(mod => tierOrder.indexOf(mod.tier) < ASCEND_TOP_TIER);
 const canSacred = item => canTierOrb(item) && sacredRaisableMods(item).length > 0;
 // Dominance raises one mod a tier and lowers a different one (like an Orb of Conflict); nothing is destroyed.
-const tierOrbLowerableMods = item => unfracturedMods(item).filter(mod => !isChaseMod(mod) && tierOrder.includes(mod.tier) && mod.tier !== tierOrder[0]);
+const tierOrbLowerableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.includes(mod.tier) && mod.tier !== tierOrder[0]);
 const dominanceRaisers = item => { const lowerable = tierOrbLowerableMods(item); return tierOrbRaisableMods(item).filter(mod => lowerable.some(other => other !== mod)) };
 const canDominate = item => canTierOrb(item) && dominanceRaisers(item).length > 0;
 

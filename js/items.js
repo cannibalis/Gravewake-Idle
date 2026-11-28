@@ -24,8 +24,8 @@ const tierOrder = ["Lesser", "Greater", "Exalted", "Divine"];
 // Player-facing tier names (saves and code keep the internal ones above).
 const tierLabels = { Exalted: "Augmented", Divine: "Holy" },
     tierName = tier => tierLabels[tier] || tier;
-// The bench's Ascend Tiers and the Ascendant Mote stop at Exalted: they never make a mod Divine.
-// Map and chase mods have no Divine tier.
+// The Ascendant Mote stops at Exalted: it never makes a mod Divine.
+// Map mods have no Divine tier.
 const ASCEND_TOP_TIER = tierOrder.indexOf("Exalted");
 
 // Rollable affixes. Every tier has its own roll range, and the ranges never overlap (see affixTierRanges).
@@ -50,13 +50,13 @@ const ASCEND_TOP_TIER = tierOrder.indexOf("Exalted");
 // Chase, Twisted chase and enchantment mods carry tags the same way.
 const MOD_TAGS = { life: "Life", physical: "Physical", fire: "Fire", cold: "Cold", lightning: "Lightning", chaos: "Chaos", speed: "Speed", attack: "Attack", caster: "Caster", critical: "Critical", defence: "Defence", resistance: "Resistance", attribute: "Attribute" };
 // Special Crafts (the Crafting Bench's meta-crafts): crafted mods (`special: true`, tier "Special") with no stats,
-// which take a slot on their side like any mod. A lock keeps one chosen prefix or suffix (`mod.lock` = its key)
+// which take a slot on their side like any mod. A lock keeps every prefix (or every suffix) on the item
 // through re-rolls and removals; a ban (`mod.tag`) stops mods with that tag rolling. Havoc Motes and Targeted
 // Re-rolls roll the Special Craft itself away along with the rest. extraCraft doesn't count as the item's crafted mod.
 // The category opens with the Tier 1 Labyrinth boss; each craft also needs its unique map (`unlock`) completed.
 const SPECIAL_CRAFTS = {
-    lockPrefix: { name: "Prefix Cannot Be Changed", side: "suffix", locks: "prefix", unlock: "azinisNightmare", cost: { gold: 20000, divine: 8 }, text: mod => `${filterModLabel(mod.lock)} prefix cannot be changed` },
-    lockSuffix: { name: "Suffix Cannot Be Changed", side: "prefix", locks: "suffix", unlock: "floodedRoyalCemetery", cost: { gold: 20000, divine: 8 }, text: mod => `${filterModLabel(mod.lock)} suffix cannot be changed` },
+    lockPrefix: { name: "Prefixes Cannot Be Changed", side: "suffix", locks: "prefix", unlock: "azinisNightmare", cost: { gold: 20000, divine: 8 }, text: () => "Prefixes cannot be changed" },
+    lockSuffix: { name: "Suffixes Cannot Be Changed", side: "prefix", locks: "suffix", unlock: "floodedRoyalCemetery", cost: { gold: 20000, divine: 8 }, text: () => "Suffixes cannot be changed" },
     banTag: { name: "Cannot Roll [Tag] Mods", side: "suffix", unlock: "peregrinesLanding", cost: { gold: 5000, divine: 2 }, text: mod => `Cannot roll ${MOD_TAGS[mod.tag] || mod.tag} mods` },
     extraCraft: { name: "Can Have Up To 1 Extra Crafted Modifier", side: "suffix", unlock: "deliriousRuins", cost: { gold: 10000, divine: 6 }, text: () => "Can have up to 1 extra Crafted Modifier" }
 };
@@ -76,7 +76,7 @@ const affixDefs = {
     coldRes: { tags: ["cold", "resistance"], side: "suffix", min: 6, max: 12, kind: "flat" },
     lightningRes: { tags: ["lightning", "resistance"], side: "suffix", min: 6, max: 12, kind: "flat" },
     chaosRes: { tags: ["chaos", "resistance"], side: "suffix", min: 4, max: 9, kind: "flat" },
-    elementalRes: { tags: ["fire", "cold", "lightning", "resistance"], side: "suffix", min: 3, max: 6, kind: "flat" },
+    elementalRes: { tags: ["fire", "cold", "lightning", "resistance"], side: "suffix", min: 3, max: 6, kind: "flat", on: "resAll" }, // rings, amulets and shields
     life: { tags: ["life", "defence"], side: "prefix", min: 8, max: 16, kind: "flat", growth: 3.5 },
     str: { tags: ["attribute"], side: "suffix", min: 2, max: 5, kind: "flat" },
     dex: { tags: ["attribute"], side: "suffix", min: 2, max: 5, kind: "flat" },
@@ -97,6 +97,11 @@ const affixDefs = {
     energyShield: { tags: ["defence"], side: "prefix", min: 6, max: 14, kind: "flat", growth: 3, on: "es" },
     evasion: { tags: ["defence"], side: "prefix", min: 10, max: 25, kind: "flat", growth: 4, on: "evasion" },
     physReduction: { tags: ["physical", "defence"], side: "suffix", min: 6, max: 12, kind: "percent", on: "heavyArmour" }, // raises the Physical reduction Armour gives
+    // Utility prefixes on Equipment (`on: "defence"`), so Life / Energy Shield + % local defence isn't automatic.
+    // Each adds to an existing stat (`stat`, like jewel mods).
+    eqLifeOnKill: { tags: ["life"], side: "prefix", min: 1, max: 2, kind: "percent", on: "defence", stat: "lifeOnKill" },
+    eqManaCost: { tags: ["caster"], side: "prefix", min: 4, max: 8, kind: "percent", on: "defence", stat: "manaCostReduction" },
+    eqEsRecharge: { tags: ["defence"], side: "prefix", min: 10, max: 20, kind: "percent", on: "defence", stat: "esRecharge" },
     // Local to the weapon they roll on: they raise that weapon's own damage (see weaponDamage).
     localPhys: { tags: ["physical", "attack"], side: "prefix", min: 3, max: 7, kind: "flat", growth: .6, on: "martial" },
     localPhysPct: { tags: ["physical", "attack"], side: "prefix", min: 25, max: 70, kind: "percent", on: "martial" },
@@ -181,10 +186,30 @@ const FILLER_MIN_WEIGHT = .15,
 
 function fillerWeight(level) { return clamp(FILLER_MIN_WEIGHT + (1 - FILLER_MIN_WEIGHT) * (level - 1) / (FILLER_FULL_LEVEL - 1), FILLER_MIN_WEIGHT, 1) }
 
+// ----- Mod weights (PoE-style, 2026-11-25) -----
+// spawn: how often a mod rolls next to an ordinary mod (1) on an item, by its slot (`other`: every other slot).
+// Damage-taken-as and conversion mods keep their own `weight` (a quarter each) on top. Unlisted mods: 1.
+const AFFIX_SPAWN = {
+    chaosRes: .5, physical: .5, attackElemental: .5, reservationEff: .5,
+    fire: { weapon: 1, other: .5 }, cold: { weapon: 1, other: .5 }, lightning: { weapon: 1, other: .5 }, chaos: { weapon: 1, other: .5 },
+    speed: { weapon: 1, gloves: .75, other: .5 },
+    castSpeed: { weapon: 1, other: .5 }, // only caster weapons roll it among weapons; foci and Witch shields are off-hand
+    // Flat defences on jewellery roll half as often as on armour pieces.
+    armour: { ring: .5, amulet: .5, other: 1 }, evasion: { ring: .5, amulet: .5, belt: .5, other: 1 }, energyShield: { ring: .5, amulet: .5, belt: .5, other: 1 },
+    eqEsRecharge: { ring: .5, amulet: .5, other: 1 }
+};
+const affixSpawn = (key, item) => { const spawn = AFFIX_SPAWN[key]; return typeof spawn === "number" ? spawn : spawn ? spawn[item?.slot] ?? spawn.other : 1 };
+// A mod's spawn with its own `weight` (no filler or favoured), 1 for anything that isn't a normal mod (Rajan's breakdown).
+const affixSpawnWeight = (key, item) => affixDefs[key] ? affixSpawn(key, item) * (affixDefs[key].weight ?? 1) : 1;
+// Tier sets: a tier's weight next to an ordinary mod's (1). Only the listed tiers differ: these mods roll Holy less often.
+const AFFIX_TIER_SETS = { localPhysPct: { Divine: .55 }, localSpellPct: { Divine: .55 }, critMulti: { Divine: .6 }, reservationEff: { Divine: .6 } };
+const tierSetWeight = (key, tier) => AFFIX_TIER_SETS[key]?.[tier] ?? 1;
+
 // Chance weight of a normal affix (1 = an ordinary mod); a jewel's or Witch shield's base favours some of its mods.
-function affixWeight(key, level, item) {
+// spawn: false gives the weight before mod weights (for the chase mods' share, see modRollEntries).
+function affixWeight(key, level, item, { spawn = true } = {}) {
     const favoured = equipmentBases[item?.slot]?.find(def => def.name === item.baseName)?.favours?.includes(key);
-    return (affixDefs[key].filler ? fillerWeight(level) : 1) * (favoured ? JEWEL_FAVOURED_WEIGHT : 1) * (affixDefs[key].weight ?? 1)
+    return (affixDefs[key].filler ? fillerWeight(level) : 1) * (favoured ? JEWEL_FAVOURED_WEIGHT : 1) * (affixDefs[key].weight ?? 1) * (spawn ? affixSpawn(key, item) : 1)
 }
 
 // ----- Chase mods -----
@@ -193,29 +218,36 @@ function affixWeight(key, level, item) {
 // They ignore item level, so one found early stays strong into the endgame.
 // weight: chance next to an ordinary mod (weight 1). tiers: each tier's own odds and value range;
 // values are whole numbers (percent where the text says so). slots: where they can roll.
-// side: they take a prefix or suffix slot like any other mod.
+// side: they take a prefix or suffix slot like any other mod. A two-line mod's tiers also carry min2/max2, rolled with
+// the same roll into value2. stats: the gear stats each line adds to, with a scale ([[key, 1]] when left out).
 const ACCESSORY_SLOTS = ["ring", "amulet", "belt"];
 const chaseModDefs = {
     playerLevel: { tags: [], side: "prefix", name: "The Atanhoa's", tagline: "Ascension asks no one's permission.", slots: ["amulet"], weight: .0008,
-        tiers: [{ tier: "Lesser", weight: 80, min: 1, max: 1 }, { tier: "Greater", weight: 17, min: 3, max: 3 }, { tier: "Exalted", weight: 3, min: 5, max: 5 }],
+        tiers: [{ tier: "Lesser", weight: 70, min: 1, max: 1 }, { tier: "Greater", weight: 20, min: 2, max: 2 }, { tier: "Exalted", weight: 8, min: 3, max: 3 }, { tier: "Divine", weight: 2, min: 5, max: 5 }],
         text: v => `+${v} to Player Level` },
-    globalDefences: { tags: ["defence"], side: "prefix", name: "The Wall's", tagline: "Nothing gets through. Nothing.", slots: ["amulet"], weight: .004,
-        tiers: [{ tier: "Lesser", weight: 60, min: 15, max: 15 }, { tier: "Greater", weight: 30, min: 20, max: 20 }, { tier: "Exalted", weight: 10, min: 30, max: 30 }],
+    globalDefences: { tags: ["defence"], side: "prefix", name: "The Wall's", tagline: "Nothing gets through. Nothing.", slots: ["amulet", "armor"], weight: .004,
+        tiers: [{ tier: "Lesser", weight: 50, min: 12, max: 15 }, { tier: "Greater", weight: 30, min: 16, max: 20 }, { tier: "Exalted", weight: 15, min: 21, max: 25 }, { tier: "Divine", weight: 5, min: 26, max: 30 }],
         text: v => `${v}% increased Global Defences (Armour, Evasion and Energy Shield)` },
-    globalAttributes: { tags: ["attribute"], side: "suffix", name: "The Polymath's", tagline: "Master of everything, servant of nothing.", slots: ["amulet"], weight: .0035,
-        tiers: [{ tier: "Lesser", weight: 60, min: 15, max: 15 }, { tier: "Greater", weight: 30, min: 20, max: 20 }, { tier: "Exalted", weight: 10, min: 30, max: 30 }],
+    globalAttributes: { tags: ["attribute"], side: "suffix", name: "The Polymath's", tagline: "Master of everything, servant of nothing.", slots: ["amulet", "belt"], weight: .0035,
+        tiers: [{ tier: "Lesser", weight: 50, min: 12, max: 15 }, { tier: "Greater", weight: 30, min: 16, max: 20 }, { tier: "Exalted", weight: 15, min: 21, max: 25 }, { tier: "Divine", weight: 5, min: 26, max: 30 }],
         text: v => `${v}% increased Strength, Dexterity and Intelligence` },
-    globalDamage: { tags: [], side: "prefix", name: "The Warbringer's", tagline: "Peace was never on the table.", slots: ["armor"], weight: .004,
-        tiers: [{ tier: "Lesser", weight: 60, min: 15, max: 15 }, { tier: "Greater", weight: 30, min: 20, max: 20 }, { tier: "Exalted", weight: 10, min: 30, max: 30 }],
+    globalDamage: { tags: [], side: "prefix", name: "The Warbringer's", tagline: "Peace was never on the table.", slots: ["armor", "ring"], weight: .004,
+        tiers: [{ tier: "Lesser", weight: 50, min: 12, max: 15 }, { tier: "Greater", weight: 30, min: 16, max: 20 }, { tier: "Exalted", weight: 15, min: 21, max: 25 }, { tier: "Divine", weight: 5, min: 26, max: 30 }],
         text: v => `${v}% increased Global Damage` },
-    surgeon: { tags: ["critical"], side: "suffix", name: "The Surgeon's", tagline: "Every cut finds an artery.", slots: [...ACCESSORY_SLOTS, "gloves"], weight: .01,
-        tiers: [{ tier: "Lesser", weight: 55, min: 16, max: 24 }, { tier: "Greater", weight: 33, min: 25, max: 29 }, { tier: "Exalted", weight: 12, min: 30, max: 43 }],
-        text: v => `+${v}% to Critical Strike Chance and +${v}% Critical Damage` },
-    actionSpeed: { tags: ["speed", "attack", "caster"], side: "suffix", name: "The Runner's", tagline: "Gone before the echo lands.", slots: ["ring", "gloves"], weight: .01,
-        tiers: [{ tier: "Lesser", weight: 65, min: 8, max: 15 }, { tier: "Greater", weight: 35, min: 15, max: 25 }],
-        text: v => `${v}% increased Attack and Cast Speed` },
-    explode: { tags: [], side: "suffix", name: "The Executioner's", tagline: "Death is contagious.", slots: ACCESSORY_SLOTS, weight: .03,
-        tiers: [{ tier: "Lesser", weight: 55, min: 20, max: 20 }, { tier: "Greater", weight: 33, min: 25, max: 25 }, { tier: "Exalted", weight: 12, min: 30, max: 30 }],
+    surgeon: { tags: ["critical"], side: "suffix", name: "The Surgeon's", tagline: "Every cut finds an artery.", slots: ACCESSORY_SLOTS, weight: .01,
+        tiers: [{ tier: "Lesser", weight: 45, min: 5, max: 8, min2: 8, max2: 12 }, { tier: "Greater", weight: 35, min: 9, max: 11, min2: 13, max2: 17 }, { tier: "Exalted", weight: 15, min: 12, max: 15, min2: 18, max2: 20 }, { tier: "Divine", weight: 5, min: 16, max: 20, min2: 21, max2: 28 }],
+        stats: [["surgeon", 1], ["surgeonCritDamage", 1]],
+        text: (v, v2) => `+${v}% to Critical Strike Chance and +${v2}% Critical Damage` },
+    runner: { tags: ["speed", "attack"], side: "suffix", name: "The Runner's", tagline: "Gone before the echo lands.", slots: ["ring", "gloves", "belt", "boots"], weight: .01,
+        tiers: [{ tier: "Lesser", weight: 55, min: 10, max: 13, min2: 12, max2: 15 }, { tier: "Greater", weight: 25, min: 14, max: 18, min2: 16, max2: 20 }, { tier: "Exalted", weight: 15, min: 19, max: 24, min2: 21, max2: 25 }, { tier: "Divine", weight: 5, min: 30, max: 30, min2: 26, max2: 30 }],
+        stats: [["speed", 1], ["attackDamage", .01]],
+        text: (v, v2) => `${v}% increased Attack Speed and ${v2}% increased Attack Damage` },
+    thaumaturge: { tags: ["speed", "caster"], side: "suffix", name: "The Thaumaturge's", tagline: "The spell is cast before the thought is finished.", slots: ["ring", "gloves", "belt", "boots"], weight: .01,
+        tiers: [{ tier: "Lesser", weight: 55, min: 10, max: 13, min2: 12, max2: 15 }, { tier: "Greater", weight: 25, min: 14, max: 18, min2: 16, max2: 20 }, { tier: "Exalted", weight: 15, min: 19, max: 24, min2: 21, max2: 25 }, { tier: "Divine", weight: 5, min: 30, max: 30, min2: 26, max2: 30 }],
+        stats: [["castSpeed", 1], ["spell", .01]],
+        text: (v, v2) => `${v}% increased Cast Speed and ${v2}% increased Spell Damage` },
+    explode: { tags: [], side: "suffix", name: "The Executioner's", tagline: "Death is contagious.", slots: ["belt", "helmet", "armor"], weight: .03,
+        tiers: [{ tier: "Lesser", weight: 50, min: 20, max: 20 }, { tier: "Greater", weight: 30, min: 25, max: 25 }, { tier: "Exalted", weight: 15, min: 30, max: 30 }, { tier: "Divine", weight: 5, min: 40, max: 40 }],
         text: v => `Your Skills have a ${v}% chance to Explode on a kill, carrying the overkill damage plus 10% of the victim's maximum Life into the next enemy` }
 };
 const EXECUTIONER_EXPLOSION = .10;
@@ -252,12 +284,26 @@ const isChaseMod = mod => Boolean(mod?.chase && chaseModDefs[mod.key]);
 
 function chaseTierRange(key, tier) { return chaseModDefs[key].tiers.find(entry => entry.tier === tier) }
 
+const chaseModStats = key => chaseModDefs[key].stats || [[key, 1]];
+
+// Sets a chase mod's value (and value2) from its tier and roll, so changed tier numbers refit old mods on load.
+function setChaseValues(mod) {
+    const range = chaseTierRange(mod.key, mod.tier) || chaseModDefs[mod.key].tiers[0],
+        at = (min, max) => Math.round(min + mod.roll * (max - min));
+    mod.tier = range.tier;
+    mod.value = at(range.min, range.max);
+    if (Number.isFinite(range.min2)) mod.value2 = at(range.min2, range.max2);
+    else delete mod.value2;
+    return mod
+}
+
+const chaseModAt = (key, tier, roll) => setChaseValues({ key, tier, roll, chase: true });
+
 function makeChaseMod(key) {
     const def = chaseModDefs[key];
     let pick = Math.random() * def.tiers.reduce((sum, entry) => sum + entry.weight, 0);
-    const { tier, min, max } = def.tiers.find(entry => (pick -= entry.weight) < 0) || def.tiers[0],
-        rollFraction = Math.random();
-    return { key, tier, roll: rollFraction, value: Math.round(min + rollFraction * (max - min)), chase: true }
+    const { tier } = def.tiers.find(entry => (pick -= entry.weight) < 0) || def.tiers[0];
+    return chaseModAt(key, tier, Math.random())
 }
 
 // Picks `count` different entries ({ key, weight }) without replacement, weighted.
@@ -301,22 +347,55 @@ function modTagNames(mod) {
 }
 
 // Every stat line an item gives: base stats, mods, then its enchantment.
-const itemStatMods = item => [...item.base, ...item.mods.filter(mod => !mod.special), ...(item.enchant ? [item.enchant] : [])];
+const itemStatMods = item => [...item.base, ...modsWithAtan(item).filter(mod => !mod.special), ...(item.enchant ? [item.enchant] : [])];
 
-function tierForLevel(level, rollValue = Math.random()) { if (level > 51 && rollValue < .05) return "Divine"; if (level >= 38 && rollValue < .20) return "Exalted"; if (level >= 16 && rollValue < .62) return "Greater"; return "Lesser" }
+// Tier profiles: each tier's odds ({ Lesser, Greater, Exalted, Divine }) for a roll source at a mod level. A mod's own
+// odds are its profile times its tier set (affixTierOdds). A profile's `cap` folds every higher tier's weight into that tier.
+// Mote and bench tier odds by mod level. Past level 51 Holy is the rare prize (HOLY_MOTE_CHANCE); the Holy share it gave up goes to Lesser.
+const HOLY_MOTE_CHANCE = .02;
+function moteTierProfile(level) {
+    const holy = level > 51 ? HOLY_MOTE_CHANCE : 0, shift = level > 51 ? .05 - HOLY_MOTE_CHANCE : 0,
+        upToExalted = level >= 38 ? .20 - shift : holy,
+        upToGreater = level >= 16 ? .62 - shift : upToExalted;
+    return { Divine: holy, Exalted: upToExalted - holy, Greater: upToGreater - upToExalted, Lesser: 1 - upToGreater }
+}
 
 // The hidden tier table for mods on unidentified drops: the higher the item level, the likelier the
 // higher tiers, so high-level drops rarely carry several Lesser mods. Divine opens up at item level 50
 // (5% past 51, as before). Below item level 16 every mod is Lesser, as with tierForLevel.
-function unidentifiedTier(level, rollValue = Math.random()) {
-        const over = Math.max(0, level - 52), // map item levels: Tier 1 = 0 ... Tier 10 = 18
-        divine = level > 51 ? .05 + .004 * over : level >= 50 ? .03 : 0,
+function dropTierProfile(level) {
+    const over = Math.max(0, level - 52), // map item levels: Tier 1 = 0 ... Tier 10 = 18
+        divine = level > 51 ? .015 + .0015 * over : level >= 50 ? .01 : 0,
         exalted = level >= 38 ? .20 + .20 * clamp((level - 38) / 12, 0, 1) + .008 * over : 0,
         lesser = level >= 16 ? Math.max(0, .38 - .30 * clamp((level - 16) / 34, 0, 1) - .003 * over) : 1;
-    if (rollValue < divine) return "Divine";
-    if (rollValue < divine + exalted) return "Exalted";
-    return rollValue < 1 - lesser ? "Greater" : "Lesser"
+    return { Divine: divine, Exalted: exalted, Greater: 1 - lesser - divine - exalted, Lesser: lesser }
 }
+
+// A tier from a profile, highest tier first.
+function tierFromProfile(profile, rollValue = Math.random()) {
+    let cumulative = 0;
+    return ["Divine", "Exalted", "Greater"].find(tier => rollValue < (cumulative += profile[tier] || 0)) || "Lesser"
+}
+function tierForLevel(level, rollValue) { return tierFromProfile(moteTierProfile(level), rollValue) }
+function unidentifiedTier(level, rollValue) { return tierFromProfile(dropTierProfile(level), rollValue) }
+// Rolls that take a `tierFor` read its `profile` (level, the item so far) when it has one.
+tierForLevel.profile = moteTierProfile;
+unidentifiedTier.profile = dropTierProfile;
+
+// A mod's tier odds: its source's profile times the mod's tier set, then the profile's cap.
+function affixTierOdds(key, profile) {
+    const odds = Object.fromEntries(tierOrder.map(tier => [tier, (profile[tier] || 0) * tierSetWeight(key, tier)]));
+    if (profile.cap) tierOrder.slice(tierOrder.indexOf(profile.cap) + 1).forEach(tier => { odds[profile.cap] += odds[tier]; odds[tier] = 0 });
+    return odds
+}
+const oddsTotal = odds => tierOrder.reduce((sum, tier) => sum + odds[tier], 0);
+function pickTier(odds) {
+    const tiers = tierOrder.filter(tier => odds[tier] > 0);
+    let pick = Math.random() * oddsTotal(odds);
+    return tiers.find(tier => (pick -= odds[tier]) < 0) || tiers[tiers.length - 1] || "Lesser"
+}
+// A later raise to `tier` (map Rarity, Apex Predator Hideout) succeeds this often, so it respects the mod's tier set.
+const tierRaiseChance = (mod, tier) => isChaseMod(mod) || !affixDefs[mod.key] ? 1 : Math.min(1, tierSetWeight(mod.key, tier) / tierSetWeight(mod.key, mod.tier));
 
 // The lowest item level each tier can exist on, the same floors drops use: Greater from 16, Augmented from 38,
 // Holy from 50. Motes roll mods at the item's level, and nothing raises a mod past what its item level allows.
@@ -376,9 +455,11 @@ function affixValue(key, quality, level, tier, craftScale = 1) {
 }
 
 function scaledAffix(key, level, tierFor = tierForLevel) {
-    const tier = tierFor(level),
-        quality = Math.random();
-    // quality and level are kept so the value can be recalculated (Twisted Mote, Holy Mote, bench upgrades).
+    return affixAt(key, level, tierFor.profile ? pickTier(affixTierOdds(key, tierFor.profile(level, { mods: [] }))) : tierFor(level))
+}
+// quality and level are kept so the value can be recalculated (Twisted Mote, Holy Mote, bench upgrades).
+function affixAt(key, level, tier) {
+    const quality = Math.random();
     return { key, value: affixValue(key, quality, level, tier), tier, quality, level }
 }
 
@@ -415,41 +496,30 @@ const casterTypes = ["Wand", "Staff", "Scepter", "Focus"];
 
 function isCasterItem(item) { return casterTypes.includes(item.type) }
 
-// Class affinity: these stats only roll on bases made for one of the listed classes, so Intelligence
-// skips maces and Strength skips wands. Bases every class uses (rings, amulets, belts) can roll all of
-// them. Mana and Mana Regen can still roll on any weapon, but not on Marauder-only armour or shields.
-// Armour skips Witch-only gear (robes, circlets, wraps, slippers, wands, foci...).
-const affixClasses = { str: ["marauder"], dex: ["ranger"], int: ["witch"], physical: ["marauder", "ranger"], mana: ["witch", "ranger"], manaRegen: ["witch", "ranger"], armour: ["marauder", "ranger"] };
-
-function fitsClassAffinity(key, item) {
-    const classes = affixClasses[key],
-        baseClasses = equipmentBases[item.slot]?.find(def => def.name === item.baseName)?.classes;
-    if (!classes || !baseClasses) return true;
-    if ((key === "mana" || key === "manaRegen") && item.slot === "weapon") return true;
-    return baseClasses.some(classKey => classes.includes(classKey))
-}
-
 // The same mod, or two mods of one affix `group` (an item holds one of each group).
 const sameAffixGroup = (a, b) => a === b || Boolean(affixDefs[a]?.group && affixDefs[a].group === affixDefs[b]?.group);
 
 // Witch Energy Shield shields roll spell mods like foci.
+// What a mod can roll on is decided by the item alone (slot, type, base stats), never by the character holding it, as in PoE.
+// Jewellery (rings, amulets, belts) rolls every defensive prefix.
 const hasCasterMods = item => Boolean(equipmentBases[item.slot]?.find(def => def.name === item.baseName)?.casterMods);
 
 function canRollAffix(key, item) {
     const { on, rareOnly, group, minLevel } = affixDefs[key];
+    if (item.atan?.mod?.key === key) return false; // never the stat Atan's Slot holds
     if (rareOnly && !craftsAsRare(item)) return false;
     if (minLevel && (item.itemLevel || 0) < minLevel) return false;
-    if (group && item.mods.some(mod => mod.key !== key && affixDefs[mod.key]?.group === group)) return false;
-    if (on === "reservation") return ["amulet", "heirloom"].includes(item.slot) && player?.classKey === "witch";
+    if (group && modsWithAtan(item).some(mod => mod.key !== key && affixDefs[mod.key]?.group === group)) return false;
+    if (on === "reservation") return ["amulet", "heirloom"].includes(item.slot);
     if ((item.slot === "heirloom") !== (on === "jewel")) return false;
-    if (!fitsClassAffinity(key, item)) return false;
     if (on === "attack") return ["ring", "amulet"].includes(item.slot) || item.type === "Quiver" || (item.slot === "gloves" && item.type !== "Wraps") || (item.slot === "weapon" && !isCasterItem(item));
     if (on === "spellFlat") return ["ring", "amulet"].includes(item.slot) || isCasterItem(item) || hasCasterMods(item);
     if (on === "caster") return isCasterItem(item) || hasCasterMods(item);
-    if (on === "defence") return ["armor", "helmet", "gloves", "boots", "belt"].includes(item.slot) || item.type === "Shield";
-    if (on === "es") return item.base.some(mod => mod.key === "energyShield") || (ACCESSORY_SLOTS.includes(item.slot) && player?.classKey === "witch");
+    if (on === "defence") return ["armor", "helmet", "gloves", "boots", "belt"].includes(item.slot) || item.type === "Shield" || (["ring", "amulet"].includes(item.slot) && affixDefs[key].side === "prefix" && affixDefs[key].tags.includes("defence"));
+    if (on === "es") return item.base.some(mod => mod.key === "energyShield") || ACCESSORY_SLOTS.includes(item.slot);
     if (on === "crit") return ["weapon", "offhand", "helmet", "gloves", "ring", "amulet"].includes(item.slot);
     if (on === "shield") return item.type === "Shield";
+    if (on === "resAll") return ["ring", "amulet"].includes(item.slot) || item.type === "Shield";
     if (on === "gloves") return item.slot === "gloves";
     if (on === "damageGear") return ["weapon", "ring", "amulet", "gloves"].includes(item.slot) || ["Quiver", "Focus"].includes(item.type) || hasCasterMods(item);
     if (on === "critMultiGear") return ["weapon", "amulet"].includes(item.slot) || item.type === "Quiver";
@@ -460,29 +530,55 @@ function canRollAffix(key, item) {
     if (on === "nonWeapon") return item.slot !== "weapon";
     if (on === "martial") return item.slot === "weapon" && !isCasterItem(item);
     if (on === "localDefence") return (["armor", "helmet", "gloves", "boots"].includes(item.slot) || item.type === "Shield") && item.base.some(mod => LOCAL_DEFENCE_KEYS.includes(mod.key));
-    if (on === "armour") return item.base.some(mod => mod.key === "armour") || item.slot === "belt";
-    if (on === "evasion") return item.base.some(mod => mod.key === "evasion") || (["ring", "amulet", "belt"].includes(item.slot) && player?.classKey === "ranger");
+    if (on === "armour") return item.base.some(mod => mod.key === "armour") || ACCESSORY_SLOTS.includes(item.slot);
+    if (on === "evasion") return item.base.some(mod => mod.key === "evasion") || ACCESSORY_SLOTS.includes(item.slot);
     return true
 }
 
+// The weighted pool one roll draws from: each mod that can roll on `item`, weighted by affixWeight (spawn, filler,
+// favoured) times the total of its tier odds for `profile` (odds kept on the entry for its tier). With `chase`, the
+// chase mods that fit join it, each at the share of its side it had before mod weights (its weight scales with that
+// side's total). Entries without weight are left out. keys/tag narrow the normal mods (tag also the chase mods).
+// No profile: weight without tier odds (the roll's own tierFor picks the tier).
+// rarer (0-1) flattens mod weights toward 1, so lower-weight mods come up more often (Rajan's stock).
+function modRollEntries(item, level, { profile = null, chase = false, chaseWeight = 1, bannedTags = bannedModTags(item), keys = Object.keys(affixDefs), tag = "", rarer = 0 } = {}) {
+    const existing = modsWithAtan(item).map(mod => mod.key),
+        normal = keys.filter(key => !existing.includes(key) && canRollAffix(key, item) && !hasBannedTag(affixDefs[key].tags, bannedTags) && (!tag || affixDefs[key].tags.includes(tag))).map(key => {
+            const odds = profile ? affixTierOdds(key, profile) : null, before = affixWeight(key, level, item, { spawn: false });
+            return { key, side: affixDefs[key].side, group: affixDefs[key].group, odds, weight: before * affixSpawn(key, item) * (odds ? oddsTotal(odds) : 1) * (rarer ? affixSpawnWeight(key, item) ** -rarer : 1), before }
+        }).filter(entry => entry.weight > 0),
+        sideTotal = (side, field) => normal.reduce((sum, entry) => sum + (entry.side === side ? entry[field] : 0), 0),
+        sideScale = side => sideTotal(side, "before") > 0 ? sideTotal(side, "weight") / sideTotal(side, "before") : 1,
+        rare = chase ? Object.entries(chaseModDefs).filter(([key, def]) => !existing.includes(key) && def.slots.includes(item.slot) && !hasBannedTag(def.tags, bannedTags) && (!tag || def.tags.includes(tag)))
+            .map(([key, def]) => ({ key, weight: def.weight * chaseWeight * sideScale(def.side), side: def.side, chase: true })).filter(entry => entry.weight > 0) : [];
+    return [...normal, ...rare]
+}
+
 // Rolls `count` different affixes that can appear on `item`, skipping stats the item already has and
-// keeping its prefix/suffix limits (it may roll fewer than `count` when a side is full).
+// keeping its prefix/suffix limits (it may roll fewer than `count` when a side is full). One pick at a time from
+// modRollEntries, so each pick (mod and tier together) sees the mods picked before it.
 // Chase mods join the pool on Rares (or `chase: true`, for an Augmentation Mote turning a Magic item Rare, or a Light Mote);
 // the Crafting Bench passes `chase: false`.
 // bannedTags: mod tags that can't roll (a Special Craft's ban; re-rolls pass the one they just rolled away).
-function rollAffixes(item, count, zoneLevel, { chase = item.rarity === "Rare", chaseWeight = 1, tierFor = tierForLevel, bannedTags = bannedModTags(item) } = {}) {
+function rollAffixes(item, count, zoneLevel, { chase = item.rarity === "Rare", chaseWeight = 1, tierFor = tierForLevel, bannedTags = bannedModTags(item), rarer = 0 } = {}) {
     if (isMapItem(item)) return rollMapMods(item, count);
-    const existing = item.mods.map(mod => mod.key),
-        normal = Object.keys(affixDefs).filter(key => !existing.includes(key) && canRollAffix(key, item) && !hasBannedTag(affixDefs[key].tags, bannedTags)).map(key => ({ key, weight: affixWeight(key, zoneLevel, item), side: affixDefs[key].side, group: affixDefs[key].group })),
-        rare = chase ? Object.entries(chaseModDefs).filter(([key, def]) => !existing.includes(key) && def.slots.includes(item.slot) && !hasBannedTag(def.tags, bannedTags)).map(([key, def]) => ({ key, weight: def.weight * chaseWeight, side: def.side, chase: true })) : [];
-    return nameLocalDefence(sidedPicks(item, [...normal, ...rare], count).map(entry => entry.chase ? makeChaseMod(entry.key) : scaledAffix(entry.key, zoneLevel, tierFor)), item)
+    const mods = [],
+        keys = Object.keys(affixDefs).filter(key => canRollAffix(key, item)); // picks only ever narrow this
+    for (let i = 0; i < count; i++) {
+        const current = { ...item, mods: [...item.mods, ...mods] },
+            profile = tierFor.profile ? tierFor.profile(zoneLevel, current) : null,
+            [pick] = sidedPicks(current, modRollEntries(current, zoneLevel, { profile, chase, chaseWeight, bannedTags, keys, rarer }), 1);
+        if (!pick) break;
+        mods.push(pick.chase ? makeChaseMod(pick.key) : pick.odds ? affixAt(pick.key, zoneLevel, pickTier(pick.odds)) : scaledAffix(pick.key, zoneLevel, tierFor))
+    }
+    return nameLocalDefence(mods, item)
 }
 
 // ----- Prefixes and suffixes -----
 // Every gear, chase and map mod is a prefix or a suffix (its def's `side`). Gear holds up to 2 of each,
-// maps up to 3. Base stats and enchantments are neither. Items made before this rule keep their mods,
+// maps up to 3. Base stats, enchantments and Atan's Slot (item.atan, apart from the mods) are neither. Items made before this rule keep their mods,
 // even past a limit, but can't gain another mod on a full side.
-const maxSideMods = item => isMapItem(item) ? 3 : 2;
+const maxSideMods = item => isMapItem(item) || item?.modCap ? 3 : 2;
 
 function modSide(mod) {
     if (specialCraftDef(mod)) return specialCraftDef(mod).side;
@@ -493,7 +589,7 @@ function modSide(mod) {
 // `ignore`: a mod that's about to be replaced (the bench's crafted mod), so its slot counts as open.
 function sideHasRoom(item, side, ignore = null) {
     const mods = item.mods.filter(mod => mod !== ignore);
-    return mods.length < maxMods(item) && mods.filter(mod => modSide(mod) === side).length < maxSideMods(item)
+    return mods.length < maxMods(item) && mods.filter(mod => modSide(mod) === side).length < maxSideMods(item, side)
 }
 
 const openSides = item => ["prefix", "suffix"].filter(side => sideHasRoom(item, side));
@@ -501,15 +597,15 @@ const openSides = item => ["prefix", "suffix"].filter(side => sideHasRoom(item, 
 // Picks up to `count` different entries ({ key, weight, side }) for `item`. Each pick first chooses a side
 // (50/50 while both have room and something left to roll), then a mod on that side by weight.
 function sidedPicks(item, entries, count) {
-    const room = Object.fromEntries(["prefix", "suffix"].map(side => [side, maxSideMods(item) - item.mods.filter(mod => modSide(mod) === side).length])),
+    const room = Object.fromEntries(["prefix", "suffix"].map(side => [side, maxSideMods(item, side) - item.mods.filter(mod => modSide(mod) === side).length])),
         pool = [...entries],
         picks = [];
     let slots = maxMods(item) - item.mods.length;
     while (picks.length < count && slots > 0) {
-        const sides = ["prefix", "suffix"].filter(side => room[side] > 0 && pool.some(entry => entry.side === side));
+        const sides = ["prefix", "suffix"].filter(side => room[side] > 0 && pool.some(entry => entry.side === side && entry.weight > 0));
         if (!sides.length) break;
         const side = sides[roll(0, sides.length - 1)],
-            [pick] = weightedPicks(pool.filter(entry => entry.side === side), 1);
+            [pick] = weightedPicks(pool.filter(entry => entry.side === side && entry.weight > 0), 1);
         pool.splice(pool.indexOf(pick), 1);
         // One mod per group (e.g. Chaos Damage taken as ...).
         if (pick.group) pool.splice(0, pool.length, ...pool.filter(entry => entry.group !== pick.group));
@@ -530,10 +626,10 @@ const LOCAL_DEFENCE_KEYS = ["armour", "evasion", "energyShield"],
     localDefenceNames = { armour: "Armour", evasion: "Evasion Rating", energyShield: "Energy Shield" };
 
 // Witch shield uniques add their own increased Energy Shield (localEsIncreased).
-const localDefenceIncrease = item => item.mods.reduce((sum, mod) => sum + (mod.key === "localDefencePct" ? mod.value : 0), 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localEsIncreased ? uniqueEffectValue(item, "localEsIncreased") : 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localDefenceIncreased ? uniqueEffectValue(item, "localDefenceIncreased") : 0);
+const localDefenceIncrease = item => modsWithAtan(item).reduce((sum, mod) => sum + (mod.key === "localDefencePct" ? mod.value : 0), 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localEsIncreased ? uniqueEffectValue(item, "localEsIncreased") : 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localDefenceIncreased ? uniqueEffectValue(item, "localDefenceIncreased") : 0);
 
 // Local Spell Damage: a caster weapon's "% increased Spell Damage on this weapon" mods added up.
-const localSpellIncrease = item => item.slot === "weapon" ? item.mods.reduce((sum, mod) => sum + (mod.key === "localSpellPct" ? mod.value : 0), 0) : 0;
+const localSpellIncrease = item => item.slot === "weapon" ? modsWithAtan(item).reduce((sum, mod) => sum + (mod.key === "localSpellPct" ? mod.value : 0), 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localSpellIncreased ? uniqueEffectValue(item, "localSpellIncreased") : 0) : 0;
 
 // Flat Armour / Evasion / Energy Shield mods on an item with that defence as a base stat are local: they add to
 // that base before its increases.
@@ -543,7 +639,7 @@ const isLocalFlatMod = (item, mod) => mod.tier !== "Base" && LOCAL_DEFENCE_KEYS.
 // increase. `boost` scales the local flat mods (Depths set bonus).
 function localDefenceValue(item, mod, boost = 1) {
     if (mod.tier !== "Base") return mod.value;
-    const flat = LOCAL_DEFENCE_KEYS.includes(mod.key) ? item.mods.reduce((sum, other) => sum + (other.key === mod.key ? other.value * boost : 0), 0) : 0,
+    const flat = LOCAL_DEFENCE_KEYS.includes(mod.key) ? modsWithAtan(item).reduce((sum, other) => sum + (other.key === mod.key ? other.value * boost : 0), 0) : 0,
         increase = LOCAL_DEFENCE_KEYS.includes(mod.key) ? localDefenceIncrease(item) : mod.key === "spellDamage" ? localSpellIncrease(item) : 0;
     return flat || increase ? Math.round((mod.value + flat) * (1 + increase)) : mod.value
 }
@@ -583,10 +679,12 @@ const BASE_DEFENCE_SPREAD = .2;
 
 // One base stat at an item level. A stat with a range records where it rolled in it (`percentile`, 0–100);
 // an item's defences share one roll (`defenceRoll`).
-function rollBaseStat(key, value, level, hands, unique = false, defenceRoll = Math.random()) {
+function rollBaseStat(key, value, level, hands, unique = false, defenceRoll = Math.random(), top = false) {
     let rolled = value, percentile = null;
     if (Array.isArray(value)) {
         rolled = rollBaseValue(key, value);
+        // top: rerolled until it lands in the top quarter of its range.
+        for (let tries = 0; top && rolled < value[0] + (value[1] - value[0]) * .75; tries++) rolled = tries < 60 ? rollBaseValue(key, value) : value[1];
         percentile = value[1] > value[0] ? (rolled - value[0]) / (value[1] - value[0]) : 1
     } else if (LOCAL_DEFENCE_KEYS.includes(key) && value > 0) {
         rolled = value * (1 + BASE_DEFENCE_SPREAD * (2 * defenceRoll - 1));
@@ -666,10 +764,11 @@ function scaleBaseStat(key, value, zoneLevel, hands = 1, unique = false) {
 // Picks a unique for the current class (any class with anyClass) by tier weight (tier 0 is very rare outside maps),
 // among those whose level the item level reaches. minTier / maxTier limit its tier; slots limits it to those item slots;
 // weight(tier) overrides the tier odds; slotWeight(slot) multiplies a slot's odds. Unique jewels are HEIRLOOM_UNIQUE_WEIGHT as likely as other uniques, chase Heirlooms CHASE_HEIRLOOM_WEIGHT.
-// Map uniques (legendary: inMap) can instead be a Legendary Unique, LEGENDARY_UNIQUE_CHANCE each; nothing else rolls them.
+// Map uniques (legendary: inMap) can instead be a Legendary Unique, LEGENDARY_UNIQUE_CHANCE each; a number for legendary is
+// the chance of any Legendary instead (a Treasure's legendaryChance).
 function makeUnique(itemLevel = player.level, inMap = Boolean(player?.mapRun), { minTier = 0, maxTier = 9, slots = null, tierFor = tierForLevel, weight = tier => uniqueTierWeight(tier, inMap), anyClass = false, slotWeight = () => 1, legendary = inMap } = {}) {
     const legendaries = legendary ? Object.keys(uniqueDefs).filter(key => uniqueDefs[key].legendary && (!slots || slots.includes(uniqueDefs[key].slot))) : [];
-    if (legendaries.length && Math.random() < LEGENDARY_UNIQUE_CHANCE * legendaries.length) return buildUnique(legendaries[roll(0, legendaries.length - 1)], itemLevel, tierFor);
+    if (legendaries.length && Math.random() < (typeof legendary === "number" ? legendary : LEGENDARY_UNIQUE_CHANCE * legendaries.length)) return buildUnique(legendaries[roll(0, legendaries.length - 1)], itemLevel, tierFor);
     const choices = Object.entries(uniqueDefs).filter(([, def]) => !def.depths && !def.legendary && (anyClass || def.classes.includes(player.classKey)) && def.tier >= minTier && def.tier <= maxTier && (def.level ?? 1) <= itemLevel && (!slots || slots.includes(def.slot))),
         uniqueWeight = def => weight(def.tier) * slotWeight(def.slot) * (def.chase ? CHASE_HEIRLOOM_WEIGHT : def.slot === "heirloom" ? HEIRLOOM_UNIQUE_WEIGHT : 1),
         total = choices.reduce((sum, [, def]) => sum + uniqueWeight(def), 0);
@@ -679,21 +778,27 @@ function makeUnique(itemLevel = player.level, inMap = Boolean(player?.mapRun), {
 }
 
 // One copy of the unique `key`. Craftable uniques (Labyrinth Depths) roll their random mods like a Rare's.
-function buildUnique(key, itemLevel = player.level, tierFor = tierForLevel) {
+// top: every ranged line (base and effect) rolls in the top quarter of its range (a Soulgrafted Depths boss's drop).
+function buildUnique(key, itemLevel = player.level, tierFor = tierForLevel, { top = false } = {}) {
     const def = uniqueDefs[key],
         level = clamp(itemLevel, 1, mapItemLevel(MAX_MAP_TIER)),
         item = { id: itemId++, slot: def.slot, rarity: "Unique", uniqueKey: key, name: def.name, baseName: def.baseName, type: def.type, hands: def.hands || 1, corrupted: false, flavor: def.flavor, itemLevel: level };
-    item.base = rollUniqueBase(def, level, item.hands);
+    item.base = rollUniqueBase(def, level, item.hands, top);
     item.mods = [];
-    item.mods = def.craftable ? rollAffixes(item, rareModCount(item), level, { chase: false, tierFor }) : shuffle(uniqueModPool(def)).slice(0, def.mods ?? 2).map(stat => scaledAffix(stat, level, tierFor));
-    if (!def.craftable && def.mods !== 0) item.mods.push(...shuffle(uniqueDefenceStats(def, item.mods)).slice(0, UNIQUE_DEFENCE_MODS[def.tier] || 0).map(stat => scaledAffix(stat, level, tierFor)));
-    rollUniqueEffects(item, def);
+    item.mods = def.craftable ? rollAffixes(item, rareModCount(item), level, { chase: false, tierFor }) : uniqueModPicks(item, uniqueModPool(def), def.mods ?? 2, level, tierFor);
+    rollUniqueEffects(item, def, top);
+    if (def.auraLines) item.auraLines = rollAuraLines(def);
     return item
 }
 
-// Uniques of the weaker tiers also roll defence mods from their pool (Life, Energy Shield, Armour, Evasion,
-// resistances, Block), so their defences stand next to a Rare's. Weapons and Heirlooms have none in their pools.
-const UNIQUE_DEFENCE_MODS = { 5: 1, 6: 1, 7: 2, 8: 2, 9: 2 },
+// Abyssal Eye: two different lines from its table, each with its own roll.
+function rollAuraLines(def, count = 2) {
+    return shuffle(def.auraLines.map((line, i) => i)).slice(0, count).map(i => ({ i, value: def.auraLines[i].range[0] === def.auraLines[i].range[1] ? def.auraLines[i].range[0] : rollUniqueValue(def.auraLines[i].range) }))
+}
+
+// Every Unique rolls only its 2 random mods (25 November 2026): weaker tiers no longer add defence mods, so an OK Rare
+// beats them, and Atan's Slot is the way to a third line. Uniques found before keep theirs.
+const UNIQUE_DEFENCE_MODS = {},
     UNIQUE_DEFENCE_STATS = ["life", "energyShield", "armour", "evasion", "block", "fireRes", "coldRes", "lightningRes", "chaosRes", "elementalRes"];
 const uniqueDefenceStats = (def, rolled) => def.slot === "weapon" ? [] : uniqueModPool(def).filter(stat => UNIQUE_DEFENCE_STATS.includes(stat) && !rolled.some(mod => mod.key === stat));
 
@@ -701,8 +806,22 @@ const uniqueDefenceStats = (def, rolled) => def.slot === "weapon" ? [] : uniqueM
 const craftsAsRare = item => item?.rarity === "Rare" || (item?.rarity === "Unique" && Boolean(uniqueDefs[item.uniqueKey]?.craftable));
 
 // The stats a unique's random mods roll from. Heavy Armour uniques can also roll increased Physical
-// Damage Reduction (unless noPhysReduction); poolExclude leaves stats out.
-const uniqueModPool = def => def.pool ? [...uniquePools[def.pool], ...(def.type === "Heavy Armor" && !def.noPhysReduction ? ["physReduction"] : [])].filter(stat => !def.poolExclude?.includes(stat)) : [];
+// Damage Reduction (unless noPhysReduction); every non-weapon, non-jewel unique can roll every Resistance
+// (26 November 2026: a Unique's price is never its res); poolExclude leaves stats out.
+const UNIQUE_RES_STATS = ["fireRes", "coldRes", "lightningRes", "chaosRes", "elementalRes"];
+const uniqueModPool = def => def.pool ? [...new Set([...uniquePools[def.pool], ...(def.type === "Heavy Armor" && !def.noPhysReduction ? ["physReduction"] : []), ...(def.slot !== "weapon" && def.pool !== "jewel" ? UNIQUE_RES_STATS : [])])].filter(stat => !def.poolExclude?.includes(stat)) : [];
+
+// `count` different mods from a unique's pool `keys`, weighted like any roll: affixWeight (spawn) times the total of
+// the mod's tier odds, then its tier from those odds.
+function uniqueModPicks(item, keys, count, level, tierFor = tierForLevel) {
+    const profile = tierFor.profile ? tierFor.profile(level, { mods: [] }) : null,
+        entries = keys.filter(key => affixDefs[key]).map(key => {
+            const odds = profile ? affixTierOdds(key, profile) : null;
+            return { key, odds, weight: affixWeight(key, level, item) * (odds ? oddsTotal(odds) : 1) }
+        }).filter(entry => entry.weight > 0);
+    return weightedPicks(entries, count).map(entry => entry.odds ? affixAt(entry.key, level, pickTier(entry.odds)) : scaledAffix(entry.key, level, tierFor))
+}
+const forcedTier = tier => Object.assign(() => tier, { profile: () => ({ [tier]: 1 }) });
 
 // A unique's base stats (its base type's implicit for jewellery); [min, max] values roll like normal bases.
 // It also gets its named base's Life, Physical Damage taken and weapon implicit when its own base leaves them out.
@@ -715,9 +834,9 @@ function uniqueBaseStats(def) {
     return { ...Object.fromEntries(inherited.filter(stat => named && stat in named).map(stat => [stat, named[stat]])), ...def.base }
 }
 
-function rollUniqueBase(def, level, hands) {
-    const defenceRoll = Math.random();
-    return Object.entries(uniqueBaseStats(def)).map(([stat, value]) => rollBaseStat(stat, value, level, hands, true, defenceRoll))
+function rollUniqueBase(def, level, hands, top = false) {
+    const defenceRoll = top ? .75 + .25 * Math.random() : Math.random();
+    return Object.entries(uniqueBaseStats(def)).map(([stat, value]) => rollBaseStat(stat, value, level, hands, true, defenceRoll, top))
 }
 
 // ----- Unique effect rolls -----
@@ -732,16 +851,17 @@ function uniqueRollStep([min, max]) {
 }
 
 // high = biased to the top of the range (the better of two rolls), for Borrowed Infusion.
-function rollUniqueValue(range, high = false) {
+// top = in the top quarter of the range.
+function rollUniqueValue(range, high = false, top = false) {
     const [min, max] = range,
         step = uniqueRollStep(range),
-        luck = high ? Math.max(Math.random(), Math.random()) : Math.random();
+        luck = top ? .75 + .25 * Math.random() : high ? Math.max(Math.random(), Math.random()) : Math.random();
     return Number((min + Math.round(luck * (max - min) / step) * step).toFixed(3))
 }
 
-function rollUniqueEffects(item, def = uniqueDefs[item.uniqueKey]) {
+function rollUniqueEffects(item, def = uniqueDefs[item.uniqueKey], top = false) {
     const keys = rangedUniqueEffects(def);
-    if (keys.length) item.uniqueRolls = Object.fromEntries(keys.map(key => [key, rollUniqueValue(def.effect[key])]));
+    if (keys.length) item.uniqueRolls = Object.fromEntries(keys.map(key => [key, rollUniqueValue(def.effect[key], false, top)]));
     else delete item.uniqueRolls
 }
 
@@ -761,6 +881,16 @@ function uniqueEffectLines(item) {
         const shown = mode === "%" ? value * 100 : mode === "%more" ? (value - 1) * 100 : mode === "%less" ? (1 - value) * 100 : value;
         return String(Number(shown.toFixed(1)))
     };
+    // Abyssal Eye: its rolled lines, each named by the Aura it needs.
+    const auraLines = def.auraLines ? (item.auraLines || []).map(line => {
+        const spec = def.auraLines[line.i];
+        if (!spec) return "";
+        const [low, high] = spec.range.map(end => Math.abs(end)).sort((a, b) => a - b);
+        return `While you hold ${auras[spec.aura].name}: ` + spec.text.replace(/\{v(%)?\}/g, (match, pct) => {
+            const value = show(Math.abs(line.value), pct ? "%" : ""), lo = show(low, pct ? "%" : ""), hi = show(high, pct ? "%" : "");
+            return lo === hi ? value : `${value}(${lo}–${hi})`
+        })
+    }).filter(Boolean) : [];
     return [...def.text, ...(def.setText || []).map(line => `With another Depths Unique: ${line}`)].map(line => line.replace(/\{(\w+)(%more|%less|%)?\}/g, (match, key, mode) => {
         const range = def.effect[key];
         if (range === undefined) return match;
@@ -768,8 +898,29 @@ function uniqueEffectLines(item) {
         if (!Array.isArray(range)) return value;
         const [low, high] = range.map(end => Number(show(end, mode))).sort((a, b) => a - b);
         return low === high ? value : `${value}(${low}–${high})`
-    }))
+    })).concat(auraLines)
 }
+
+// Tracked uniques: an effect that grows with a per-character counter (player.uniqueCounters, kept by
+// unique key). Holding Alt on the card shows the running total after the line that names the effect.
+// A new tracked effect only needs an entry here: total(per-count value, count) → the bonus, text(total) → its label.
+const UNIQUE_TRACKERS = {
+    rarePackPhys: { total: (per, count) => per * count, text: total => `Total: +${fmtNum(total)} Physical Damage` },
+    // Leech Vessel: the Reserve's fill and whether the save is ready.
+    bloodReserve: { total: () => player?.bloodReserve || 0, text: stored => `Blood Reserve: ${fmtNum(Math.floor(stored))} of ${fmtNum(Math.floor(bloodReserveMax()))}, ${bloodSaveCooldown() ? `recovering ${Math.ceil(bloodSaveCooldown())}s` : "ready"}` }
+};
+
+// Alt readouts for a unique's effect lines, aligned with uniqueEffectLines ("" where a line has no tracker).
+function uniqueTrackerNotes(item) {
+    const def = item.rarity === "Unique" && uniqueDefs[item.uniqueKey];
+    if (!def) return [];
+    const count = player?.uniqueCounters?.[item.uniqueKey] || 0;
+    return [...def.text, ...(def.setText || [])].map(line => {
+        const key = Object.keys(UNIQUE_TRACKERS).find(key => def.effect[key] !== undefined && line.includes(`{${key}`));
+        return key ? UNIQUE_TRACKERS[key].text(UNIQUE_TRACKERS[key].total(uniqueEffectValue(item, key, def), count)) : ""
+    })
+}
+const trackerHtml = note => note ? ` <span class="alt-show unique-tracker">(${escapeHtml(note)})</span>` : "";
 
 // The "(min–max)" range on a Unique's effect line shows only while Alt is held.
 const altRanges = html => html.replace(/\((-?[\d.]+–-?[\d.]+)\)/g, `<span class="alt-show">($1)</span>`);
@@ -806,6 +957,10 @@ function tickBuffs() {
     player.buffs = player.buffs.filter(buff => buff.remaining > 0)
 }
 
+// Stolen mods (Laak's Logic, Rune of the Trophy) belong to the area they were taken in: dropped whenever
+// a map ends or opens and on changing zones, so they never follow you into the next one.
+function dropStolenMods() { player.buffs = player.buffs.filter(buff => !buff.key.startsWith("hh:")) }
+
 // Laak's Logic: "more" damage from stolen Brutal / elemental mods.
 function hhDamageMore() {
     if (!player.buffs.length) return 1;
@@ -815,7 +970,7 @@ function hhDamageMore() {
 // ----- Energy Shield -----
 // A second pool in front of Life. Chaos damage skips it. It recharges ENERGY_SHIELD_RECHARGE of its
 // maximum each second, or ENERGY_SHIELD_FAST_RECHARGE after a second without being hit.
-const ENERGY_SHIELD_RECHARGE = .08,
+const ENERGY_SHIELD_RECHARGE = .03,
     ENERGY_SHIELD_FAST_RECHARGE = .15,
     CI_ES_RECHARGE_MORE = 1.5; // Chaos Inoculation: 50% faster recharge while being hit
 
@@ -833,7 +988,8 @@ function esRecoveryRate(hit = false) {
     // Void Shell: no recharge (the Cult's regeneration still works).
     // Raise Army reserving from Energy Shield (Eldritch Battery) makes it recharge half as fast.
     const recharge = getReservation().es > 0 ? MINION_ES_RESERVED_RECHARGE : 1;
-    return ((hit ? esRechargeWhileHit() : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster()) * (1 - uniqueStat("esRechargeSlow")) * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.cult * townUpgrades.cult.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
+    // Item slow-downs multiply as "less", so recharge never goes below zero (Bone-Lattice Wraps: less while being Hit).
+    return ((hit ? esRechargeWhileHit() * uniqueStat("esRechargeHitLess") : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster() + uniqueStat("esRechargeFaster")) * uniqueStat("esRechargeLess") * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.cult * townUpgrades.cult.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
 }
 
 // Energy Shield: gear + passives, increased by 1% for every INT_PER_ES_PERCENT Intelligence.
@@ -849,7 +1005,7 @@ function getTotalEs() {
         // Undying Vessel reads Mana minus what Raise Army and your aura reserve, so it never loops through Eldritch Battery.
         vessel = brillianceRank("brl_undyingVessel") ? Math.floor(getTotalMana() * Math.max(0, 1 - minionReservePct() - auraManaPct()) * brillianceValue("brl_undyingVessel", "share")) : 0,
         more = (1 + brillianceValue("brl_voidShell", "more")) * (1 + brillianceValue("brl_eternalWard", "more")) * (1 - getPassiveStats().lessLifeEs);
-    const increased = intelligenceEsPct() - brillianceValue("brl_boneCommander", "es") + getGearStats().globalDefences / 100 + getGearStats().esPct + uniqueStat("esIncreased") + getPassiveStats().energyShieldPct + milestoneBonus() + runeStat("esPct");
+    const increased = intelligenceEsPct() - brillianceValue("brl_boneCommander", "es") + getGearStats().globalDefences / 100 + uniqueStat("globalDefences") + boonEsIncrease() + getGearStats().esPct + uniqueStat("esIncreased") + getPassiveStats().energyShieldPct + milestoneBonus() + runeStat("esPct");
     return Math.max(0, Math.floor((gearEs + getPassiveStats().energyShield + uniqueStat("esFlat") + (treeLifeToEs() ? getPassiveStats().life : 0)) * (1 + increased) * uniqueStat("esMore") * (1 + auraStat("esMore")) * more * (1 - mapModTotal("playerEs") / 100) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore()) + vessel)
 }
 
@@ -861,11 +1017,14 @@ function getLifeCap() { return Math.max(1, Math.floor(getMaxHp() * (uniqueStat("
 // ----- Magic and Rare monsters -----
 function rareMonsterName() { return `${rareNameStarts[roll(0, rareNameStarts.length - 1)]}${rareNameEnds[roll(0, rareNameEnds.length - 1)]}` }
 
+// A map pack's chance to be Rare: the map's expected Rares (MAP_RARES_*) spread over its packs. The Labyrinth Depths keep the per-tier chance.
+function mapRareChance(run) { return run.mindscape ? MINDSCAPE_RARES * (1 + mapModTotal("rarePacks") / 100) / MINDSCAPE_PACKS : run.depths ? MONSTER_RARITY_CHANCE.mapRare + MONSTER_RARITY_CHANCE.mapRarePerTier * run.tier : Math.min(MAP_RARES_MAX, MAP_RARES_BASE + MAP_RARES_PER_TIER * run.tier) / mapKillsRequired(run.tier) }
+
 function rollMonsterRarity() {
     if (uniqueMapEffect("allRare")) return "Rare";
     const run = player.mapRun,
         boost = uniqueMapEffect("monsterRarity") || 1,
-        rare = player.level < RARE_MONSTER_MIN_LEVEL ? 0 : (run ? MONSTER_RARITY_CHANCE.mapRare + MONSTER_RARITY_CHANCE.mapRarePerTier * run.tier : MONSTER_RARITY_CHANCE.rare) * boost * (tomeEffect("rareMonsters") || 1),
+        rare = player.level < RARE_MONSTER_MIN_LEVEL ? 0 : (run ? mapRareChance(run) : MONSTER_RARITY_CHANCE.rare) * boost * (tomeEffect("rareMonsters") || 1),
         magic = (run ? MONSTER_RARITY_CHANCE.mapMagic : MONSTER_RARITY_CHANCE.magic) * boost,
         chance = Math.random();
     return chance < rare ? "Rare" : chance < rare + magic ? "Magic" : "Normal"
@@ -882,7 +1041,7 @@ function finishEnemy(foe) {
         const rarity = foe.forceRarity || rollMonsterRarity();
         if (rarity !== "Normal") {
             const reward = monsterRarityRewards[rarity],
-                mods = shuffle(Object.keys(monsterModDefs)).slice(0, rarity === "Magic" ? roll(1, 2) : roll(3, 4) + (foe.herald ? 2 : 0));
+                mods = shuffle(Object.keys(monsterModDefs)).slice(0, rarity === "Magic" ? roll(1, 2) : roll(3, 4) + (foe.herald ? 2 : 0) + mapModTotal("rareExtraMods"));
             let life = reward.life,
                 damage = reward.damage;
             mods.forEach(key => {
@@ -898,6 +1057,7 @@ function finishEnemy(foe) {
             foe.name = rarity === "Magic" ? `${monsterModDefs[mods[0]].name} ${foe.name}` : `${foe.herald ? "Herald " : foe.ambush ? "Treasure Guard " : ""}${rareMonsterName()}`
         }
     }
+    prestigeCovet(foe);
     foe.maxHp = Math.floor(foe.maxHp * (1 + uniqueStat("enemyLife")) * tormentMonsterPower(foe.level));
     foe.damage = Math.floor(foe.damage * (1 + uniqueStat("enemyDamage")) * tormentMonsterPower(foe.level));
     foe.hp = foe.maxHp;
@@ -910,7 +1070,7 @@ function finishEnemy(foe) {
 }
 
 // Life of each pack member: damage lands on the front member and spills into the next.
-// This decides how many members are standing for Area and Chain hits (packTargets).
+// This decides how many members are standing for Area hits (packTargets).
 function packMemberLife(foe) {
     const size = foe.packSize || 1,
         share = foe.maxHp / size,
@@ -918,7 +1078,7 @@ function packMemberLife(foe) {
     return Array.from({ length: size }, (_, i) => clamp(share - (lost - i * share), 0, share))
 }
 
-// The pack's bars as shown (display only). Area and Chain hits spread over the members they strike
+// The pack's bars as shown (display only). Area hits spread over the members they strike
 // (spreadPackHit stores them in foe.packBars); every other change to the pack's Life (single-target hits,
 // damage over time, regeneration) lands front-first, so the bars always add up to its Life.
 function packBarLife(foe) {
@@ -938,18 +1098,22 @@ function packBarLife(foe) {
     return bars
 }
 
-// An Area or Chain hit on the bars: the front standing member takes `main`, the next `struck - 1`
+// An Area hit on the bars: the front standing member takes `main`, the next `struck - 1`
 // standing members take `splash` each, and damage past a member's Life spills into the next one.
 function spreadPackHit(foe, main, splash, struck) {
-    const bars = packBarLife(foe);
+    foe.packBars = spreadOnBars(packBarLife(foe), main, splash, struck)
+}
+function spreadOnBars(bars, main, splash, struck) {
     let carry = 0;
     bars.map((life, i) => i).filter(i => bars[i] > 0).forEach((i, n) => {
         const dealt = carry + (n === 0 ? main : n < struck ? splash : 0);
         carry = Math.max(0, dealt - bars[i]);
         bars[i] = Math.max(0, bars[i] - dealt)
     });
-    foe.packBars = bars
+    return bars
 }
+// Members still standing (bars at 1 Life or more), for Area hits and their ailments.
+const standingMembers = foe => Math.max(1, packBarLife(foe).filter(life => life >= 1).length);
 
 const enemyHasMod = key => Boolean(enemy?.mods?.includes(key));
 
@@ -967,11 +1131,13 @@ function buffSummary() {
     const counts = {};
     player.buffs.forEach(buff => { counts[buff.key] = counts[buff.key] || { stacks: 0, remaining: 0 }; counts[buff.key].stacks++; counts[buff.key].remaining = Math.max(counts[buff.key].remaining, buff.remaining) });
     const heartstone = (player.heartstone || []).reduce((sum, part) => sum + part.perSecond * part.seconds, 0);
-    const names = { adrenaline: "Adrenaline", brokenFaith: "Broken Faith", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload", momentum: "Momentum" };
+    const names = { adrenaline: "Adrenaline", brokenFaith: "Broken Faith", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload", momentum: "Momentum", mistwalk: "Mistwalk", evadeHaste: "Hastened Gait", warSash: "War-Sash", fletchSpent: "Spent Fletching", avarice: "Avarice" };
     return Object.entries(counts).map(([key, info]) => {
         const name = key.startsWith("hh:") ? `${monsterModDefs[key.slice(3)].name} (stolen)` : names[key] || key;
         return { text: `${name}${info.stacks > 1 ? ` ×${info.stacks}` : ""} ${Math.ceil(info.remaining)}s`, title: buffTooltip(key) }
-    }).concat(heartstone >= 1 ? [{ text: `Heartstone ${formatBig(Math.round(heartstone))} Life`, title: "Damage from Hits still to be taken (Dran's Heartstone). Kills remove part of it." }] : [])
+    }).concat(uniqueStat("bloodReserve") && bloodSaveCooldown() ? [{ text: `Vessel recovering ${Math.ceil(bloodSaveCooldown())}s`, title: `Leech Vessel: your Blood Reserve can't save you again for ${Math.ceil(bloodSaveCooldown())} seconds.` }] : [])
+      .concat(prestigeBuffRows())
+      .concat(heartstone >= 1 ? [{ text: `Heartstone ${formatBig(Math.round(heartstone))} Life`, title: "Damage from Hits still to be taken (Dran's Heartstone). Kills remove part of it." }] : [])
 }
 
 // Hover text for every entry in the Buffs list. Any new buff needs a line here.
@@ -979,14 +1145,19 @@ function buffTooltip(key) {
     if (key.startsWith("hh:")) return `Stolen from a Rare monster (Laak's Logic): ${monsterModDefs[key.slice(3)].hh}.`;
     return {
         adrenaline: "Adrenaline: 20% increased Attack Speed, 5% increased Life Regeneration.",
+        avarice: `Avarice: ${Math.round(PRESTIGE_AVARICE_MORE * 100)}% more Damage. Slaying a Coveted monster grants it for ${PRESTIGE_AVARICE_SECONDS} seconds (The Shade Covets).`,
         brokenFaith: `Broken Faith: ${Math.round(uniqueStat("brokenFaith") * 100)}% increased Chaos Damage.`,
         knell: `Each Toll: ${Math.round(KNELL_SPEED * 100)}% increased Attack and Cast Speed (up to ${KNELL_MAX}).`,
         shockedKills: `Each Shocked kill: adds 1 to 15 Lightning Damage (up to ${SHOCKED_KILL_MAX}).`,
         overloadShock: `You are Shocked: you take ${Math.round(SHOCK_EFFECT * 100)}% more Damage from Hits.`,
         felineGrace: "Feline Grace: 100% increased Evasion Rating.",
-        bloodImmune: "Blood Immunity: immune to monster attacks.",
-        fortify: `Fortify: ${Math.round(Math.min(FORTIFY_LESS_CAP, FORTIFY_LESS * fortifyEffect()))}% less Damage taken from Hits. Marauder Melee hits without a shield grant it for ${FORTIFY_DURATION} seconds; with a shield, his Blocks do.`,
+        bloodImmune: "Blood Immunity: immune to monster attacks. The save also cleared all damage still to be taken.",
+        fortify: `Fortify: ${Math.round(Math.min(FORTIFY_LESS_CAP, FORTIFY_LESS * fortifyEffect()) * uniqueStat("fortifyEffectMore"))}% less Damage taken from Hits. Marauder Melee hits without a shield grant it for ${FORTIFY_DURATION} seconds; with a shield, his Blocks do.`,
         momentum: `Momentum: ${Math.round((skills.whirlingBlades.effects.momentum.speed) * 100)}% increased Attack Speed with Whirling Blades. Each kill grants it for ${skills.whirlingBlades.effects.momentum.duration} seconds.`,
+        mistwalk: `Mistwalk: enemies have ${Math.round(uniqueStat("mistwalk") * 100)}% less Accuracy (half against bosses). Evading a Hit grants it for ${MISTWALK_SECONDS} seconds.`,
+        evadeHaste: `Hastened Gait: ${Math.round(uniqueStat("evadeHaste") * 100)}% increased Attack Speed. Evading a Hit grants it for ${EVADE_HASTE_SECONDS} seconds.`,
+        warSash: `Each stack: ${Math.round(uniqueStat("killSpeedStacks") * 100)}% increased Attack Speed (up to ${WAR_SASH_STACKS}). Each kill grants one for ${WAR_SASH_SECONDS} seconds.`,
+        fletchSpent: `Spent Fletching: no Frenzy Charges, and none can be gained. Spending one to blunt a big Hit locks them for ${FLETCH_SECONDS} seconds.`,
         elementalOverload: `Elemental Overload: ${Math.round(getPassiveStats().elementalOverload * 100)}% more Fire, Cold and Lightning Damage. Your Critical Strikes grant it for ${OVERLOAD_SECONDS} seconds.`
     }[key] || chargeTooltip(key)
 }
@@ -1048,44 +1219,114 @@ const isMapItem = item => item?.slot === "map";
 const mapStashCount = () => player.maps.filter(item => !item.bossKey).length;
 const randomBiome = () => Object.keys(labyrinthBiomes)[roll(0, Object.keys(labyrinthBiomes).length - 1)];
 
-// Gear rares carry 3–4 mods (Exalt up to 4); rare maps carry 4–6 (Exalt up to 6).
-function maxMods(item) { return isMapItem(item) ? 6 : 4 }
+// Gear rares carry 3–4 mods (Exalt up to 4); rare maps carry 4–6 (Exalt up to 6). Atan-touched gear holds its own cap.
+function maxMods(item) { return isMapItem(item) ? 6 : item?.modCap || 4 }
 
-function rareModCount(item) { return isMapItem(item) ? roll(4, 6) : roll(3, 4) }
+// ----- Atan-touched items (Mindscape drops) -----
+// A Rare gear or jewel drop that comes out Atan-touched gets a mod cap of 5 or 6 (item.modCap, 1 in ATAN_SIX_SHARE
+// six) and drops with that many mods. The cap stays whatever is done to the item: every Mote, the Crafting Bench and
+// the Interweaver (it keeps its base's) read maxMods and maxSideMods. Never on Uniques. cap: force 5 or 6.
+function atanTouch(item, chance, cap = null) {
+    if (item?.rarity !== "Rare" || isMapItem(item) || item.slot === "heirloom" || Math.random() >= chance) return item;
+    item.modCap = cap || (Math.random() < ATAN_SIX_SHARE ? 6 : 5);
+    while (item.mods.length < item.modCap) {
+        const added = rollAffixes(item, item.modCap - item.mods.length, itemModLevel(item), { tierFor: unidentifiedTier });
+        if (!added.length) break;
+        item.mods.push(...added)
+    }
+    item.name = buildItemName(item);
+    return item
+}
+// ----- Search text: the lines an item's card shows, for every item search (War Chest, Labyrinth maps) -----
+// Name, base and type, tags (Twisted, Mirrored, Atan-touched, Atan's Slot), enchantment, base stats, mods, Atan's
+// Slot and a Unique's effect lines; maps add biome and tier. Unidentified items give only what their card shows.
+function itemSearchLines(item) {
+    const map = isMapItem(item), shown = !item.unidentified,
+        base = (item.base || []).map(mod => mod.key === "spellDamage" || map ? mod : { ...mod, value: localDefenceValue(item, mod) });
+    return [
+        item.name, item.baseName, item.type, item.rarity, map ? (item.bossKey ? "Boss Key" : labyrinthBiomes[item.biome]?.name) : slotLabels[item.slot],
+        ...(map ? (item.mindscape ? ["Mindscape XI"] : [`Tier ${item.mapTier}`, `T${item.mapTier}`]) : []),
+        !shown && "Unidentified", item.corrupted && "Twisted", item.mirrored && "Mirrored", item.modCap && "Atan-touched", item.atan && "Atan's Slot",
+        ...[item.enchant, ...base, ...(item.mods || []), item.atan?.mod].filter(Boolean).map(formatModPlain),
+        ...(shown ? uniqueEffectLines(item).map(line => line.replace(/\(-?[\d.]+–-?[\d.]+\)/g, "")) : []) // ranges show only on Alt
+    ].filter(Boolean)
+}
+
+// The thin eye mark beside an Atan-touched item's name.
+const atanTouchedMark = item => item?.modCap ? `<img class="atan-touched" src="icons/motes/mirror.png" alt="" data-tip="Atan-touched: holds up to ${item.modCap} modifiers">` : "";
+
+// ----- Atan's Slot (Atan's Mote, 2026-11-23) -----
+// item.atan = { side: "prefix" | "suffix", mod: null | mod, origin: null | "crafted" | "rolled" }: a fifth line apart from
+// the item's mods. Only the bench's Atan's Slot actions (town.js) change it; stats, local defences and the duplicate
+// rules read it through modsWithAtan, so neither the slot nor the mods can repeat a stat or its group.
+//   Crafted: the exact mod chosen at the bench; Ascendant raises it to Augmented, Transcendent to Holy, Holy rerolls it.
+//   Rolled: Havoc or Targeted Reroll on the slot alone, chase mods included (a tenth as likely on a Unique). It changes
+//   only by rolling again; only a Void Mote empties it, and the bench can't craft over it.
+const modsWithAtan = item => item.atan?.mod ? [...item.mods, item.atan.mod] : item.mods;
+const ATAN_SLOT_TIP = "Atan's Slot: its own slot, apart from the item's mods. Only the Crafting Bench's Atan's Slot actions change it: Havoc, Null, the bench's other crafts and every other Mote leave it alone.\nCrafted: a mod you choose. Ascendant raises it to Augmented, Transcendent to Holy, and Holy rerolls its values.\nRolled: Havoc or Targeted Reroll on the slot alone, chase mods included. Only a Void Mote empties it.\nItems with a filled slot can't be interwoven.";
+// The slot's line on item cards and the bench (pick = the bench's clickable line that focuses it).
+function atanLineHtml(item, pick = false) {
+    if (!item.atan) return "";
+    const { side, mod, origin } = item.atan;
+    return `<div class="atan-line${mod ? "" : " empty"}${pick ? " atan-pick" : ""}"${pick ? ` data-atan-focus data-tip="Click to work on Atan's Slot alone"` : ` data-tip="${escapeHtml(ATAN_SLOT_TIP)}"`}><img class="atan-eye" src="icons/motes/mirror.png" alt="">${mod ?
+        `<span class="atan-mod">${formatMod({ ...mod, crafted: false })}</span><span class="atan-label">Atan's Slot · ${origin === "rolled" ? "Rolled" : "Crafted"}</span>` :
+        `<span class="atan-mod"><i class="mod-side">(${side === "prefix" ? "p" : "s"})</i> Atan's Slot: empty</span><span class="atan-label">Craft or roll it at the Bench</span>`}</div>`
+}
+
+// An Atan-touched item re-rolls one short of its own cap, or full, as other gear does.
+function rareModCount(item) { return isMapItem(item) ? roll(4, 6) : item?.modCap ? roll(item.modCap - 1, item.modCap) : roll(3, 4) }
 
 function mapKillsRequired(tier) { return 45 + 5 * tier }
 
-// Map monsters' Life multiplier for a tier; pass "damage" for their damage multiplier.
-function mapMonsterPower(tier, kind = "life") { return 1 + (kind === "damage" ? MAP_TIER_DAMAGE : MAP_TIER_POWER) * (tier - 1) }
+// Map monsters' Life (or, with kind "damage", damage) multiplier for a tier.
+function mapMonsterPower(tier, kind = "life") { return (kind === "damage" ? MAP_TIER_DAMAGE_GROWTH : MAP_TIER_GROWTH) ** (tier - 1) }
+
+// The Labyrinth Depths keep the older linear curve: Life multiplier for a tier; pass "damage" for damage.
+function depthsMonsterPower(tier, kind = "life") { return 1 + (kind === "damage" ? MAP_TIER_DAMAGE : MAP_TIER_POWER) * (tier - 1) }
+
+// Which tier band (0 Entry, 1 Middle, 2 Deep) a map tier is in; indexes the BOSS_KEY_SIGILS and LAB_ENRAGE_SECONDS lists.
+const mapBandIndex = tier => MAP_TIER_BANDS.findIndex(band => tier <= band.maxTier);
 
 function mapItemLevel(tier) { return MAX_LEVEL + 2 * tier }
 
 // Higher map tiers roll Greater and Exalted map mods more often.
-function mapModTier(mapTier) {
+function mapModTier(mapTier, mindscape = false) {
     const rollValue = Math.random(),
         exalted = .03 + .02 * mapTier;
+    // Mindscape mods reach the Abyssal tier ("Divine" internally).
+    if (mindscape) return rollValue < .08 ? "Divine" : rollValue < .30 ? "Exalted" : rollValue < .65 ? "Greater" : "Lesser";
     if (rollValue < exalted) return "Exalted";
     if (rollValue < exalted + .40) return "Greater";
     return "Lesser"
 }
 
+// Mindscape mods grow MINDSCAPE_MOD_GROWTH per Infinite rank, up to the mod's ceiling (open-ended mods have none).
 function mapModValue(key, tier, rollFraction) {
-    const [min, max] = mapModDefs[key].tiers[Math.max(0, tierOrder.indexOf(tier))];
-    return Math.round(min + rollFraction * (max - min))
+    const def = mapModDefs[key],
+        [min, max] = def.tiers[clamp(tierOrder.indexOf(tier), 0, def.tiers.length - 1)],
+        value = (min + rollFraction * (max - min)) * (def.mindscape ? 1 + MINDSCAPE_MOD_GROWTH * getInfiniteRank() : 1);
+    return Math.round(Math.min(value, def.ceiling ?? Infinity))
 }
+// A Mindscape's mods at your Infinite rank now.
+function refreshMindscapeMods(item) {
+    if (item?.mindscape) item.mods.forEach(mod => { if (mapModDefs[mod.key] && Number.isFinite(mod.roll)) mod.value = mapModValue(mod.key, mod.tier, mod.roll) })
+}
+// The map mods an item can roll: Mindscapes roll only Mindscape mods, every other map only the rest.
+const mapModPool = item => Object.keys(mapModDefs).filter(key => Boolean(mapModDefs[key].mindscape) === Boolean(item?.mindscape));
 
 function makeMapMod(key, mapTier) {
-    const tier = mapModTier(mapTier),
+    const tier = mapModTier(mapTier, mapModDefs[key].mindscape),
         rollFraction = Math.random(),
         mod = { key, tier, roll: rollFraction, value: mapModValue(key, tier, rollFraction) };
     if (key === "monsterElemental") mod.element = ["fire", "cold", "lightning"][roll(0, 2)];
+    else if (mapModDefs[key].element) mod.element = mapModDefs[key].element;
     return mod
 }
 
 // Rolls `count` different map mods that `item` doesn't already have, keeping its prefix/suffix limits.
 function rollMapMods(item, count) {
     const existing = item.mods.map(mod => mod.key),
-        entries = Object.keys(mapModDefs).filter(key => !existing.includes(key)).map(key => ({ key, weight: 1, side: mapModDefs[key].side }));
+        entries = mapModPool(item).filter(key => !existing.includes(key)).map(key => ({ key, weight: 1, side: mapModDefs[key].side }));
     return sidedPicks(item, entries, count).map(entry => makeMapMod(entry.key, item.mapTier))
 }
 
@@ -1095,6 +1336,14 @@ function makeMap(tier, rarity = rollMapItemRarity(), biome = randomBiome()) {
     const item = { id: itemId++, slot: "map", type: "Map", itemLevel: mapItemLevel(tier), rarity, biome, mapTier: tier, baseName: `${labyrinthBiomes[biome].name} Map`, base: [], mods: [], hands: 1, corrupted: false };
     if (rarity === "Magic") item.mods = rollMapMods(item, 1);
     if (rarity === "Rare") item.mods = rollMapMods(item, rareModCount(item));
+    item.name = buildItemName(item);
+    return item
+}
+
+// A Mindscape: always Rare, Tier 10, Mindscape mods only (see MINDSCAPE_SHARE).
+function makeMindscape(biome = randomBiome()) {
+    const item = { ...makeMap(MAX_MAP_TIER, "Normal", biome), mindscape: true, rarity: "Rare", baseName: `${labyrinthBiomes[biome].name} Mindscape` };
+    item.mods = rollMapMods(item, rareModCount(item));
     item.name = buildItemName(item);
     return item
 }
@@ -1114,30 +1363,31 @@ function makeUniqueMap(key = Object.keys(uniqueMapDefs)[roll(0, Object.keys(uniq
 }
 
 // A map's (or open map run's) unique-map effect lines, and an open run's Labyrinth Tomes.
-const mapEffectText = item => [...(uniqueMapDefs[item?.uniqueMapKey]?.text || []), ...(item?.tomes || []).map(key => `${TOME_DEFS[key].name}: ${TOME_DEFS[key].text}`)];
+// A Boss Key also shows the damage per second that kills its boss before the enrage.
+const mapEffectText = item => [...(item?.bossKey ? [`DPS needed: ${formatBig(bossKeyDpsNeeded(item))} (boss Life ÷ its ${labEnrageSeconds(item.mapTier)}s enrage)`] : []), ...(uniqueMapDefs[item?.uniqueMapKey]?.text || []), ...(item?.tomes || []).map(key => `${TOME_DEFS[key].name}: ${TOME_DEFS[key].text}`)];
 
 function mapModYield(mod, field) {
-    const def = mapModDefs[mod.key];
-    return def ? def[field][Math.max(0, tierOrder.indexOf(mod.tier))] : 0
+    return mapModDefs[mod.key]?.[field]?.[Math.max(0, tierOrder.indexOf(mod.tier))] || 0
 }
 
 // Item Quantity / Item Rarity (%) a map gives: a base from its tier plus every mod's share.
 function getMapQuantity(item) { return item.uniqueMapKey ? UNIQUE_MAP_QUANTITY : MAP_TIER_QUANTITY * item.mapTier + item.mods.reduce((sum, mod) => sum + mapModYield(mod, "quantity"), 0) }
 
-function getMapRarity(item) { return item.uniqueMapKey ? UNIQUE_MAP_RARITY : MAP_TIER_RARITY * item.mapTier + item.mods.reduce((sum, mod) => sum + mapModYield(mod, "rarity"), 0) }
+function getMapRarity(item) { return item.uniqueMapKey ? UNIQUE_MAP_RARITY : MAP_TIER_RARITY * item.mapTier + item.mods.reduce((sum, mod) => sum + mapModYield(mod, "rarity"), 0) + (item.mindscape ? MINDSCAPE_RARITY : 0) }
 
 // Every gear drop is a cascade, like PoE: it rolls for Unique first (UNIQUE_DROP_CHANCE, see defeatEnemy),
 // then for Rare, then for Magic, and is Normal if every roll fails. In zones the Rare and Magic chances climb
 // with item level, so low zones drop mostly Normal and Magic gear: Rare 4% -> 37% and Magic 40% -> 80% from
-// item level 1 to 50. In maps the Rare chance starts at 82% (Tier 1) and climbs .75% per item level, and Normals
-// never drop. Item Rarity multiplies the odds of the Rare roll (half of it for Magic), so it never passes 100%.
+// item level 1 to 50. In maps the Rare chance is MAP_RARE_BASE plus MAP_RARE_PER_ILVL per item level over 50 (Tier 1
+// 70.5%, Tier 10 93%), at most MAP_RARE_CAP; the rest is Magic and Normals never drop. Item Rarity multiplies the odds
+// of the Rare roll (half of it for Magic), so it never passes 100%.
 const UNIQUE_DROP_CHANCE = .015, EARLY_UNIQUE_MORE = 3; // Zones 1-2 roll uniques 3x as often (4.5%)
 
 const rarityOdds = (chance, bonus) => chance * (1 + bonus) / (1 + chance * bonus);
 
 function rollLootRarity(itemLevel, rarityBonus, inZone = true) {
     const t = clamp((itemLevel - 1) / (MAX_LEVEL - 1), 0, 1),
-        rareChance = rarityOdds(rarityOdds(inZone ? .04 + .33 * t : .80 + .0075 * (itemLevel - MAX_LEVEL), rarityBonus), tormentScale(TORMENT_RARE) - 1),
+        rareChance = rarityOdds(rarityOdds(inZone ? .04 + .33 * t : Math.min(MAP_RARE_CAP, MAP_RARE_BASE + MAP_RARE_PER_ILVL * (itemLevel - MAX_LEVEL)), rarityBonus), tormentScale(TORMENT_RARE) - 1),
         magicChance = inZone ? rarityOdds(.40 + .40 * t, rarityBonus * .5) : 1;
     return Math.random() < rareChance ? "Rare" : Math.random() < magicChance ? "Magic" : "Normal"
 }
@@ -1149,7 +1399,7 @@ function getItem(id) { return player.inventory.find(item => item.id === id) || p
 
 // Also finds items in the War Chest, for display only (getItem leaves them out so nothing can
 // craft or sell them in place).
-function findItem(id) { return getItem(id) || warbandEntryById(id)?.item || companyItemById(id) || roamerItemById(id) }
+function findItem(id) { return getItem(id) || warbandEntryById(id)?.item || companyItemById(id) || roamerItemById(id) || vendorItemById(id) }
 
 function getEquippedItem(slot) { return getItem(player.equipped[slot]) }
 
@@ -1158,6 +1408,8 @@ function getEquippedItem(slot) { return getItem(player.equipped[slot]) }
 const HEIRLOOM_SLOTS = ["heirloom", "heirloom2"],
     heirloomSlotOpen = slot => slot !== "heirloom2" || infiniteUnlocked(),
     isChaseHeirloom = item => item?.rarity === "Unique" && Boolean(uniqueDefs[item.uniqueKey]?.chase),
+    // One copy only: chase Heirlooms and Uniques marked oneCopy (the Abyssal Eye, Laak's Sleepless Eye, Atan's Tear).
+    isOneCopyUnique = item => isChaseHeirloom(item) || Boolean(item?.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.oneCopy),
     // The worn Heirloom that blocks off-hands (Gravewake Ichor), if any.
     ichorItem = () => HEIRLOOM_SLOTS.map(getEquippedItem).find(item => item?.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.noOffhand);
 
@@ -1168,6 +1420,6 @@ const isLegendary = item => item?.rarity === "Unique" && Boolean(uniqueDefs[item
 // True if the other Heirloom slot already holds this same chase Heirloom.
 function chaseHeirloomWorn(item, slot) {
     const other = getEquippedItem(slot === "heirloom" ? "heirloom2" : "heirloom");
-    return isChaseHeirloom(item) && other?.uniqueKey === item.uniqueKey && other !== item
+    return isOneCopyUnique(item) && other?.uniqueKey === item.uniqueKey && other !== item
 }
 

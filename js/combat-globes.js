@@ -49,6 +49,8 @@
         }
     }
 
+    window.globeTextures = () => (bake(), T);
+
     // ---------- Small drawing helpers ----------
     const work = [];
     const scratch = (i, w, h) => { const c = work[i] ||= document.createElement("canvas"); c.width = w; c.height = h; return [c, c.getContext("2d")] };
@@ -420,8 +422,8 @@
         col.insertAdjacentHTML("afterbegin", `<div class="gl-panel-head"><h3 class="gl-grip">Character</h3><span><button type="button" class="gl-ctl gl-lock" data-tip="Lock in place: clicks pass through. Hover the padlock to unlock.">${svg("M3.5 6.5h7v6h-7zM5 6.5V4.5a2 2 0 0 1 4 0v2")}</button><button type="button" class="gl-ctl gl-pop">Pop Out</button></span></div>`);
         col.insertAdjacentHTML("beforeend", `<div class="gl-panel-foot"><button type="button" class="gl-ctl gl-reattach">Reattach</button></div>`);
         q("#combatView .exile-column > .fighter").insertAdjacentHTML("afterbegin", `<button type="button" class="gl-ctl gl-mini-out" data-tip="Pop out Est. DPS and Effective Life">${svg("M8 2h4v4M12 2 7 7M10 9v3H2V4h3")}</button>`);
-        grid.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-hide" data-tip="Hide Panel">${svg("M8.5 3 4.5 7l4 4")}</button>`);
-        stage.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-show" data-tip="Character Panel">${svg("M5.5 3l4 4-4 4")}</button><div class="gl-top"></div>`
+        grid.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-hide" data-tip="Hide Panel (C)" aria-keyshortcuts="C">${svg("M8.5 3 4.5 7l4 4")}</button>`);
+        stage.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-show" data-tip="Character Panel (C)" aria-keyshortcuts="C">${svg("M5.5 3l4 4-4 4")}</button><div class="gl-top"></div>`
             + `<div class="gl-hud"><canvas class="gl-dock"></canvas><canvas class="gl-xp" data-tip=""></canvas><canvas class="gl-globe gl-life"></canvas><canvas class="gl-globe gl-mana"></canvas><div class="gl-val gl-life"></div><div class="gl-val gl-mana"></div></div>`
             + `<div class="gl-mini" hidden><div class="gl-mini-vals"></div><button type="button" class="gl-ctl gl-mini-in" data-tip="Put back in the panel">${svg("M3.5 3.5l7 7M10.5 3.5l-7 7")}</button></div><div class="gl-menu" hidden></div>`);
         el("combatView").append(q(".gl-mini")); // free of the Battleground: it can sit anywhere on the page
@@ -465,6 +467,8 @@
     function drag(handle, can, place, box) {
         dragByHandle(handle, box, can, (x, y) => { Object.assign(prefs(), place(x, y)); position() }, requestAutosave)
     }
+    // C in combat: slide the Character panel out or away (only while the globes hide it).
+    window.globesTogglePanel = () => gl.on && (setPref({ open: !prefs().open }), true);
     function setPref(change) { Object.assign(prefs(), change); requestAutosave(); applyState(); if ("scale" in change || "hide" in change) layout(); else values() }
     function applyState() {
         const p = prefs(), cv = el("combatView");

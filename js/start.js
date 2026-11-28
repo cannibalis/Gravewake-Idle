@@ -68,7 +68,7 @@ const ngSkillLook = (key, style) => BG_SKILL_LOOK[key] || { color: "#ecd9a0", sh
 function ngDemoPlan(key, cls) {
     const skill = skills[key], look = ngHeroLook(cls, key), fx = ngSkillLook(key, look.style), D = NG_DEMO,
         heroX = look.style === "melee" ? D.packX - 50 : D.packX - 160,
-        struck = skill.target === "aoe" || skill.target === "chain" ? [0, 1, 2] : [0],
+        struck = skill.target === "aoe" ? [0, 1, 2] : [0],
         chest = i => ({ x: D.packX + D.spots[i][0], y: D.ground + D.spots[i][1] * .65 - 24 }),
         feet = i => ({ x: D.packX + D.spots[i][0], y: D.ground + D.spots[i][1] * .65 }),
         swing = 420, release = 120 + swing * (look.style === "melee" ? .45 : .5),
@@ -267,23 +267,25 @@ function tutMark(article, re) {
     const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), nodes = [];
     while (walk.nextNode()) nodes.push(walk.currentNode);
     nodes.forEach(node => {
-        const parts = node.nodeValue.split(re);
-        if (parts.length < 2) return;
-        node.replaceWith(...parts.map((text, i) => {
-            if (i % 2 === 0) return text;
+        const text = node.nodeValue, parts = [];
+        let at = 0;
+        for (const hit of text.matchAll(re)) {
+            if (!hit[0]) continue; // a pattern that can match nothing marks nothing
             const mark = document.createElement("mark");
             mark.className = "tut-hit";
-            mark.textContent = text;
-            return mark
-        }))
+            mark.textContent = hit[0];
+            parts.push(text.slice(at, hit.index), mark);
+            at = hit.index + hit[0].length
+        }
+        if (parts.length) node.replaceWith(...parts, text.slice(at))
     })
 }
 function tutUnmark() {
     el("tutReader").querySelectorAll("mark.tut-hit").forEach(mark => { const parent = mark.parentNode; mark.replaceWith(mark.textContent); parent.normalize() })
 }
 function openTutorial(id = "") {
-    const q = tutQuery(), needle = q.toLowerCase(), reading = Boolean(id || q);
-    const found = q ? tutArticles.filter(a => a.textContent.toLowerCase().includes(needle)) : tutArticles;
+    const q = tutQuery(), re = searchRegex(q), reading = Boolean(id || q);
+    const found = re ? tutArticles.filter(a => re.test(a.textContent)) : tutArticles;
     el("tutorials").classList.toggle("tut-open", reading);
     el("tutDirectory").hidden = reading;
     el("tutRail").hidden = el("tutReader").hidden = !reading;
@@ -295,9 +297,9 @@ function openTutorial(id = "") {
     el("tutNoMatch").hidden = !q || found.length > 0;
     el("tutNoMatch").textContent = `Nothing in the Tutorials mentions “${q}”.`;
     tutUnmark();
-    if (q) {
-        const re = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
-        found.forEach(a => tutMark(a, re))
+    if (re && !re.neg) {
+        const marks = new RegExp(re.source, "gi");
+        found.forEach(a => tutMark(a, marks))
     }
     el("tutorials").scrollTop = el("tutReader").scrollTop = 0
 }

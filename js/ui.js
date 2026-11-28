@@ -57,7 +57,7 @@ function ensureSkillShield() {
 function getSkillStats(skillKey) {
     const skill = skills[skillKey];
     if (!skill) return null;
-    const mastered = player && player.level >= 40 && skill.mastered,
+    const mastered = skillsMastered() && skill.mastered,
         stats = { ...skill, ...(mastered ? skill.mastered : {}), baseCooldown: skill.cooldown, isMastered: Boolean(mastered), ownConvert: skill.effects?.convert };
     return applyRunes(skill.minion ? armySkill(stats, Boolean(mastered)) : stats, skillKey)
 }
@@ -79,7 +79,7 @@ const ARMY_SKULL = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6
 const armyName = () => `${armyCount()} ${armyCount() === 1 ? minionWord(1) : minionTypes[armyState().type].name}${armyState().type === "mages" ? ` (${armyState().element})` : ""}`;
 const armyFigure = (type, element, i = 0) => `<svg class="army-figure army-${type}${type === "mages" ? ` army-${element.toLowerCase()}` : ""}" style="--i:${i}" viewBox="0 0 24 24" aria-hidden="true">${ARMY_FIGURES[type]}</svg>`;
 
-// Combat panel: the army beside your Exile (it flares on each volley; see logVolley).
+// Combat panel: the army beside your Survivor (it flares on each volley; see logVolley).
 function renderArmyRow() {
     const row = el("armyRow");
     row.hidden = !usingArmy();
@@ -101,7 +101,7 @@ function armyStatsHtml() {
         spell = gear.spell + passives.spell + uniqueStat("spellIncreased"),
         element = skill.element === "Physical" ? elementIncreased("Physical", gear, passives) : elementIncreased(skill.element, gear, passives);
     return `<p class="tiny">${escapeHtml(type.text)}</p><div class="army-stats">`
-        + row("Army", escapeHtml(armyName()), `${skill.element}${skill.target ? ` · ${skill.target === "aoe" ? "Area" : "Chain"}` : " · Single target"}${skill.isMastered ? " · Mastered" : " · Mastered at level 40"}`)
+        + row("Army", escapeHtml(armyName()), `${skill.element}${skill.target === "aoe" ? " · Area" : " · Single target"}${skill.isMastered ? " · Mastered" : " · Mastered at level 40"}`)
         + row("Damage per minion hit", formatBig(volley * skill.effects.boltDamage), `average, before critical strikes · includes ${pct(type.manaDamage)} of maximum Mana (${formatBig(getTotalMana() * type.manaDamage)})`)
         + row("Volley damage", formatBig(volley * skill.effects.boltDamage * skill.minionCount), `${skill.minionCount} full hit${skill.minionCount === 1 ? "" : "s"}, each rolling its own critical strike`)
         + row("Volleys per second", fmtNum(1000 / getSkillInterval(skill, true)), "Cast Speed applies")
@@ -109,7 +109,7 @@ function armyStatsHtml() {
         + row("Critical Strike", `${fmtNum(getCritChance(skill, true))}% ×${fmtNum(getCritMultiplier(true))}`, "with your usual charges")
         + row("Increased Spell Damage", pct(spell))
         + row(`Increased ${skill.element} Damage`, pct(element))
-        + row("Upkeep", `${(armyUpkeepEach() * skill.minionCount).toFixed(1)} per second`, `${armyUpkeepEach().toFixed(1)} per minion while you fight, ${brillianceRank("brl_eldritchBattery") ? "paid from Energy Shield first (Eldritch Battery)" : `paid from Mana (Mana Regeneration ${getManaRegen().toFixed(1)}/s)`} · minions you can't pay for don't strike`)
+        + row("Upkeep", `${(armyUpkeepEach() * skill.minionCount).toFixed(1)} per second`, `${armyUpkeepEach().toFixed(1)} per minion while you fight (${pct(MINION_UPKEEP_PCT)} of maximum Mana), ${brillianceRank("brl_eldritchBattery") ? "paid from Energy Shield first (Eldritch Battery)" : `paid from Mana (Mana Regeneration ${getManaRegen().toFixed(1)}/s)`} · minions you can't pay for don't strike`)
         + row("Reserved", `${pct(reserved.pct)} of maximum Mana`, `${reserved.mana ? `${formatBig(reserved.mana)} Mana` : ""}${reserved.mana && reserved.es ? " + " : ""}${reserved.es ? `${formatBig(reserved.es)} Energy Shield (Eldritch Battery, so it recharges half as fast)` : ""}${!reserved.total ? "nothing" : ""} · (${pct(MINION_RESERVE_BASE)} + ${pct(MINION_RESERVE_EACH)} per minion) ÷ (1 + ${pct(reservationEfficiency())} Reservation Efficiency${skill.isMastered ? `, ${pct(MINION_MASTERED_EFFICIENCY)} from mastery` : ""})`)
         + row("Army you can use", `${minionCap()} ${minionWord(minionCap())}`, brillianceRank("brl_eldritchBattery") ? "while the reservation stays within 100% of maximum Mana" : "while the reservation stays within 100% of maximum Mana and leaves Mana for one second of upkeep")
         + `</div>`
@@ -127,13 +127,25 @@ function showStartPanel(panel = "mainMenu") {
 // Pack targeting, shown on skill cards and in the Change Skill window.
 function skillTargetText(skill) {
     if (skill.target === "aoe") return `Area: also hits every other monster in a pack for ${Math.round(AOE_SPLASH * 100)}%`;
-    if (skill.target === "chain") return `Chain: also hits up to ${CHAIN_TARGETS} more monsters in a pack for ${Math.round(CHAIN_SPLASH * 100)}% each`;
     return `Single target: deals ${Math.round(SINGLE_TARGET_MORE * 100)}% more damage`
 }
 
 // Skills of `classKey` first, then the rest, each group in table order.
 const skillsForClass = classKey => Object.entries(skills).sort(([, a], [, b]) => (skillClass(b) === classKey) - (skillClass(a) === classKey));
 
+// Gold gained: the Hero Bar's gold swells and glows for half a second (each gain restarts it smoothly).
+const heroGoldSeen = { player: null, gold: 0 };
+let heroGoldPulse = null;
+function pulseHeroGold() {
+    const node = el("heroGold");
+    if (!node.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    heroGoldPulse?.cancel();
+    heroGoldPulse = node.animate([
+        { transform: "scale(1)", textShadow: "0 0 0 rgba(241, 209, 138, 0)" },
+        { transform: "scale(1.06)", textShadow: "0 0 9px rgba(241, 209, 138, 0.75)", offset: 0.3 },
+        { transform: "scale(1)", textShadow: "0 0 0 rgba(241, 209, 138, 0)" }
+    ], { duration: 500, easing: "cubic-bezier(.25, .1, .25, 1)" })
+}
 function renderPlayer() {
     const character = classes[player.classKey],
         gear = getGearStats(),
@@ -145,6 +157,9 @@ function renderPlayer() {
     // Gold under the title on every screen (in full up to 9,999,999, then 12.3M; exact amount on hover).
     const gold = Math.floor(player.gold);
     setHtml("heroGold", `<span data-tip="${gold.toLocaleString("en-US")} gold"><b>${gold < 1e7 ? gold.toLocaleString("en-US") : formatBig(gold)}</b> gold</span>`);
+    if (heroGoldSeen.player === player && gold > heroGoldSeen.gold) pulseHeroGold();
+    heroGoldSeen.player = player;
+    heroGoldSeen.gold = gold;
     el("heroMeta").textContent = player.mapRun ? `Endless Labyrinth: ${player.mapRun.name}` : "";
     el("passivePoints").textContent = getPassivePointsAvailable();
     el("passivePoints").parentNode.hidden = !getPassivePointsAvailable();
@@ -190,12 +205,12 @@ function renderPlayer() {
     const statsHtml = `<div class="qs-head">${qsCell("Est. DPS", formatBig(getDpsEstimate()), "dps", dpsSplitText())}${qsCell("Effective Life", formatBig(getEffectiveHp()), "life", "Raw damage you can take against this zone's (or map's) enemy mix, after every defence")}</div>`
         + qsSection("off", "Offence", [[qsCell("Crit Chance", `${fmtNum(getCritChance(skill))}%`, "crit"), qsCell("Crit Multi", `×${fmtNum(getCritMultiplier())}`, "crit")]])
         + qsSection("def", "Defence", [[maxEs > 0 ? qsCell("Energy Shield", formatBig(maxEs), "es") : "", qsCell("Life Regen", `${getLifeRegen().toFixed(1)}/s`, "life"), qsCell("Block", `${getBlockChance()}%`, "block")],
-            [qsCell("Armour", `${formatBig(armour)} (${Math.round(physicalArmourReduction(armour, zoneHit) * 100)}%)`, "armour", "Reduces Physical hits, best against many small ones"), qsCell("Evasion", `${formatBig(getEvasion())} (${getEvadeChance()}%)`, "evasion", `Chance to evade a hit from a level ${currentMonsterLevel()} monster; higher-level monsters are harder to evade`)]])
+            [qsCell("Armour", `${formatBig(armour)} (${Math.round(armourAndItemPhysReduction(armour, zoneHit) * 100)}%)`, "armour", "Reduces Physical hits, best against many small ones"), qsCell("Evasion", `${formatBig(getEvasion())} (${getEvadeChance()}%)`, "evasion", `Chance to evade a hit from a level ${currentMonsterLevel()} monster; higher-level monsters are harder to evade`)]])
         + qsSection("res", "Resistances", [[["fire", "Fire"], ["cold", "Cold"], ["lightning", "Lightning"], ["chaos", "Chaos"]].map(([type, name]) => qsCell(name, `<span class="res-${type}">${type === "chaos" && hasChaosInoculation() ? "Immune" : `${res.effective[type]}%`}</span>`))], escapeHtml(`Fire ${resText("fire")} · Cold ${resText("cold")} · Lightning ${resText("lightning")} · Chaos ${resText("chaos")}${res.penalty ? `
 This zone: −${res.penalty}% elemental${res.chaosPenalty ? `, −${res.chaosPenalty}% Chaos` : ""} resistances` : ""}`))
-        + (auraDef() ? qsAura(player.aura) : "");
+        + (heldAuras().length ? qsAura(heldAuras()) : "");
     // Buffs come and go, so in combat they sit under the Equipped Skill section rather than above it.
-    const buffsHtml = player.buffs.length ? buffSummary().map(buff => `<span class="stat-buff"${buff.title ? ` data-tip="${escapeHtml(buff.title)}"` : ""}>${escapeHtml(buff.text)}</span>`).join("") : "";
+    const buffsHtml = buffSummary().map(buff => `<span class="stat-buff"${buff.title ? ` data-tip="${escapeHtml(buff.title)}"` : ""}>${escapeHtml(buff.text)}</span>`).join("");
     setHtml("playerStats", statsHtml);
     setHtml("playerBuffs", buffsHtml);
     setHtml("skillRunes", skillRunesHtml());
@@ -230,8 +245,8 @@ const qsCell = (label, value, tint = "", title = "") => `<span class="qs-cell${t
 // Its name links to Detailed Stats (openDetailedStats).
 const qsSection = (glyph, name, rows, title = "") => `<div class="qs-sec"${title ? ` data-tip="${title}"` : ""}><svg class="qs-glyph" viewBox="0 0 24 24" aria-hidden="true">${QS_GLYPHS[glyph]}</svg><span class="qs-title stat-link" role="link" data-detailed-stats data-tip="More Details...">${name}</span>${rows.map(row => row.filter(Boolean)).map(row => `<div class="qs-row" style="--n:${row.length}">${row.join("")}</div>`).join("")}</div>`;
 // The held aura (under Resistances): its gem, name and level. Reservation and effect stay on the paperdoll and in Buffs.
-const qsAura = key => `<div class="qs-sec"><svg class="qs-glyph" viewBox="0 0 24 24" aria-hidden="true">${QS_GLYPHS.aura}</svg><span class="qs-title stat-link" role="link" data-detailed-stats data-tip="More Details...">Aura</span>`
-    + `<div class="qs-aura on" style="${auraLookVars(key)}" data-tip="${escapeHtml(auraLevelTip(key))}">${auraGem(key)}<span><b>${escapeHtml(auras[key].name)}</b><em>Level ${AURA_NUMERALS[auraLevel()]}</em></span></div></div>`;
+const qsAura = keys => `<div class="qs-sec"><svg class="qs-glyph" viewBox="0 0 24 24" aria-hidden="true">${QS_GLYPHS.aura}</svg><span class="qs-title stat-link" role="link" data-detailed-stats data-tip="More Details...">${keys.length > 1 ? "Auras" : "Aura"}</span>`
+    + keys.map(key => `<div class="qs-aura on" style="${auraLookVars(key)}" data-tip="${escapeHtml(auraLevelTip(key))}">${auraGem(key)}<span><b>${escapeHtml(auras[key].name)}</b><em>Level ${AURA_NUMERALS[auraLevel()]}</em></span></div>`).join("") + `</div>`;
 const statCell = (label, value, tint = "", title = "") => `<span class="stat${tint ? ` stat-${tint}` : ""}"${title ? ` data-tip="${title}"` : ""}><em>${label}</em><b>${value}</b></span>`;
 
 function renderEnemy() {
@@ -263,11 +278,11 @@ function renderEnemy() {
     el("enemyLifeBar").hidden = pack;
     el("enemyPackBars").hidden = !pack;
     const memberMax = Math.max(1, Math.round(share));
-    if (pack) setHtml("enemyPackBars", members.map(life => `<div class="pack-member ${life > 0 ? "" : "slain"}"><span class="pack-hp">${formatBig(Math.min(Math.ceil(life), memberMax))} / ${formatBig(memberMax)}</span><div class="bar health"><span style="width:${percent(life, share)}%"></span></div></div>`).join(""));
+    if (pack) setHtml("enemyPackBars", members.map(life => `<div class="pack-member ${life > 0 ? "" : "slain"}" data-tip="Pack damage is reduced for each slain member."><span class="pack-hp">${formatBig(Math.min(Math.ceil(life), memberMax))} / ${formatBig(memberMax)}</span><div class="bar health"><span style="width:${percent(life, share)}%"></span></div></div>`).join(""));
     const type = enemy.damageType || "physical";
     const statuses = enemyStatusSummary();
     if (enemy.cleaved) statuses.push(`Cleaved ×${enemy.cleaved}`);
-    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Your Debuffs</span><span>${statuses.map(text => `<span class="kw-${ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${escapeHtml(text)}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage))}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Infinite ×${formatNumber(Number(infiniteEnemyMore().toFixed(2)))} life and damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Infinite rank and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
+    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Your Debuffs</span><span>${statuses.map(text => `<span class="kw-${ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${effectMarkup(escapeHtml(text))}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage), "", `One hit from this monster, before your defences`)}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life", "How much of each hit gets through your defences")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Infinite ×${formatNumber(Number(infiniteEnemyMore().toFixed(2)))} life, ×${formatNumber(Number(infiniteEnemyDamageMore().toFixed(2)))} damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Infinite rank and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
 }
 
 // The enemy strip under the Battleground: figure-over-name tablets in two halves split by hairlines (see .el-* in styles.css).
@@ -289,10 +304,48 @@ const DS_TINTS = {
     "Effective HP": "life", "Maximum Life": "life", "Life Regeneration": "life", "Life on Kill": "life", "Life Leech": "life",
     "Maximum Energy Shield": "es", "Energy Shield Recharge": "es", "Energy Shield Leech": "es",
     "Maximum Mana": "mana", "Mind Over Matter": "mana", "Mana Regeneration": "mana", "Mana on Kill": "mana",
-    "Armour": "armour", "Block Chance": "armour", "Damage Reduction": "armour", "Evasion Rating": "evasion",
+    "Armour": "armour", "Less Physical Damage taken from Hits": "armour", "Block Chance": "armour", "Damage Reduction": "armour", "Evasion Rating": "evasion",
     "Estimated DPS": "dps", "Hit DPS": "dps", "Damage over Time DPS": "dps", "Average Hit": "dps", "Critical Strike Chance": "dps", "Critical Strike Multiplier": "dps",
     "Gold found": "gold"
 };
+// What a Detailed Stats line does, in one plain line, shown above where it comes from.
+const DS_HELP = {
+    "Estimated DPS": "Damage you deal each second to one target, hits and damage over time together.",
+    "Hit DPS": "Damage your hits deal each second.",
+    "Damage over Time DPS": "Damage that keeps hurting after the hit, each second.",
+    "Average Hit": "Damage of one typical hit.",
+    "Critical Strike Chance": "Chance for a hit to strike critically.",
+    "Critical Strike Multiplier": "How much harder a critical strike hits than a normal one.",
+    "Non-critical hits deal less": "Hits that don't strike critically deal this much less.",
+    "Attack Speed": "Attacks each second.",
+    "Cast Speed": "Casts each second.",
+    "Uses per second": "Times your skill is used each second.",
+    "Extra Hit Chance": "Chance for an attack to hit once more.",
+    "Double Cast Chance": "Chance for a spell to cast twice.",
+    "Mana Cost": "Mana spent each time you use your skill.",
+    "Effective HP": "Raw damage you can take here before you die, after every defence.",
+    "Maximum Life": "Reach zero Life and you die.",
+    "Maximum Energy Shield": "Takes damage before your Life, and recharges.",
+    "Energy Shield Recharge": "How fast your Energy Shield refills.",
+    "Maximum Mana": "Spent to use your skill. Auras and minions reserve part of it.",
+    "Mind Over Matter": "Part of the damage you take is paid from Mana instead of Life.",
+    "Life Regeneration": "Life restored each second.",
+    "Mana Regeneration": "Mana restored each second.",
+    "Life on Kill": "Life restored for each kill.",
+    "Mana on Kill": "Mana restored for each kill.",
+    "Life Leech": "Part of the damage you deal returns as Life.",
+    "Energy Shield Leech": "Part of the damage you deal returns as Energy Shield.",
+    "Chaos Damage leeched as Life": "Part of your Chaos damage returns as Life.",
+    "Armour": "Reduces Physical damage from hits. Best against many small hits.",
+    "Increased Physical Damage Reduction": "Reduces Physical damage from hits, on top of Armour.",
+    "Less Physical Damage taken from Hits": "Less Physical damage from hits, after Armour.",
+    "Evasion Rating": "Chance to avoid a hit entirely. Higher-level monsters are harder to evade.",
+    "Block Chance": "Chance to block a hit.",
+    "Item Quantity": "More items from every kill.",
+    "Item Rarity": "Items drop Magic, Rare and Unique more often."
+};
+const dsHelp = label => DS_HELP[label] || (/^(Fire|Cold|Lightning) Resistance$/.test(label) ? `Reduces ${label.split(" ")[0]} damage you take. Zones and maps lower it.`
+    : label === "Chaos Resistance" ? "Reduces Chaos damage you take. Zones and maps lower it." : "");
 // Every number the game's math produces, each with where it comes from. The breakdowns repeat the
 // formulas in stats.js / items.js; anything those formulas multiply on top shows as "other modifiers".
 function renderDetailedStats() {
@@ -307,8 +360,9 @@ function renderDetailedStats() {
         signed = (value, fmt = n) => `${value < 0 ? "−" : "+"}${fmt(Math.abs(value))}`,
         // [label, value] pairs → "+756 from Gear | +126 from Passives" (zeros left out).
         from = (parts, fmt = n) => parts.filter(([, value]) => Math.abs(value) >= .0005).map(([label, value]) => `${signed(value, fmt)} from ${label}`).join(" | "),
-        row = (label, value, detail = "", tint = DS_TINTS[label] || "") => value === "" ? `<div class="ds-row${tint ? ` ds-${tint}` : ""}"><span>${label}</span><b></b></div>${detail ? `<div class="ds-from">${detail}</div>` : ""}`
-            : `<div class="ds-row${tint ? ` ds-${tint}` : ""}"${detail ? ` data-tip="${escapeHtml(String(detail).replace(/<[^>]*>/g, ""))}"` : ""}><span>${label}</span><b>${value}</b></div>`,
+        tipOf = (label, detail) => [dsHelp(label), detail ? String(detail).replace(/<[^>]*>/g, "") : ""].filter(Boolean).join("\n"),
+        row = (label, value, detail = "", tint = DS_TINTS[label] || "") => value === "" ? `<div class="ds-row${tint ? ` ds-${tint}` : ""}"${dsHelp(label) ? ` data-tip="${escapeHtml(dsHelp(label))}"` : ""}><span>${label}</span><b></b></div>${detail ? `<div class="ds-from">${detail}</div>` : ""}`
+            : `<div class="ds-row${tint ? ` ds-${tint}` : ""}"${tipOf(label, detail) ? ` data-tip="${escapeHtml(tipOf(label, detail))}"` : ""}><span>${label}</span><b>${value}</b></div>`,
         // Joins detail pieces, skipping empty ones.
         join = (...parts) => parts.filter(Boolean).join(" · "),
         // One group of stats under a centred heading, as on a Path of Exile character sheet.
@@ -322,7 +376,7 @@ function renderDetailedStats() {
         };
     const maxHp = getMaxHp(), maxEs = getMaxEs(), maxMana = getMaxMana(),
         reserved = getReservation(),
-        reservedText = (amount, withAura = true) => amount ? ` | −${n(amount)} reserved by ${[minionReservePct() ? "Raise Army" : "", withAura && auraManaPct() ? auraTitle(player.aura) : ""].filter(Boolean).join(" and ")}` : "";
+        reservedText = (amount, withAura = true) => amount ? ` | −${n(amount)} reserved by ${[minionReservePct() ? "Raise Army" : "", withAura && auraManaPct() ? heldAuras().map(key => auraTitle(key)).join(" and ") : ""].filter(Boolean).join(" and ")}` : "";
 
     // Effective HP, built up one defence layer at a time against this zone's (or map's) enemy mix: the pools
     // you spend on unmitigated hits (most Chaos damage skips Energy Shield), then each mitigation layer, then avoidance.
@@ -338,7 +392,7 @@ function renderDetailedStats() {
         steps = [bare.raw, rawDamageToDeath(foes, () => lessTaken).raw, rawDamageToDeath(foes, () => grazed).raw, rawDamageToDeath(foes, (type, part) => type === "physical" ? grazed : ehpTaken(type, part)).raw, full.raw];
     steps.push(steps[4] / (1 - evade), steps[4] / ehpLanded());
     const ehp = getEffectiveHp(),
-        esLeft = maxEs - full.spent.es >= 1 ? `; ${n(maxEs - full.spent.es)} Energy Shield is left when Life runs out, as most Chaos damage skips it` : "",
+        esLeft = maxEs - full.spent.es >= 1 ? `; ${n(maxEs - full.spent.es)} Energy Shield is left when Life runs out, as part of each Chaos hit skips it` : "",
         ehpDetail = from([["Life", bare.raw - bare.spent.es - bare.spent.mana], ["Energy Shield", bare.spent.es], ["Mana (Mind Over Matter)", bare.spent.mana], ["Damage Reduction", steps[1] - steps[0]], ["Graze", steps[2] - steps[1]], ["Resistances & immunities", steps[3] - steps[2]], ["Armour", steps[4] - steps[3]], ["Evasion", steps[5] - steps[4]], ["Block", steps[6] - steps[5]]]);
 
     const res = getResistances(),
@@ -347,14 +401,14 @@ function renderDetailedStats() {
 
     const armour = getArmour(),
         converted = passives.blockToArmour > 0 ? getRawBlock() * passives.blockToArmour : 0,
-        fullLife = uniqueStat("fullLifeArmour") && player.hp >= maxHp ? uniqueStat("fullLifeArmour") : 0,
+        fullLife = uniqueStat("fullLifeArmour") && atFullLife() ? uniqueStat("fullLifeArmour") : 0,
         armourDetail = pool(armour,
             [["Class", character.armour], ["Levels", level * character.armourPerLevel], ["Gear", gear.armour], ["Bedrock", brillianceRank("brl_unbreakable") ? gear.bodyArmour : 0], ["Passives", passives.armour], ["Block conversion", converted], ["Glutton's Maw", uniqueStat("regenToArmour") * getRawLifeRegen()]],
-            [["Strength", strengthArmourPct()], ["Passives", passives.armourPct], ["Jewels", gear.armourPct], ["Runes", runeStat("armourPct")], ["Aura", auraStat("armourPct")], ["Global Defences", gear.globalDefences / 100], ["full Life", fullLife], ["Living Fortress", brillianceValue("brl_livingFortress", "armour") * getBlockChance()]]);
+            [["Strength", strengthArmourPct()], ["Passives", passives.armourPct], ["Jewels", gear.armourPct], ["Runes", runeStat("armourPct")], ["Aura", auraStat("armourPct")], ["Global Defences", gear.globalDefences / 100 + uniqueStat("globalDefences")], ["full Life", fullLife]]);
     const evasion = getEvasion(),
         evasionDetail = pool(evasion,
             [["Class", character.evasion], ["Levels", level * character.evasionPerLevel], ["Gear", gear.evasion], ["Passives", passives.evasion]],
-            [["Dexterity", dexterityEvasionPct()], ["Global Defences", gear.globalDefences / 100], ["Passives", passives.evasionPct], ["Jewels", gear.evasionPct], ["Runes", runeStat("evasionPct")], ["Aura", auraStat("evasionPct")], ["Uniques", uniqueStat("evasionIncreased") + (buffStacks("felineGrace") ? 1 : 0)], ["Wind Dancer", brillianceRank("brl_windDancer") ? 1 : 0], ["Frenzy", FRENZY_EVASION / 100 * frenzyCharges()]]);
+            [["Dexterity", dexterityEvasionPct()], ["Global Defences", gear.globalDefences / 100 + uniqueStat("globalDefences")], ["Passives", passives.evasionPct], ["Jewels", gear.evasionPct], ["Runes", runeStat("evasionPct")], ["Aura", auraStat("evasionPct")], ["Uniques", uniqueStat("evasionIncreased") + (buffStacks("felineGrace") ? 1 : 0)], ["Wind Dancer", brillianceRank("brl_windDancer") ? 1 : 0], ["Frenzy", FRENZY_EVASION / 100 * frenzyCharges()]]);
 
     const attr = key => { const g = gear[key] || 0, p = passives[key] || 0; return from([["Class", character[key]], ["Gear", g], ["Passives", p], ["Wind Dancer", key === "dex" && brillianceRank("brl_windDancer") ? 50 : 0]]) + (gear.globalAttributes ? ` | +${gear.globalAttributes}% from The Polymath's` : "") + (gear[`${key}Pct`] ? ` | +${pct(gear[`${key}Pct`])} from jewels` : "") + (uniqueStat("intToStr") && key !== "dex" ? ` | Makoan Ward turns Intelligence into Strength` : "") };
 
@@ -373,8 +427,8 @@ function renderDetailedStats() {
         extraHits = extraHitChance(skill),
         dps = getDpsBreakdown(),
         speedParts = isSpell ?
-            [["Gear", (gear.castSpeed + gear.actionSpeed) / 100], ["Passives", passives.castSpeed], ["Runes", runeStat("speed")], ["Uniques", uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]] :
-            [["Gear", (gear.speed + gear.actionSpeed) / 100], ["Passives", passives.attackSpeed], ["Runes", runeStat("speed")], ["dual wielding", isDualWielding() ? passives.dualWieldSpeed + uniqueStat("dualWieldSpeed") : 0], ["Uniques", uniqueStat("attackSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]],
+            [["Gear", gear.castSpeed / 100], ["Passives", passives.castSpeed], ["Runes", runeStat("speed")], ["Uniques", uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]] :
+            [["Gear", gear.speed / 100], ["Passives", passives.attackSpeed], ["Runes", runeStat("speed")], ["dual wielding", isDualWielding() ? passives.dualWieldSpeed + uniqueStat("dualWieldSpeed") : 0], ["Uniques", uniqueStat("attackSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]],
         costCut = Math.min(.5, passives.manaCostReduction + gear.manaCostReduction + runeStat("manaCost")),
         runes = activeRunes();
 
@@ -403,7 +457,7 @@ function renderDetailedStats() {
             row("Damage over Time DPS", n(dps.dot), "Ignite, Bleed, Poison and Essence Drain, at the stacks your hits keep up"),
             row("Average Hit", n(avgHit), join(from([...hitParts, [`${skill.stat.toUpperCase()} scaling`, statValue * skill.coefficient], ["skill", skill.flat]]), `×${fmtNum(scale)} skill effectiveness = ${n(beforeBonuses)} · ×${fmtNum(avgHit / Math.max(1, beforeBonuses))} from increased & more damage${skill.effects?.statMore ? ` (×${fmtNum(statStackMore(skill))} from ${getAttribute(skill.stat)} ${({ str: "Strength", dex: "Dexterity", int: "Intelligence" })[skill.stat]})` : ""}`)),
             row("Critical Strike Chance", `${fmtNum(crit)}%`, from([["Class", character.crit], ["Gear", gear.crit], ["The Surgeon's", gear.surgeon], ["Passives", passives.crit + (isSpell ? passives.spellCrit : 0)], ["Uniques", uniqueStat("critFlat")], ["Runes", runeStat("crit")], ["Skill", skill.effects?.critBonus || 0], ["Power Charges", POWER_CRIT * powerCharges()]], value => `${Number(value.toFixed(1))}%`)),
-            row("Critical Strike Multiplier", `×${fmtNum(getCritMultiplier(false, skill))}`, from([["base", CRIT_MULTIPLIER], ["Runes", runeStat("critMulti")], ["Passives", passives.critMulti], ["Gear", gear.critMulti], ["Uniques", uniqueStat("critMulti")], ["The Surgeon's", gear.surgeon / 100], ["Hunter's Mark", huntersMarkMulti(skill)]], fmtNum)),
+            row("Critical Strike Multiplier", `×${fmtNum(getCritMultiplier(false, skill))}`, from([["base", CRIT_MULTIPLIER], ["Runes", runeStat("critMulti")], ["Passives", passives.critMulti], ["Gear", gear.critMulti], ["Uniques", uniqueStat("critMulti")], ["The Surgeon's", gear.surgeonCritDamage / 100], ["Hunter's Mark", huntersMarkMulti(skill)]], fmtNum)),
             nonCritFactor(skill) < 1 ? row("Non-critical hits deal less", pct(1 - nonCritFactor(skill))) : "",
             row(isSpell ? "Double Cast Chance" : "Extra Hit Chance", pct(extraHits), `max ${pct(MAX_REPEAT_CHANCE)}${isSpell ? "" : " before Twin Arrows"}`),
             row(isSpell ? "Cast Speed" : "Attack Speed", `+${Math.round((speed - 1) * 100)}%`, from([...speedParts, ["charges, buffs and other modifiers", speed - 1 - speedParts.reduce((sum, [, value]) => sum + value, 0)]], pct)),
@@ -412,13 +466,14 @@ function renderDetailedStats() {
             row("Mana Cost", n(getManaCost(skill)), `${skill.mana} base${costCut ? ` | −${pct(costCut)} reduced Mana Costs` : ""}${brillianceCostMore() !== 1 ? ` | ${pct(brillianceCostMore() - 1)} more from Brilliance` : ""}`)
         ]),
         section("Defence", "defence", [
-            row("Aura", auraDef() ? escapeHtml(auraTitle(player.aura)) : "None", auraDef() ? join(auraText(player.aura).join(", "), `reserves ${pct(auraReservePct())} of maximum ${usingBloodMagic() ? "Life (Blood Magic)" : "Mana"}`) : "Choose one in the paperdoll's aura socket"),
+            row(heldAuras().length > 1 ? "Auras" : "Aura", heldAuras().length ? escapeHtml(heldAuras().map(key => auraTitle(key)).join(" and ")) : "None", heldAuras().length ? join(heldAuras().map(key => auraText(key).join(", ")).join("; "), `reserves ${pct(auraReservePct())} of maximum ${usingBloodMagic() ? "Life (Blood Magic)" : "Mana"}`) : "Choose one in the paperdoll's aura socket"),
             row("Effective HP", n(ehp), `vs ${foes.name} (hits of ~${n(hit)}${esLeft}): ${ehpDetail}`),
-            row("Maximum Life", n(maxHp), hasChaosInoculation() ? "Chaos Inoculation" : pool(maxHp, [["Class", character.life], ["Levels", level * lifePerLevel()], ["Strength", strengthLife()], ["Gear", gear.life], ["Passives", treeLifeToEs() ? 0 : passives.life], ["Uniques", uniqueStat("lifeFlat")]], [["Passives", treeLifeToEs() ? 0 : passives.lifePct], ["Jewels", gear.lifePct], ["Uniques", uniqueStat("lifeIncreased")], ["Milestones", milestoneBonus()], ["Runes", runeStat("lifePct")]])),
-            row("Maximum Energy Shield", n(maxEs), maxEs || reserved.es ? pool(getTotalEs(), [["Gear", gear.energyShield], ["Passives", passives.energyShield], ["Passive Life (Grimrot Methods)", treeLifeToEs() ? passives.life : 0]], [["Intelligence", intelligenceEsPct()], ["Global Defences", gear.globalDefences / 100], ["Passives", passives.energyShieldPct], ["Jewels", gear.esPct], ["Uniques", uniqueStat("esIncreased")], ["Milestones", milestoneBonus()], ["Runes", runeStat("esPct")]]) + reservedText(reserved.es, false) : ""),
+            row("Maximum Life", n(maxHp), hasChaosInoculation() ? "Chaos Inoculation" : pool(maxHp, [["Class", character.life], ["Levels", level * lifePerLevel()], ["Strength", strengthLife()], ["Gear", gear.life], ["Passives", treeLifeToEs() ? 0 : passives.life], ["Uniques", uniqueStat("lifeFlat")]], [["Passives", treeLifeToEs() ? 0 : passives.lifePct], ["Jewels", gear.lifePct], ["Uniques", uniqueStat("lifeIncreased") + boonLifeIncrease()], ["Milestones", milestoneBonus()], ["Runes", runeStat("lifePct")]])),
+            row("Maximum Energy Shield", n(maxEs), maxEs || reserved.es ? pool(getTotalEs(), [["Gear", gear.energyShield], ["Passives", passives.energyShield], ["Passive Life (Grimrot Methods)", treeLifeToEs() ? passives.life : 0]], [["Intelligence", intelligenceEsPct()], ["Global Defences", gear.globalDefences / 100 + uniqueStat("globalDefences")], ["Passives", passives.energyShieldPct], ["Jewels", gear.esPct], ["Uniques", uniqueStat("esIncreased") + boonEsIncrease()], ["Milestones", milestoneBonus()], ["Runes", runeStat("esPct")]]) + reservedText(reserved.es, false) : ""),
             row("Maximum Mana", n(maxMana), pool(getTotalMana(), [["Class", character.mana], ["Levels", level * 4], ["Intelligence", intelligenceMana()], ["Gear", gear.mana], ["Passives", passives.mana]], [["Passives", passives.manaPct], ["Eternal Ward", -brillianceValue("brl_eternalWard", "mana")]]) + reservedText(reserved.mana)),
             mom ? row("Mind Over Matter", pct(mom), "Share of hit damage taken from Mana before Life") : "",
-            row("Armour", `${n(armour)} (${pct(physicalArmourReduction(armour, hit))})`, join(armourDetail, `reduces a ${n(hit)} hit by ${pct(physicalArmourReduction(armour, hit))} (max ${pct(MAX_ARMOUR_REDUCTION)})`)),
+            row("Armour", `${n(armour)} (${pct(armourAndItemPhysReduction(armour, hit))})`, join(armourDetail, `reduces a ${n(hit)} hit by ${pct(armourAndItemPhysReduction(armour, hit))} (max ${pct(MAX_ARMOUR_REDUCTION)})`)),
+            passives.physDr ? row("Less Physical Damage taken from Hits", pct(passives.physDr), `Passives; with Armour, reduces a ${n(hit)} hit by ${pct(physicalArmourReduction(armour, hit))} (max ${pct(MAX_ARMOUR_REDUCTION)})`) : "",
             gear.physTaken ? row("Physical Damage taken from Hits", n(gear.physTaken)) : "",
             gear.physReduction ? row("Increased Physical Damage Reduction", pct(gear.physReduction)) : "",
             row("Evasion Rating", `${n(evasion)} (${getEvadeChance()}%)`, join(evasionDetail, `${getEvadeChance()}% chance to evade a level ${currentMonsterLevel()} monster (max ${getMaxEvade()}%)`)),
@@ -430,7 +485,7 @@ function renderDetailedStats() {
             row("Damage taken per hit here", "", damageTypes.map(type => `${damageTypeNames[type]} ${Math.round(getTakenMultiplier(type, hit) * 100)}%`).join(" | "))
         ]),
         section("Recovery", "recovery", [
-            row("Life Regeneration", `${getLifeRegen().toFixed(1)}/s`, from([["level", 1 + level * REGEN_PER_LEVEL], ["Gear", gear.regen], ["Passives", passives.regen], ["Uniques", uniqueStat("regenFlat")], ["Energy Shield", getLifeRegen() > 0 ? esLifeRegen() : 0], [`% of Life (Herb Garden ${pct(player.town.garden * townUpgrades.garden.regenPct)}, Passives ${pct(passives.regenPct)}${auraStat("regenPct") ? `, ${auraTitle(player.aura)} ${pct(auraStat("regenPct"))}` : ""})`, maxHp * (player.town.garden * townUpgrades.garden.regenPct + passives.regenPct + uniqueStat("regenPct") + auraStat("regenPct"))]], value => value.toFixed(1))),
+            row("Life Regeneration", `${getLifeRegen().toFixed(1)}/s`, from([["level", 1 + level * REGEN_PER_LEVEL], ["Gear", gear.regen], ["Passives", passives.regen], ["Uniques", uniqueStat("regenFlat")], ["Energy Shield", getLifeRegen() > 0 ? esLifeRegen() : 0], [`% of Life (Herb Garden ${pct(player.town.garden * townUpgrades.garden.regenPct)}, Passives ${pct(passives.regenPct)}${auraStat("regenPct") ? `, ${heldAuras().filter(key => auras[key].stats.regenPct).map(key => auraTitle(key)).join(" and ")} ${pct(auraStat("regenPct"))}` : ""})`, maxHp * (player.town.garden * townUpgrades.garden.regenPct + passives.regenPct + uniqueStat("regenPct") + auraStat("regenPct"))]], value => value.toFixed(1))),
             row("Mana Regeneration", `${getManaRegen().toFixed(1)}/s`, from([["base", 3], ["Intelligence", getAttribute("int") * INT_MANA_REGEN], ["Herb Garden", player.town.garden * townUpgrades.garden.manaRegen], ["Gear", gear.manaRegen], ["Passives", passives.manaRegen]], value => value.toFixed(1))),
             maxEs ? row("Energy Shield Recharge", `${pct(ENERGY_SHIELD_FAST_RECHARGE)}/s`, `${pct(esRechargeWhileHit())}/s while being hit${esRechargeFaster() ? ` | ${pct(esRechargeFaster())} faster (Grimrot Methods, jewels and Discipline)` : ""}${player.town.cult ? ` | +${pct(player.town.cult * townUpgrades.cult.esRegenPct)}/s from the Cult of Embers` : ""}`) : "",
             row("Life on Kill", pct(getLifeOnKill()), from([["base", KILL_LIFE_RECOVERY], ["Passives", passives.lifeOnKillPct], ["Gear", gear.lifeOnKill], ["Uniques", uniqueStat("lifeOnKill")], ["Runes", runeStat("lifeOnKill")]], pct)),
@@ -471,7 +526,8 @@ function renderExpeditionPanel() {
     autoRun.disabled = run.isBoss;
     el("labAutoRun").dataset.tip = run.isBoss ? "Auto-Run is unavailable in a Boss Arena" : "When this map is cleared, open your next map of the same or a lower tier automatically (Boss Keys are never used)";
     const lab = player.labyrinth,
-        done = lab.completed[lab.frontier] || [],
+        pushTier = labOpenTier(),
+        done = lab.completed[pushTier] || [],
         row = (label, value) => `<div class="lab-row"><span>${label}</span><b>${value}</b></div>`,
         mods = [...mapEffectText(run).map(line => `<div class="lab-mod"><span class="unique-effect">${escapeHtml(line)}</span></div>`), ...run.mods.map(mod => `<div class="lab-mod"><span>${modSideTag(mod)}${escapeHtml(formatModPlain(mod))} <small>(${mod.tier})</small></span><small>+${mapModYield(mod, "quantity")}% qty · +${mapModYield(mod, "rarity")}% rarity</small></div>`)].join("") || `<p class="tiny">No modifiers: a plain map.</p>`;
     setHtml("zoneList", `<div class="lab-panel">
@@ -479,7 +535,7 @@ function renderExpeditionPanel() {
             ${row("Portals left", `${run.portals} / ${MAP_PORTALS}`)}
             ${row("Item Quantity", `+${runQuantity(run)}%`)}${row("Item Rarity", `+${runRarity(run)}%`)}</div>
         <div class="lab-block"><h4>Map modifiers</h4>${mods}</div>
-        <div class="lab-block"><h4>Labyrinth progress</h4>${row("Current tier", `Tier ${lab.frontier}`)}${row(`Tier ${lab.frontier} biomes`, `${done.length} / 5`)}${row("Bosses defeated", `${lab.bossesDefeated.length} / ${MAX_MAP_TIER}`)}${row("Maps in stash", mapStashCount())}</div>
+        <div class="lab-block"><h4>Labyrinth progress</h4>${row("Current tier", `Tier ${pushTier}`)}${labTierRemembered(pushTier) && !lab.bossesDefeated.includes(pushTier) ? "" : row(`Tier ${pushTier} biomes`, `${done.length} / 5`)}${row("Bosses defeated", `${lab.bossesDefeated.length} / ${MAX_MAP_TIER}`)}${row("Maps in stash", mapStashCount())}</div>
         <div class="lab-block"><h4>This session</h4>${row("Maps completed", labyrinthSession.completed)}${row("Maps failed", labyrinthSession.failed)}${row("Bosses slain", labyrinthSession.bosses)}${labyrinthSession.lastClear !== null ? row("Last map / average", `${clock(labyrinthSession.lastClear)} / ${clock(labyrinthSession.clearSeconds / labyrinthSession.completed)}`) : ""}</div>
         <div class="lab-block"><h4>Lifetime Labyrinth Stats</h4>${row("Maps completed", player.lifetime.mapsCompleted.toLocaleString())}${row("Maps failed", player.lifetime.mapsFailed.toLocaleString())}${row("Bosses slain", player.lifetime.bossKills.toLocaleString())}</div>
     </div>`)
@@ -489,7 +545,8 @@ function renderExpeditionPanel() {
 // The unique effect lines on a unique's card.
 function uniqueEffectHtml(item) {
     const def = item.rarity === "Unique" && uniqueDefs[item.uniqueKey];
-    return def ? `<div class="unique-effect">${uniqueEffectLines(item).map(line => effectMarkup(altRanges(escapeHtml(line)))).join("<br>")}</div>` : ""
+    const notes = def ? uniqueTrackerNotes(item) : [];
+    return def ? `<div class="unique-effect">${uniqueEffectLines(item).map((line, i) => effectMarkup(altRanges(escapeHtml(line))) + trackerHtml(notes[i])).join("<br>")}</div>` : ""
 }
 
 // ----- Inventory: paperdoll, compact item tiles and the hover card -----
@@ -500,8 +557,8 @@ let inventoryBag = "items", // which tab under the paperdoll is shown: "items" o
     tooltipHideTimer = null;
 
 function tileTypeLabel(item) {
-    if (isMapItem(item)) return item.bossKey ? `Boss Key · Tier ${item.mapTier}` : `Tier ${item.mapTier} ${labyrinthBiomes[item.biome].name} Map`;
-    const tags = [item.corrupted && "Corrupted", item.mirrored && "Mirrored"].filter(Boolean).join(" · ");
+    if (isMapItem(item)) return item.bossKey ? `Boss Key · Tier ${item.mapTier}` : item.mindscape ? `${labyrinthBiomes[item.biome].name} Mindscape` : `Tier ${item.mapTier} ${labyrinthBiomes[item.biome].name} Map`;
+    const tags = [item.corrupted && "Twisted", item.mirrored && "Mirrored", item.atan && "Atan's Slot"].filter(Boolean).join(" · ");
     const type = item.slot === "weapon" ? `${item.type} · ${item.hands === 2 ? "2H" : "1H"}` : slotLabels[item.slot];
     return tags ? `${type} · ${tags}` : type
 }
@@ -512,12 +569,12 @@ function tileTypeLabel(item) {
 // Results are cached until gear, skill, level, passives, Brilliance or town ranks change, or the item itself is crafted.
 let upgradeCache = { key: "", results: new Map() };
 
-const itemSig = item => item && JSON.stringify([item.rarity, item.base, item.mods, item.enchant]);
+const itemSig = item => item && JSON.stringify([item.rarity, item.base, item.mods, item.enchant, item.atan]);
 // Everything a DPS / Effective Life estimate depends on, for caching those estimates.
 const buildStateKey = () => JSON.stringify([player.equipped, Object.values(player.equipped).map(id => itemSig(getItem(id))), player.skill, player.level, player.passives, player.masteries, player.brilliance, player.runes, player.town, player.zone, player.mapRun && [player.mapRun.tier, player.mapRun.mods]]);
 
 // Change Skill preview: a skill's Est. DPS against one monster, and its damage per second across an
-// average pack (Area and Chain hits also strike the other members), with your current gear and passives.
+// average pack (Area hits also strike the other members), with your current gear and passives.
 let skillPreviewCache = { key: "", results: {} };
 function skillPreview(skillKey) {
     if (!skillWeaponReady(skillKey)) return null;
@@ -530,8 +587,9 @@ function skillPreview(skillKey) {
     invalidateStats();
     try { dps = getDpsEstimate() } finally { player.skill = saved; invalidateStats() }
     const target = skills[skillKey].target,
-        others = (PACK_MIN + PACK_MAX) / 2 - 1,
-        splash = target === "aoe" ? others * AOE_SPLASH : target === "chain" ? Math.min(others, CHAIN_TARGETS) * CHAIN_SPLASH : 0;
+        // About 78% of a pack stands on average across an Area fight (its bars wear down together).
+        others = .78 * (PACK_MIN + PACK_MAX) / 2 - 1,
+        splash = target === "aoe" ? others * AOE_SPLASH : 0;
     return skillPreviewCache.results[skillKey] = { dps, pack: Math.round(dps * (1 + splash)) }
 }
 
@@ -590,17 +648,18 @@ function upgradeChip(item) {
 
 function renderItemTile(item, withIcon = false, lockable = false) {
     const def = item.rarity === "Unique" && !item.unidentified && uniqueDefs[item.uniqueKey],
+        notes = def ? uniqueTrackerNotes(item) : [],
         lines = isMapItem(item) ?
             [`Quantity +${getMapQuantity(item)}% · Rarity +${getMapRarity(item)}%`, ...mapEffectText(item), ...item.mods.map(formatModPlain)] :
             // Same values and order as the item card: enchant, base stats after local mods, then prefixes and suffixes.
-            [...(item.enchant ? [item.enchant] : []), ...item.base.map(mod => ({ ...mod, value: localDefenceValue(item, mod) })), ...modsBySide(item.mods).map(({ mod }) => mod)].map(formatModPlain);
-    return `<div class="item-tile ${item.rarity.toLowerCase()}${isLegendary(item) && !item.unidentified ? " legendary" : ""} ${isMapItem(item) ? "map-tile" : ""} ${item.bossKey ? "boss-key" : ""} ${item.corrupted ? "corrupted" : ""} ${item.mirrored ? "mirrored" : ""} ${item.unidentified ? "unidentified" : ""}" data-item-tile="${item.id}" ${isMapItem(item) ? `data-biome="${item.biome}"` : ""} draggable="true">
+            [...(item.enchant ? [item.enchant] : []), ...item.base.map(mod => ({ ...mod, value: localDefenceValue(item, mod) })), ...modsBySide(item.mods).map(({ mod }) => mod), ...(item.atan?.mod ? [item.atan.mod] : [])].map(formatModPlain);
+    return `<div class="item-tile ${item.rarity.toLowerCase()}${isLegendary(item) && !item.unidentified ? " legendary" : ""} ${isMapItem(item) ? "map-tile" : ""} ${item.bossKey ? "boss-key" : ""} ${item.corrupted ? "corrupted" : ""} ${item.mirrored ? "mirrored" : ""} ${item.atan ? "reflected" : ""} ${item.unidentified ? "unidentified" : ""}" data-item-tile="${item.id}" ${isMapItem(item) ? `data-biome="${item.biome}"` : ""}>
             ${withIcon && TILE_ICONS[item.type] ? `<img class="tile-icon" src="icons/${TILE_ICONS[item.type]}.png" alt="">` : ""}
             <span class="tile-name">${escapeHtml(item.name)}</span>
             <span class="tile-type">${escapeHtml(tileTypeLabel(item))}</span>
             ${upgradeChip(item)}
             ${lockable && !isMapItem(item) ? lockButton(item) : ""}
-            <span class="tile-mods">${lines.map(line => `<span>${keywordMarkup(escapeHtml(line))}</span>`).join("")}${def ? uniqueEffectLines(item).map(line => `<span class="tile-unique">${altRanges(escapeHtml(line))}</span>`).join("") : ""}</span>
+            <span class="tile-mods">${lines.map(line => `<span>${keywordMarkup(escapeHtml(line))}</span>`).join("")}${def ? uniqueEffectLines(item).map((line, i) => `<span class="tile-unique">${altRanges(escapeHtml(line))}${trackerHtml(notes[i])}</span>`).join("") : ""}</span>
         </div>`
 }
 
@@ -614,9 +673,31 @@ function renderPaperdollSlot(slot) {
 }
 
 // The Map Stash shows one tab at a time, as in PoE: a tier (1 to MAX_MAP_TIER), "unique" or "keys" (Boss Keys).
-// Not saved: until you pick one it opens on the highest tier you hold.
+// Until you pick one it opens on the highest tier you hold (the pick is kept per character, see UI_MEMORY).
 let mapStashTab = null;
-const mapStashGroup = map => map.bossKey ? "keys" : map.uniqueMapKey ? "unique" : map.mapTier;
+
+// The tabs and filters you last chose, kept per character in player.ui (saved with it). Search text is not kept.
+// Each entry: [read the current choice, apply a saved one (anything invalid falls back to the default)].
+const isMapTab = v => v === "unique" || v === "keys" || v === "mindscape" || (Number.isInteger(v) && v >= 1 && v <= MAX_MAP_TIER);
+const UI_MEMORY = {
+    bag: [() => inventoryBag, v => { inventoryBag = v === "maps" ? "maps" : "items" }],
+    mapStashTab: [() => mapStashTab, v => { mapStashTab = isMapTab(v) ? v : null }],
+    invSide: [() => el("inventoryView").querySelector(".doll-row").dataset.side, v => showInvSide(v === "stats" ? "stats" : "loot")],
+    chestTab: [() => chestTab, v => { chestTab = typeof v === "string" && v ? v : "tab0" }],
+    chestMapTier: [() => chestMapTier, v => { chestMapTier = v === "unique" || (Number.isInteger(v) && v >= 1 && v <= MAX_MAP_TIER) ? v : 1 }],
+    chestUniqueSlot: [() => chestUniqueSlot, v => { chestUniqueSlot = CHEST_UNIQUE_SLOTS.some(([slot]) => slot === v) ? v : "weapon" }],
+    tomeCat: [() => labTomeCat, v => { labTomeCat = tomeCategories[v] ? v : null }],
+    benchTab: [() => benchTab, v => { benchTab = v === "weaver" ? "weaver" : "bench" }],
+    merchantQty: [() => merchantQty, v => { merchantQty = MERCHANT_QTY.includes(v) ? v : 1 }]
+};
+function captureUiMemory() {
+    if (player) player.ui = Object.fromEntries(Object.entries(UI_MEMORY).map(([key, [read]]) => [key, read()]))
+}
+function restoreUiMemory() {
+    const saved = player?.ui && typeof player.ui === "object" && !Array.isArray(player.ui) ? player.ui : {};
+    Object.entries(UI_MEMORY).forEach(([key, [, apply]]) => { try { apply(saved[key]) } catch (error) { console.warn(`UI memory: ${key}`, error) } })
+}
+const mapStashGroup = map => map.bossKey ? "keys" : map.uniqueMapKey ? "unique" : map.mindscape ? "mindscape" : map.mapTier;
 
 function renderMapStash() {
     // The Map Stash tab waits until maps can drop (or you already hold one).
@@ -634,18 +715,18 @@ function renderMapStash() {
         const count = held(key), active = mapStashTab === key;
         return `<button type="button" data-map-tab="${key}" class="${active ? "active" : ""}" ${!count && !active ? `disabled data-tip="${escapeHtml(`${tip}: none held`)}"` : `data-tip="${escapeHtml(`${tip}: ${count}`)}"`}>${label}<span class="tiny">${count}</span></button>`
     };
-    setHtml("mapTierTabs", Array.from({ length: MAX_MAP_TIER }, (_, i) => tab(i + 1, i + 1, `Tier ${i + 1} maps`)).join("") + tab("unique", "Unique", "Unique maps") +
+    setHtml("mapTierTabs", Array.from({ length: MAX_MAP_TIER }, (_, i) => tab(i + 1, i + 1, `Tier ${i + 1} maps`)).join("") + tab("unique", "Unique", "Unique maps") + tab("mindscape", "XI", "Mindscapes") +
         (held("keys") || mapStashTab === "keys" ? tab("keys", "Keys", "Boss Keys") : ""));
     const shown = maps.filter(map => mapStashGroup(map) === mapStashTab);
     setHtml("mapStashGrid", !maps.length ? `<p class="tiny bag-empty">No maps yet. Maps start dropping in Zone 5 at level ${MAP_DROP_LEVEL}, and from monsters inside the Endless Labyrinth.</p>` :
-        shown.length ? shown.map(renderItemTile).join("") : `<p class="tiny bag-empty">No ${mapStashTab === "keys" ? "Boss Keys" : mapStashTab === "unique" ? "Unique maps" : `Tier ${mapStashTab} maps`} in your Map Stash.</p>`)
+        shown.length ? shown.map(renderItemTile).join("") : `<p class="tiny bag-empty">No ${mapStashTab === "keys" ? "Boss Keys" : mapStashTab === "unique" ? "Unique maps" : mapStashTab === "mindscape" ? "Mindscapes" : `Tier ${mapStashTab} maps`} in your Map Stash.</p>`)
 }
 
 function renderItemTooltip() {
     if (tooltipItemId === null) return;
     const item = findItem(tooltipItemId);
     if (!item) return hideItemTooltip(true);
-    setHtml("itemTooltip", renderItemCard(item));
+    setHtml("itemTooltip", renderItemCard(item) + (tooltipBreakdown ? `<div class="bd-card-yield"><span>Breaks down into</span>${breakdownYieldHtml(breakdownYield(item))}</div>` : ""));
     keepTooltipOnScreen();
     if (!el("itemCompare").hidden) showCompare(tooltipItemId)
 }
@@ -663,18 +744,27 @@ function hoverItemTile(id, tile) {
     }, TOOLTIP_OPEN_DELAY)
 }
 
+// tooltipFrame: the [data-card-beside] window the hovered tile sits in (the Vendor), whose side the card takes.
+// tooltipBreakdown: the tile is in the Break Down grid, so the card also shows what it breaks down into.
+let tooltipFrame = null, tooltipBreakdown = false;
 function showItemTooltip(id, anchor) {
     clearTimeout(tooltipHideTimer);
     if (tooltipItemId !== id || el("itemTooltip").hidden) scheduleCompare(id);
     tooltipItemId = id;
+    tooltipFrame = anchor.closest("[data-card-beside]");
+    tooltipBreakdown = Boolean(anchor.closest("#breakdownGrid"));
     const tooltip = el("itemTooltip");
     tooltip.hidden = false;
     renderItemTooltip();
     // Beside the tile: to the right if it fits, otherwise to the left. A small overlap keeps the
-    // pointer inside one of the two while moving across.
+    // pointer inside one of the two while moving across. In a data-card-beside window the card sits beside the
+    // whole window when there's room (right, then left), so it never covers the stock.
     const rect = layoutRect(anchor),
         width = tooltip.offsetWidth,
-        left = rect.right + width - 4 <= viewW() ? rect.right - 4 : Math.max(4, rect.left - width + 4);
+        frame = tooltipFrame && layoutRect(tooltipFrame),
+        drawn = width - 2 * HOVER_RIM,
+        left = frame && frame.right + 8 + drawn <= viewW() ? frame.right + 8 : frame && frame.left - 8 - drawn >= 0 ? frame.left - 8 - drawn :
+            rect.right + width - 4 <= viewW() ? rect.right - 4 : Math.max(4, rect.left - width + 4);
     tooltip.style.left = `${left}px`;
     tooltip.style.top = `${Math.max(4, rect.top)}px`;
     keepTooltipOnScreen();
@@ -726,10 +816,10 @@ function canDropInSlot(item, slot) {
 // Every currency that could apply to an item, with why it can't be used right now ("" = usable).
 function craftOptions(item) {
     const kind = isMapItem(item) ? "maps" : "items",
-        locked = !canModify(item) ? (item.bossKey ? "Boss Keys can't be modified" : item.unidentified ? "Identify it first" : item.mirrored ? "Mirrored items can't be modified" : "Corrupted items can't be modified") : "",
+        locked = !canModify(item) ? (item.bossKey ? "Boss Keys can't be modified" : item.unidentified ? "Identify it first" : item.mirrored ? "Mirrored items can't be modified" : "Twisted items can't be modified") : "",
         tierOrbReason = locked || (isMapItem(item) || !(item.rarity === "Magic" || craftsAsRare(item)) ? "Only on Magic or Rare gear" : ""),
         rareLike = craftsAsRare(item);
-    return [
+    const options = [
         // Fixed order: Sublime, Augmentation, Havoc, Null always come first; Reflected and Twisted always come last.
         ["transmute", "Sublime", locked || (item.rarity !== "Normal" ? `Only on Normal ${kind}` : "")],
         ["chaos", "Havoc", locked || (!rareLike ? `Only on Rare ${kind}` : "")],
@@ -739,11 +829,13 @@ function craftOptions(item) {
         ["binding", "Bound", locked || (item.rarity !== "Normal" ? `Only on Normal ${kind}` : "")],
         ["divine", "Holy", locked || (canDivine(item) ? "" : "No mods to re-roll")],
         ["annulment", "Void", tierOrbReason || (canAnnul(item) ? "" : "No mod can be removed")],
-        ["sacred", "Ascendant", tierOrbReason || (canSacred(item) ? "" : `Every mod is already ${tierName("Exalted")} or higher, or at the highest tier its item level allows`)],
+        ["sacred", "Ascendant", tierOrbReason || (canSacred(item) ? "" : `Every mod is already ${tierName("Exalted")} or higher, crafted, or at the highest tier its item level allows`)],
         ["dominance", "Transcendent", tierOrbReason || (canDominate(item) ? "" : dominanceReason(item))],
-        ["mirror", "Reflected", canMirror(item) ? "" : locked || "Uniques can't be mirrored"],
+        ["mirror", "Atan's", locked || reflectReason(item)],
         ["twisting", "Twisted", locked]
-    ]
+    ];
+    // Mindscapes take only Havoc and Twisted Motes.
+    return item.mindscape ? options.map(([key, label, reason]) => [key, label, reason || (key === "chaos" || key === "twisting" ? "" : "Mindscapes take only Havoc and Twisted Motes")]) : options
 }
 
 // Why a Transcendent Mote can't find one mod to raise and a different one to lower.
@@ -759,8 +851,8 @@ function dominanceReason(item) {
 const MOTE_BLURBS = {
     transmute: "Upgrade to Magic. Requires Normal", alteration: "Reroll Magic mods. Requires Magic", binding: "Upgrade to Rare. Requires Normal",
     exalted: "Add a mod (Magic becomes Rare). Requires Magic or Rare", chaos: "Reroll all mods. Requires Rare", scouring: "Remove all mods. Requires Magic or Rare",
-    divine: "Reroll mod values. Requires Magic, Rare or Unique", twisting: "Gamble and corrupt", annulment: "Remove a random mod. Requires Magic or Rare",
-    sacred: "Raise a random mod's tier. Requires Magic or Rare", dominance: "Raise one mod's tier, lower another's", mirror: "Make a mirrored copy"
+    divine: "Reroll mod values. Requires Magic, Rare or Unique", twisting: "Gamble and twist", annulment: "Remove a random mod. Requires Magic or Rare",
+    sacred: "Raise a random mod's tier. Requires Magic or Rare", dominance: "Raise one mod's tier, lower another's", mirror: "Give gear Atan's Slot: a fifth line you craft or roll at the Crafting Bench, untouched by anything else. Once per item"
 };
 
 // Corrupting a worn item or a Unique can't be undone, so its Twisted Mote takes two clicks.
@@ -786,7 +878,7 @@ function itemTopBar(item) {
         requirement = (required > 1 ? ` · <span class="${player.level < required ? "level-unmet" : ""}" data-tip="Character level needed to equip">Req ${required}</span>` : "")
             + (attribute ? ` · <span class="${meetsAttributeRequirement(item) ? "" : "level-unmet"}" data-tip="Attribute needed to equip">${attribute}</span>` : "");
     const armed = armedButton === `sell:${item.id}`;
-    return `<div class="item-topbar">${isReadOnlyItem(item) ? "<span></span>" : `<button class="sell-button${armed ? " confirming" : ""}" data-action="sell" data-id="${item.id}" ${item.locked ? `disabled data-tip="Locked: unlock it to sell"` : `data-tip="Click twice to sell"`}>${item.locked ? "Locked" : armed ? "Confirm sell?" : `Sell ${sellValue(item)}g`}</button>`}<span class="item-level">${isLegendary(item) && !item.unidentified ? `<span class="legendary-tag" data-tip="Only one Legendary can be equipped at a time">Legendary-Equipped (1)</span> · ` : ""}<span data-tip="Item level">iLvl ${item.itemLevel || 1}</span>${requirement}</span></div>`
+    return `<div class="item-topbar">${isReadOnlyItem(item) ? "<span></span>" : `<button class="sell-button${armed ? " confirming" : ""}" data-action="sell" data-id="${item.id}" ${item.locked ? `disabled data-tip="Locked: unlock it to sell"` : `data-tip="Click twice to sell"`}>${item.locked ? "Locked" : armed ? "Confirm sell?" : `Sell ${sellValue(item)}g`}</button>`}<span class="item-level">${isLegendary(item) && !item.unidentified ? `<span class="legendary-tag" data-tip="Only one Legendary can be equipped at a time">Legendary-Equipped (1)</span> · ` : ""}${atanTouchedMark(item)}<span data-tip="Item level">iLvl ${item.itemLevel || 1}</span>${requirement}</span></div>`
 }
 
 // Base stats (after local mods), a divider, then the rolled mods: prefixes first, then suffixes.
@@ -820,11 +912,13 @@ function basePercentileTag(item) {
 function itemModsHtml(item) {
     const base = formatBaseMods(item).join("<br>"),
         mods = modsBySide(item.mods).map(({ mod }) => formatMod(mod)).join("<br>");
-    return `${item.enchant ? `<div class="enchant-mod" data-tip="Enchantment: only another enchantment can change it">${formatMod(item.enchant)}</div>` : ""}${base ? `<div class="base-mods">${base}</div>` : ""}${mods}`
+    return `${item.enchant ? `<div class="enchant-mod" data-tip="Enchantment: only another enchantment can change it">${formatMod(item.enchant)}</div>` : ""}${base ? `<div class="base-mods">${base}</div>` : ""}${mods}${atanLineHtml(item)}`
 }
 
 // Quick-look comparison: shown after hovering an item for COMPARE_DELAY ms.
-const COMPARE_DELAY = 4000;
+const COMPARE_DELAY = 2000;
+// The item card and the comparison's invisible hover rim, in px: it must match their padding in styles.css.
+const HOVER_RIM = 5;
 let compareTimer = null;
 
 // Every slot the item could go into: both rings, and main hand + off hand for one-handed weapons
@@ -891,33 +985,46 @@ function statDiff(key, diff) {
     return shown === 0 ? "" : `${shown > 0 ? "+" : ""}${shown}${unit}`
 }
 
-// One comparison against what's in `slot`: stat differences, DPS / Effective Life, and a verdict.
+// One comparison against what's in `slot`, laid out as your worn item's own card read as a diff: lines the
+// new item adds are green, lines it drops are red and struck, changed values carry their difference. The header
+// holds the name and, on a half-strength band, Est. DPS and Effective Life as two figures; the verdict and the
+// equip button close the card.
 function renderCompareSlot(item, slot, before) {
     const current = getEquippedItem(slot),
         mine = statTotals(item),
         theirs = current ? statTotals(current) : {},
-        keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])],
-        rows = keys.map(key => {
-            const a = mine[key] || 0, b = theirs[key] || 0, diff = statDiff(key, a - b);
-            const line = a ? escapeHtml(statLine(key, a)) : `<s>${escapeHtml(statLine(key, b))}</s>`;
-            return `<div class="cmp-row"><span>${line}</span>${diff ? `<b class="${a - b > 0 ? "up" : "down"}">${diff}</b>` : `<b class="same">=</b>`}</div>`
-        }).join(""),
+        order = { up: 0, same: 1, down: 2 },
+        rows = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].map(key => {
+            const a = mine[key] || 0, b = theirs[key] || 0, diff = statDiff(key, a - b),
+                dir = !diff ? "same" : a > b ? "up" : "down",
+                text = escapeHtml(statLine(key, a || b)),
+                html = !b ? `<div class="cmp-mod up">${text}</div>`
+                    : !a ? `<div class="cmp-mod lost"><s>${text}</s></div>`
+                    : `<div class="cmp-mod ${dir}">${keywordMarkup(text)}${diff ? ` (${diff.replace(/^-/, "\u2212")})` : ""}</div>`;
+            return { dir: a && !b ? "up" : b && !a ? "down" : dir, html }
+        }).sort((x, y) => order[x.dir] - order[y.dir]).map(row => row.html).join(""),
         after = previewEquip(item, slot),
-        dpsChange = statChange(before.dps, after.dps),
-        ehpChange = statChange(before.ehp, after.ehp),
-        signed = value => `${value > 0 ? "+" : ""}${Math.round(value).toLocaleString()}`,
-        signedPct = value => `${value > 0 ? "+" : ""}${Math.round(value * 100)}%`,
-        unmet = unmetRequirement(item),
-        { text: verdict, tone } = equipVerdict(item, slot, before, after);
-    return `<section class="cmp-section"><div class="cmp-head"><span class="tiny">Compared to your ${compareSlotLabel(slot)}</span><strong class="${current ? current.rarity.toLowerCase() : ""}">${current ? escapeHtml(current.name) : "Empty slot"}</strong></div>
-        <div class="cmp-rows">${rows || `<span class="tiny">No stats</span>`}</div>
-        <div class="cmp-totals"><div class="cmp-row"><span>Est. DPS</span><b class="${after.dps >= before.dps ? "up" : "down"}">${before.dps.toLocaleString()} → ${after.dps.toLocaleString()} (${signed(after.dps - before.dps)}, ${signedPct(dpsChange)})</b></div><div class="cmp-row"><span>Effective Life</span><b class="${after.ehp >= before.ehp ? "up" : "down"}">${before.ehp.toLocaleString()} → ${after.ehp.toLocaleString()} (${signed(after.ehp - before.ehp)}, ${signedPct(ehpChange)})</b></div></div>
-        <button type="button" class="cmp-verdict ${tone}" data-compare-equip="${slot}" ${unmet || isReadOnlyItem(item) ? "disabled" : `data-tip="Click to equip it in place of your ${escapeHtml(compareSlotLabel(slot))}"`}>${verdict}</button></section>`
+        label = escapeHtml(compareSlotLabel(slot)),
+        { tone, word, note } = equipVerdict(item, slot, before, after),
+        locked = unmetRequirement(item) || isReadOnlyItem(item);
+    return `<section class="cmp-card ${current ? current.rarity.toLowerCase() : "empty"}">
+        <header><div class="cmp-title"><strong>${current ? escapeHtml(current.name) : "Empty Slot"}</strong><span>Your ${label}</span></div>
+        <div class="cmp-figs">${compareFigure("Est. DPS", before.dps, after.dps)}${compareFigure("Effective Life", before.ehp, after.ehp)}</div></header>
+        <div class="cmp-body"><div class="cmp-mods">${rows || `<div class="cmp-mod same">No stats</div>`}</div><hr>
+        <div class="cmp-word ${tone}">${word}</div>${note ? `<div class="cmp-note">${escapeHtml(note)}</div>` : ""}
+        <button type="button" class="cmp-equip ${tone}" data-compare-equip="${slot}" ${locked ? "disabled" : `data-tip="Click to equip it in place of your ${label}"`}>Equip as ${label}</button></div></section>`
+}
+
+// A headline figure of the comparison: the % change, its name, and the values before and after.
+function compareFigure(name, before, after) {
+    const change = Math.round(statChange(before, after) * 100),
+        tone = change > 0 ? "up" : change < 0 ? "down" : "same";
+    return `<div class="cmp-fig"><b class="${tone}">${change > 0 ? "+" : change < 0 ? "\u2212" : ""}${Math.abs(change)}%</b><span>${name}</span><small>${before.toLocaleString()} \u2192 ${after.toLocaleString()}</small></div>`
 }
 
 const unmetRequirement = item => player.level < requiredLevel(item) ? `level ${requiredLevel(item)}` : !meetsAttributeRequirement(item) ? attributeRequirementText(item) : "";
 
-// The verdict on wearing `item` in `slot` ({ text, tone: up | down | mixed | same }), from Est. DPS and
+// The verdict on wearing `item` in `slot` ({ text, tone: up | down | mixed | same, word, note }), from Est. DPS and
 // Effective Life before and after (previewEquip).
 function equipVerdict(item, slot, before, after) {
     const dps = statChange(before.dps, after.dps),
@@ -926,11 +1033,14 @@ function equipVerdict(item, slot, before, after) {
         worse = dps < -.01 || ehp < -.01,
         pct = value => `${value > 0 ? "+" : ""}${Math.round(value * 100)}%`,
         unmet = unmetRequirement(item);
-    if (unmet) return { text: `Can't equip yet: needs ${unmet}`, tone: "down" };
-    if (after.dps === 0 && before.dps > 0) return { text: slot === "offhand" ? "Downgrade: you'd lose your main-hand weapon" : `Downgrade: ${getSkillStats(player.skill).name} can't be used with a ${item.type}`, tone: "down" };
-    if (better !== worse) return { text: upgradeVerdict(dps, ehp).text, tone: better ? "up" : "down" };
-    if (better) return { text: `Trade-off: ${pct(dps)} DPS, ${pct(ehp)} EHP`, tone: "mixed" };
-    return { text: "About the same", tone: "same" }
+    if (unmet) return { text: `Can't equip yet: needs ${unmet}`, tone: "down", word: "Can't Equip Yet", note: `Needs ${unmet}` };
+    if (after.dps === 0 && before.dps > 0) {
+        const note = slot === "offhand" ? "You'd lose your main-hand weapon" : `${getSkillStats(player.skill).name} can't be used with a ${item.type}`;
+        return { text: `Downgrade: ${note.replace(/^Y/, "y")}`, tone: "down", word: "Downgrade", note }
+    }
+    if (better !== worse) return { text: upgradeVerdict(dps, ehp).text, tone: better ? "up" : "down", word: better ? "Upgrade" : "Downgrade" };
+    if (better) return { text: `Trade-off: ${pct(dps)} DPS, ${pct(ehp)} EHP`, tone: "mixed", word: "Trade-off" };
+    return { text: "About the same", tone: "same", word: "About the Same" }
 }
 
 // An NPC offer's upgrade estimate: the comparison panel's verdict for the slot where it helps most.
@@ -967,13 +1077,24 @@ function showCompare(id) {
     panel.classList.toggle("multi", compareTargetSlots(item).length > 1);
     panel.hidden = false;
     // Beside the card if there's room (right, then left), otherwise below or above it, never on top of it.
-    const rect = layoutRect(tooltip),
-        width = panel.offsetWidth,
-        height = panel.offsetHeight,
+    // Both carry an invisible HOVER_RIM (styles.css) whose negative margin cancels its padding, so the maths
+    // runs on the drawn cards: their boxes minus the rim. The 8px between cards is covered by the two rims.
+    const box = layoutRect(tooltip),
+        rect = { left: box.left + HOVER_RIM, right: box.right - HOVER_RIM, top: box.top + HOVER_RIM, bottom: box.bottom - HOVER_RIM },
+        width = panel.offsetWidth - 2 * HOVER_RIM,
+        height = panel.offsetHeight - 2 * HOVER_RIM,
         fitsRight = rect.right + 8 + width <= viewW(),
         fitsLeft = rect.left - 8 - width >= 0;
+    // A card beside a data-card-beside window: the comparison goes further out, else across on the window's other side.
+    const frame = tooltipFrame?.isConnected ? layoutRect(tooltipFrame) : null,
+        out = !frame ? "" : rect.left >= frame.right ? "right" : rect.right <= frame.left ? "left" : "",
+        outward = out === "right" ? fitsRight : out === "left" && fitsLeft,
+        across = out === "right" ? frame.left - 8 - width : out === "left" ? frame.right + 8 : NaN;
     let left, top;
-    if (fitsRight || fitsLeft) {
+    if (out && (outward || (across >= 0 && across + width <= viewW()))) {
+        left = outward ? (out === "right" ? rect.right + 8 : rect.left - width - 8) : across;
+        top = Math.max(4, Math.min(rect.top, viewH() - height - 4))
+    } else if (fitsRight || fitsLeft) {
         left = fitsRight ? rect.right + 8 : rect.left - width - 8;
         top = Math.max(4, Math.min(rect.top, viewH() - height - 4))
     } else {
@@ -1002,7 +1123,7 @@ function setShiftHeld(held) {
     if (held && tooltipItemId !== null && el("itemCompare").hidden && canCompare(findItem(tooltipItemId))) showCompare(tooltipItemId)
 }
 
-// The Town's hero panel: your Exile in your current zone, idling, with the gear you wear. Runs only while the Town shows.
+// The Town's hero panel: your Survivor in your current zone, idling, with the gear you wear. Runs only while the Town shows.
 let townHeroRaf = 0;
 function drawTownHero(now) {
     townHeroRaf = 0;

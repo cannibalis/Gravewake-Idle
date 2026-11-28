@@ -1,5 +1,5 @@
 // ----- Battleground -----
-// The combat stage at the top of the Battlefield pane: your Exile, the pack, every hit, ailment and drop, acted out
+// The combat stage at the top of the Battlefield pane: your Survivor, the pack, every hit, ailment and drop, acted out
 // on one canvas. Purely visual: it reads the game state and a few hooks (bgFloat, bgKill, bgDrop, bgBark,
 // bgLevelUp, bgDeath), never changes a number, and requests no frames while it is off screen, minimized or off.
 // Each game tick's events are spread over the next beat, so a fast character reads as a flurry, not a jump.
@@ -17,8 +17,10 @@ const BG_MIN_H = 215, // logical stage height (a taller stage gets more room, no
     BG_CHARGES = { endurance: "#e0504a", frenzy: "#5fd36f", power: "#5c9fe0" },
     // Buff bar icons (icons/). A buff without an icon here stays in the Buffs list only.
     BG_BUFF_ICONS = { power: "buff-power", frenzy: "buff-frenzy", endurance: "buff-endurance", adrenaline: "buff-adrenaline", knell: "buff-tolls", brokenFaith: "buff-broken-faith",
-        felineGrace: "buff-feline-grace", bloodImmune: "buff-blood-immunity", shockedKills: "buff-shocked-kills", overloadShock: "buff-shocked", hh: "buff-stolen" },
-    BG_DEBUFFS = ["overloadShock"],
+        felineGrace: "buff-feline-grace", bloodImmune: "buff-blood-immunity", shockedKills: "buff-shocked-kills", overloadShock: "buff-shocked", hh: "buff-stolen",
+        // New buffs that grant Attack Speed share buff-attack-speed (his rule, 25 November 2026).
+        mistwalk: "buff-mistwalk", evadeHaste: "buff-attack-speed", warSash: "buff-attack-speed", fletchSpent: "buff-spent-fletching", avarice: "buff-avarice" },
+    BG_DEBUFFS = ["overloadShock", "fletchSpent"],
     BG_MOD_LINE = 10, // height of one row of monster mods over a nameplate
     BG_FRAME = 1000 / 60; // the frame cap (Uncapped frame rate draws every frame the screen shows)
 
@@ -193,7 +195,7 @@ function bgHeroHome() {
     return bgPackX() - Math.max(56, view?.members.length === 1 ? view.art.w * .55 + 4 : 0)
 }
 // Unique maps have their own backdrop (bgArt.MAP_BACKDROPS); other maps use their biome's. The Sentinel fights before the Labyrinth wall.
-const bgArea = () => { const run = player.mapRun; return !run ? (enemy?.gate === "labyrinthSentinel" ? "gate:labyrinthSentinel" : player.zone) : run.depths ? "depths" : bgArt.MAP_BACKDROPS[run.uniqueMapKey] ? `um:${run.uniqueMapKey}` : `lab:${labyrinthBiomes[run.biome]?.zone || "wastes"}` };
+const bgArea = () => { const run = player.mapRun; return !run ? (enemy?.gate === "labyrinthSentinel" ? "gate:labyrinthSentinel" : player.zone) : run.depths ? "depths" : bgArt.MAP_BACKDROPS[run.uniqueMapKey] ? `um:${run.uniqueMapKey}` : `${run.mindscape ? "ms" : "lab"}:${labyrinthBiomes[run.biome]?.zone || "wastes"}` };
 
 function bgView(foe) {
     let view = bg.packs.find(entry => entry.foe === foe);
@@ -396,13 +398,12 @@ function bgParticle(x, y, color, { vx = 0, vy = -20, life = 600, size = 1.6, gra
     bg.parts.push({ x, y, vx: vx + (Math.random() - .5) * spread, vy: vy + (Math.random() - .5) * spread, born: bg.now, life, color, size, gravity })
 }
 
-// Sparks at the target on every hit; the plain ring or chain only for skills without a look of their own (and minions).
+// Sparks at the target on every hit; the plain ring only for skills without a look of their own (and minions).
 function bgImpact(view, target, struck, color, crit, plain = true) {
     const at = bgChest(view, target), skill = getSkillStats(player.skill);
     for (let n = crit ? 10 : 5; n > 0; n--) bgParticle(at.x, at.y, color, { vx: 40, vy: -10, spread: crit ? 110 : 70, life: 380 });
     if (!plain) return;
-    if (struck.length > 1 && skill.target === "aoe" && !bg.rings.some(ring => !ring.chain && bg.now - ring.start < 200)) bg.rings.push({ x: bgCenter(view).x, y: bgGround() - 6, color, start: bg.now, dur: 360, r: 34 + struck.length * 12 });
-    if (struck.length > 1 && skill.target === "chain") bg.rings.push({ chain: struck.map(i => bgChest(view, i)), color, start: bg.now, dur: 260 })
+    if (struck.length > 1 && skill.target === "aoe" && !bg.rings.some(ring => bg.now - ring.start < 200)) bg.rings.push({ x: bgCenter(view).x, y: bgGround() - 6, color, start: bg.now, dur: 360, r: 34 + struck.length * 12 });
 }
 
 function bgDeathFx(view, i) {
@@ -449,7 +450,19 @@ function bgAddDrop(drop, origin) {
         spot = { x: bgPackX() - 25 - Math.random() * 140, y: bgGround() + 8 + Math.random() * 30 };
         if (!live.some(d => Math.hypot(d.x - spot.x, (d.y - spot.y) * 1.6) < 26)) break
     }
-    bg.drops.push({ ...drop, ...spot, ox: origin.x, oy: origin.y - 24, born: bg.now })
+    const grand = grandDropKind(drop);
+    bg.drops.push({ ...drop, ...spot, grand, ox: origin.x, oy: origin.y - 24, born: bg.now });
+    if (grand) bgLater(450, () => bgGrandMoment(grand))
+}
+
+// A grand drop (see GRAND_DROPS) has landed: the stage darkens round it for a few seconds; Legendaries and Reflected
+// Motes also glow round its edge in their colour (.bg-grand in styles.css).
+function bgGrandMoment(kind) {
+    const stage = el("bgStage"), veil = document.createElement("div");
+    stage.querySelector(".bg-grand")?.remove();
+    veil.className = `bg-grand grand-${kind}${GRAND_DROPS[kind].edge ? " grand-edge" : ""}`;
+    veil.addEventListener("animationend", event => { if (event.animationName === "bg-grand-out") veil.remove() });
+    stage.append(veil)
 }
 
 // ----- Per-frame -----
@@ -478,7 +491,10 @@ function bgFps(t, work) {
     fps.work += work;
     if (t - fps.since >= 500) {
         fps.text = fps.since ? `${Math.round(fps.frames * 1000 / (t - fps.since))} fps · ${(fps.work / fps.frames).toFixed(1)} ms` : "";
-        Object.assign(fps, { frames: 0, work: 0, since: t })
+        Object.assign(fps, { frames: 0, work: 0, since: t });
+        const box = el("bgMoreButton").parentNode, c = bg.canvas; // beside the ⚙ (and Restore), wherever they sit
+        fps.x = (box.offsetLeft - c.offsetLeft - 8) / bg.k;
+        fps.y = (box.offsetTop - c.offsetTop + box.offsetHeight / 2) / bg.k
     }
 }
 
@@ -608,13 +624,15 @@ function bgDraw() {
     if (bg.prefs.fps && bg.fps.text) {
         top.setTransform(k, 0, 0, k, 0, 0);
         top.font = "9px Georgia, serif";
-        top.textAlign = "left";
+        top.textAlign = "right";
+        top.textBaseline = "middle";
         top.lineWidth = 3;
         top.lineJoin = "round";
         top.strokeStyle = "rgba(0,0,0,.85)";
         top.fillStyle = "#cbbfae";
-        top.strokeText(bg.fps.text, 6, bg.h - 6);
-        top.fillText(bg.fps.text, 6, bg.h - 6)
+        top.strokeText(bg.fps.text, bg.fps.x, bg.fps.y);
+        top.fillText(bg.fps.text, bg.fps.x, bg.fps.y);
+        top.textBaseline = "alphabetic"
     }
 }
 
@@ -767,12 +785,7 @@ function bgDrawRings() {
         ctx.strokeStyle = ring.color;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        if (ring.chain) ring.chain.forEach((point, i) => {
-            if (!i) return ctx.moveTo(point.x, point.y);
-            const prev = ring.chain[i - 1];
-            for (let s = 1; s <= 4; s++) ctx.lineTo(prev.x + (point.x - prev.x) * s / 4 + (s < 4 ? (Math.random() - .5) * 10 : 0), prev.y + (point.y - prev.y) * s / 4 + (s < 4 ? (Math.random() - .5) * 10 : 0))
-        });
-        else ctx.ellipse(ring.x, ring.y, ring.r * bgEase(p), ring.r * bgEase(p) * .32, 0, 0, Math.PI * 2);
+        ctx.ellipse(ring.x, ring.y, ring.r * bgEase(p), ring.r * bgEase(p) * .32, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
         return true
@@ -819,6 +832,7 @@ function bgDrawPackBars(view) {
     ctx.fillStyle = { Magic: "#86b2ff", Rare: "#f0cc65" }[view.foe.rarity] || (view.foe.boss ? "#ef912e" : "#e0dcd6");
     ctx.strokeText(view.foe.name, c.x, top);
     ctx.fillText(view.foe.name, c.x, top);
+    if (view.art.hunted) bgArt.huntMark(ctx, c.x, top - 30, bg.now);
     // Monster mods under the name, two to a row; elemental mods in their element's colour.
     ctx.font = "8.5px Georgia, serif";
     ctx.textAlign = "left";

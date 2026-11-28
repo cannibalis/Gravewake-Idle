@@ -3,18 +3,21 @@ function openBench() {
     if (player.combatActive) return;
     hideItemTooltip(true);
     if (!benchItem()) benchItemId = null;
+    benchResult = "";
     el("benchModal").hidden = false;
-    renderBench()
+    renderBench();
+    updateHints()
 }
 
-function closeBench() { el("benchModal").hidden = true }
+function closeBench() { el("benchModal").hidden = true; updateHints() }
 
 // Town windows (Vendor, Mote Merchant, Change Skill) only open in Town; the Mote Guide opens in combat too.
 function openTownWindow(id) {
     if (player.combatActive && id !== "craftingGuideModal") return;
     hideItemTooltip(true);
     closeTownWindows();
-    if (id === "vendorModal") { vendorBreaking = false; updateVendorStock() }
+    if (id === "vendorModal") { breakdownOpen = false; breakdownPicks.clear(); vendorNote = ""; updateVendorStock() }
+    if (id === "merchantModal") merchantNote = "";
     el(id).hidden = false;
     codexFlag(`window:${id}`);
     renderAll()
@@ -36,8 +39,9 @@ function openCustomFilter() {
     renderCustomFilter()
 }
 
-function closeCustomFilter() {
-    if (filterDirty && !window.confirm("Close without saving your filter changes?")) return;
+function closeCustomFilter(confirmed = false) {
+    if (filterDirty && !confirmed) return void confirmPopup({ title: "Discard filter changes?", text: "Your unsaved changes are lost.", ok: "Discard", danger: true })
+        .then(yes => { if (yes) closeCustomFilter(true) });
     el("customFilterModal").hidden = true;
     filterDraft = null
 }
@@ -60,11 +64,11 @@ function saveCustomFilter() {
 // ----- Saved filters: named copies shared by all your characters -----
 let filterProfilePick = "";
 
-function saveFilterProfile() {
-    const name = (window.prompt("Name this filter (e.g. Early Game):", filterProfilePick) || "").trim().slice(0, 40);
-    if (!name) return;
+async function saveFilterProfile() {
+    const name = ((await confirmPopup({ title: "Name this filter", text: "For example: Early Game.", ok: "Save", ask: filterProfilePick })) || "").slice(0, 40);
+    if (!name || !filterDraft) return;
     const profiles = getFilterProfiles();
-    if (profiles[name] && !window.confirm(`Replace your saved filter "${name}"?`)) return;
+    if (profiles[name] && !(await confirmPopup({ title: `Replace "${name}"?`, text: "Your saved filter of that name is overwritten.", ok: "Replace", danger: true }))) return;
     profiles[name] = normalizeLootFilter(filterDraft);
     filterProfilePick = name;
     const stored = writeStoredJson(FILTER_PROFILES_KEY, profiles);
@@ -82,9 +86,9 @@ function loadFilterProfile() {
     renderCustomFilter()
 }
 
-function deleteFilterProfile() {
+async function deleteFilterProfile() {
     const profiles = getFilterProfiles();
-    if (!profiles[filterProfilePick] || !window.confirm(`Delete your saved filter "${filterProfilePick}"?`)) return;
+    if (!profiles[filterProfilePick] || !(await confirmPopup({ title: `Delete "${filterProfilePick}"?`, text: "This saved filter is gone for every character.", ok: "Delete", danger: true }))) return;
     delete profiles[filterProfilePick];
     writeStoredJson(FILTER_PROFILES_KEY, profiles);
     setFilterStatus(`Deleted "${filterProfilePick}".`);
@@ -93,8 +97,8 @@ function deleteFilterProfile() {
 }
 
 // Resets the draft only; Save keeps it, Close throws it away.
-function resetCustomFilter() {
-    if (!window.confirm("Are you sure? This puts every filter rule back to its default.")) return;
+async function resetCustomFilter() {
+    if (!(await confirmPopup({ title: "Reset the filter?", text: "Every rule goes back to its default. Save keeps it.", ok: "Reset", danger: true })) || !filterDraft) return;
     filterDraft = defaultLootFilter();
     filterDirty = true;
     setFilterStatus("Reset to default. Click Save to keep it.");
@@ -136,7 +140,7 @@ function renderCustomFilter() {
         check = (path, on, label) => `<label class="filter-check"><input type="checkbox" ${attr(path)} ${on ? "checked" : ""}><span>${label}</span></label>`,
         select = (path, value, labels, values = labels.map((_, i) => i)) => `<select ${attr(path)}>${labels.map((label, i) => `<option value="${values[i]}" ${values[i] === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`,
         drop = (key, label, cls = "filter-drop") => `<button${cls ? ` class="${cls}"` : ""} data-filter-drop="${escapeHtml(key)}">${label} ${filterOpen.has(key) ? "▴" : "▾"}</button>`,
-        pair = (path, setting) => `${check([...path, "pickup"], setting.pickup, "Pick up")}${check([...path, "notify"], setting.notify, "See Popup")}`,
+        pair = (path, setting) => `${check([...path, "pickup"], setting.pickup, "Pick up")}${check([...path, "notify"], setting.notify, "Announce")}`,
         profileNames = Object.keys(getFilterProfiles()).sort((a, b) => a.localeCompare(b)),
         pick = profileNames.includes(filterProfilePick) ? filterProfilePick : (filterProfilePick = profileNames[0] || ""),
         seen = [...new Set([...getUniquesSeen(), ...Object.keys(f.uniques)])].filter(key => uniqueDefs[key])
@@ -156,13 +160,13 @@ function renderCustomFilter() {
                 path = ["bases", entry.type],
                 key = `type:${entry.type}`,
                 shown = entry.defs.filter(def => !baseFilteredOut(def.name, f)).length;
-            return `<div class="filter-row"><div><b>${escapeHtml(entry.type)}</b>${drop(key, `${shown}/${entry.defs.length}`, "")} <span class="tiny">${slotLabels[entry.slot]}</span>${select([...path, "minIlvl"], rule.minIlvl, filterIlvlLabels, FILTER_ILVLS)}</div><div class="filter-controls">${check([...path, "pickup"], rule.pickup, "Pick up")}<span class="filter-normal">${check([...path, "normal"], rule.normal, "Pick up as Normal Base")}${select([...path, "normalIlvl"], rule.normalIlvl, filterIlvlLabels, FILTER_ILVLS)}</span>${check([...path, "notify"], rule.notify, "See Popup")}</div></div>${filterOpen.has(key) ? baseList(entry) : ""}`
+            return `<div class="filter-row"><div><b>${escapeHtml(entry.type)}</b>${drop(key, `${shown}/${entry.defs.length}`, "")} <span class="tiny">${slotLabels[entry.slot]}</span>${select([...path, "minIlvl"], rule.minIlvl, filterIlvlLabels, FILTER_ILVLS)}</div><div class="filter-controls">${check([...path, "pickup"], rule.pickup, "Pick up")}<span class="filter-normal">${check([...path, "normal"], rule.normal, "Pick up as Normal Base")}${select([...path, "normalIlvl"], rule.normalIlvl, filterIlvlLabels, FILTER_ILVLS)}</span>${check([...path, "notify"], rule.notify, "Announce")}</div></div>${filterOpen.has(key) ? baseList(entry) : ""}`
         }).join("");
     setHtml("customFilterBody", `
         <div class="filter-row filter-profiles"><div>Saved filters <span class="tiny">(shared by all your characters)</span></div><div class="filter-controls">${profileNames.length ? `<select data-filter-profile>${profileNames.map(name => `<option value="${escapeHtml(name)}" ${name === pick ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select><button data-filter-profile-load>Load</button><button data-filter-profile-delete>Delete</button>` : `<span class="tiny">None yet</span>`}<button data-filter-profile-save>Save As...</button></div></div>
         <div class="filter-master">${check(["enabled"], f.enabled, "<b>Use the custom filter</b>")}</div>
         <section class="filter-section"><h3>Item Rules</h3>
-            <div class="filter-row"><div>Filter to: Upgrades Only <span class="tiny">(gear marked ▲: more DPS or Effective Life)</span></div><div class="filter-controls">${check(["upgradesOnly"], f.upgradesOnly, "On")}${check(["upgradeNotify"], f.upgradeNotify, "See Popup")}</div></div>
+            <div class="filter-row"><div>Filter to: Upgrades Only <span class="tiny">(gear marked ▲: more DPS or Effective Life; unidentified Rares are kept)</span></div><div class="filter-controls">${check(["upgradesOnly"], f.upgradesOnly, "On")}${check(["upgradeNotify"], f.upgradeNotify, "Announce")}</div></div>
             <div class="filter-row"><div>Send ignored drops to the Disenchanters' Shack <span class="tiny">(skipped drops, while the Shack has room)</span></div><div class="filter-controls">${check(["toShack"], f.toShack, "On")}</div></div>
         </section>
         <section class="filter-section"><h3>Maps</h3>
@@ -184,15 +188,17 @@ function renderCustomFilter() {
 }
 
 function benchCostHtml(cost) {
-    return Object.entries(cost).filter(([type]) => type !== "gold").map(([type, amount]) => `<b class="cur-${type}">${amount} ${benchCurrencyLabels[type]}</b>`).concat(`<b class="bench-gold">${cost.gold.toLocaleString()}g</b>`).join(" + ")
+    return Object.entries(cost).filter(([type]) => type !== "gold").map(([type, amount]) => `<b class="cur-${type}">${amount} ${benchCurrencyLabels[type]}</b>`).concat(cost.gold ? [`<b class="bench-gold">${cost.gold.toLocaleString()}g</b>`] : []).join(" + ")
 }
 
 // A bench button: disabled (with the reason as its tooltip) when `blocked` is set or the cost can't be paid.
-// confirm = needs a second click, for the expensive actions.
-function benchButton(attrs, label, cost, blocked = "", confirm = false) {
+// confirm = needs a second click, for the expensive actions. While the search lock holds (benchLocked), every
+// Bench action shows a padlock and ignores clicks.
+function benchButton(attrs, label, cost, blocked = "", confirm = false, extra = "") {
     const reason = blocked || benchShortfall(cost),
-        armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`;
-    return `<button class="bench-btn${armed ? " confirming" : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="${escapeHtml(benchCostText(cost))}"`}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span><small>${benchCostHtml(cost)}</small></button>`
+        armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`,
+        locked = !reason && benchLocked();
+    return `<button class="bench-btn${armed ? " confirming" : ""}${locked ? " locked" : ""}${extra ? ` ${extra}` : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="${escapeHtml(benchCostText(cost))}"`}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span><small>${benchCostHtml(cost)}</small>${locked ? BENCH_LOCK : ""}</button>`
 }
 
 // Magic and Rare gear you could put on the bench or in the Interweaver: worn first, then the pack.
@@ -201,16 +207,336 @@ function benchCandidates() {
     return player.inventory.filter(item => (item.rarity === "Magic" || craftsAsRare(item)) && !isMapItem(item)).sort((a, b) => !equippedSlotForItem(a) - !equippedSlotForItem(b))
 }
 
-// Bench window state: which tab is shown, which sidebar dropdown is open, and whether the mods show Fracture buttons.
-let benchTab = "bench", benchDrop = null, benchFracturePick = false, benchListKey = "";
-const BENCH_DROPS = { craft: "Craft a Modifier", augment: "Targeted Augmentation", target: "Targeted Reroll", special: "Special Crafts" };
+// Bench window state (2026-11-25 redesign): Prep (paperdoll + Inventory) until an item is picked, then the Worktable.
+let benchTab = "bench",
+    benchDrop = "craft",        // the Worktable's category tab: craft | augment | target | special
+    benchFracturePick = false,  // Fracture (Pick) mode: each mod shows a Fracture button
+    benchRemoveMode = false,    // Remove mode: each mod shows a Remove button
+    benchListKey = "",
+    benchAtanFocus = false,     // Atan's Slot clicked: its panel replaces the crafts (renderAtanBench)
+    atanTab = "craft",          // its Craft it / Roll it tab
+    benchSearch = "",           // the header's mod search: a regex, or plain text when it doesn't parse
+    benchResult = "",           // the last Bench message, shown under the item card
+    benchChanged = null,        // { id, keys, at }: the lines the last action changed, boxed for a few seconds
+    benchSelect = "",           // the picked craft, "craft|key|tier", "atan|key|tier" or "special|key|choice": a double click makes it
+    benchLastPick = 0,          // when the picked craft was last clicked, for the double click
+    benchLockUntil = 0;         // rolls are held until then after the search finds a match on a changed line
+const BENCH_LOCK = `<i class="bw-lock">${LOCK_ICON.locked}</i>`,
+    BENCH_LOCK_MS = 2000,
+    BENCH_CHANGED_MS = 3500;
+const benchLocked = () => Date.now() < benchLockUntil;
 
-// An item tile you can click to use it. Items the bench can't take are dimmed, with the reason as a tooltip.
-function benchTile(item, attr, blocked = benchBlockedReason(item)) {
-    return `<div class="bench-tile${blocked ? " blocked" : ""}" ${blocked ? `data-tip="${escapeHtml(blocked)}"` : `${attr}`}>${renderItemTile(item, true).replace(` draggable="true"`, "")}</div>`
+// ----- Mod search: mod text, affix name ("Tyrannical"), tags and chase names -----
+const benchSearchRe = () => searchRegex(benchSearch);
+const benchModHay = mod => [formatModPlain(mod), affixName(mod) || "", ...modTagNames(mod), isChaseMod(mod) ? chaseModDefs[mod.key].name : ""].join(" | ");
+const benchLineMods = item => [...(item.enchant ? [item.enchant] : []), ...item.mods, ...(item.atan?.mod ? [item.atan.mod] : [])];
+const benchSearchHit = (mod, re = benchSearchRe()) => Boolean(re && re.test(benchModHay(mod)));
+const benchHits = (item, re = benchSearchRe()) => re ? benchLineMods(item).filter(mod => benchSearchHit(mod, re)) : [];
+// "" (no search), " bw-lit" (a line matches) or " bw-grey" (nothing matches).
+const benchSearchClass = item => !benchSearchRe() ? "" : benchHits(item).length ? " bw-lit" : " bw-grey";
+
+// ----- After each Bench action: box the changed lines, hold rolls on a search match, banner a chase mod -----
+const benchLineKey = mod => `${mod.key}|${formatModPlain(mod)}|${mod.fractured ? 1 : 0}`;
+const benchIsChanged = (item, mod) => benchChanged?.id === item.id && benchChanged.keys.has(benchLineKey(mod)) && Date.now() - benchChanged.at < BENCH_CHANGED_MS;
+const benchChangedStyle = () => ` style="animation-delay:-${Date.now() - benchChanged.at}ms"`;
+function benchWatch(run) {
+    const item = benchItem(),
+        before = item && new Set(benchLineMods(item).map(benchLineKey));
+    run();
+    const after = item && benchItem();
+    if (!after || after.id !== item.id) return renderBench();
+    const fresh = benchLineMods(after).filter(mod => !before.has(benchLineKey(mod)));
+    if (fresh.length) {
+        benchChanged = { id: after.id, keys: new Set(fresh.map(benchLineKey)), at: Date.now() };
+        if (fresh.some(mod => benchSearchHit(mod))) {
+            benchLockUntil = Date.now() + BENCH_LOCK_MS;
+            setTimeout(renderBench, BENCH_LOCK_MS + 30)
+        }
+        const chase = fresh.find(isChaseMod);
+        if (chase) showBenchBanner(chase)
+    }
+    renderBench()
+}
+// A new chase mod: a plaque across the window's header, never over the item.
+function showBenchBanner(mod) {
+    const card = el("benchModal").querySelector(".bench-card");
+    card.querySelector(".bw-banner")?.remove();
+    const banner = document.createElement("div");
+    banner.className = "bw-banner";
+    banner.setAttribute("aria-live", "polite");
+    banner.innerHTML = `<span>Chase Modifier</span><b>${escapeHtml(chaseModDefs[mod.key].name)}</b><small>${escapeHtml(formatModPlain(mod))}</small>`;
+    banner.addEventListener("animationend", event => { if (event.animationName === "grand-banner-out") banner.remove() });
+    card.append(banner)
 }
 
-// Nothing on the bench: your paperdoll beside your bag, as in the Inventory.
+// ----- The item card on the Worktable: the item card frame, affix names on the right -----
+function benchCard(item, actions = true) {
+    const re = benchSearchRe(),
+        rare = actions && craftsAsRare(item),
+        line = (mod, inner, extra = "") => `<div class="bw-mod${mod.fractured ? " fractured" : ""}${isChaseMod(mod) ? " chase" : ""}${re ? benchSearchHit(mod, re) ? " hit" : " dim" : ""}${benchIsChanged(item, mod) ? " changed" : ""}${extra}"${benchIsChanged(item, mod) ? benchChangedStyle() : ""}>${inner}</div>`,
+        sorted = modsBySide(item.mods),
+        rows = sorted.map(({ mod, index: i }) => {
+            const name = isChaseMod(mod) ? "" : affixName(mod),
+                act = !rare || mod.fractured ? "" : benchRemoveMode && !isLockedMod(mod, item) ? benchButton(`data-bench="remove" data-index="${i}"`, "Remove", benchCost("remove"), "", true)
+                    : benchFracturePick && !mod.special ? benchButton(`data-bench="fracture-chosen" data-index="${i}"`, "Fracture", benchCost("fractureChosen"), "", true) : "";
+            return line(mod, `<span class="bw-mod-text">${formatMod(mod)}</span>${name ? `<i class="bw-affix">${escapeHtml(name)}</i>` : ""}${act}`, act ? " act" : "")
+        }),
+        open = craftsAsRare(item) ? Math.max(0, maxMods(item) - item.mods.length) : 0,
+        // Open slots sit on their own side: open prefixes after the prefixes, open suffixes at the end.
+        openOn = side => Math.min(open, Math.max(0, maxSideMods(item, side) - item.mods.filter(mod => modSide(mod) === side).length)),
+        openPre = openOn("prefix"), openSuf = Math.min(open - openPre, openOn("suffix")),
+        openLine = side => `<div class="bw-mod open"><span>Open ${side}</span></div>`,
+        preCount = sorted.filter(({ mod }) => modSide(mod) === "prefix").length,
+        slot = equippedSlotForItem(item),
+        atan = item.atan ? atanLineHtml(item, actions) : "",
+        atanBoxed = item.atan?.mod && benchIsChanged(item, item.atan.mod) ? atan.replace(`class="atan-line`, `${benchChangedStyle()} class="atan-line changed`) : atan;
+    return `<article class="bw-card ${item.rarity.toLowerCase()}${re ? benchHits(item, re).length ? " lit" : " grey" : ""}${benchAtanFocus && actions && item.atan ? " atan-focused" : ""}" data-item-tile="${item.id}">
+        <header><strong>${escapeHtml(item.name)}</strong><span>${item.rarity === "Unique" && item.baseName ? `${escapeHtml(item.baseName)} · ` : ""}${escapeHtml(item.type || slotLabels[item.slot])} · ${atanTouchedMark(item)}iLvl ${item.itemLevel || 1}${slot ? ` · <em>${escapeHtml(slotLabels[slot])}</em>` : ""}${basePercentileTag(item)}</span></header>
+        <div class="bw-body">
+            ${item.enchant ? line(item.enchant, `<span>${formatModLine(item.enchant)}</span>`, " ench") : ""}
+            ${item.base.length ? `<div class="bw-base">${formatBaseMods(item).join("<br>")}</div>` : ""}
+            <div class="bw-mods">${rows.slice(0, preCount).join("")}${openLine("prefix").repeat(openPre)}${rows.slice(preCount).join("")}${openLine("suffix").repeat(openSuf)}${atanBoxed}</div>
+            ${item.rarity === "Unique" ? uniqueEffectHtml(item) : ""}
+        </div>
+        ${actions && benchResult ? `<footer class="bw-result">${escapeHtml(benchResult)}</footer>` : ""}
+    </article>`
+}
+// Older callers (the Interweaver's result) keep this name.
+const benchItemText = (item, actions = true) => benchCard(item, actions);
+
+// ----- Worktable pieces -----
+// Every Mote you own, in a row; the ones that can't go on this item are greyed with the reason.
+const BENCH_MOTE_ORDER = ["transmute", "alteration", "binding", "exalted", "chaos", "scouring", "divine", "annulment", "sacred", "dominance", "twisting", "mirror"];
+function benchMoteBar(item) {
+    const options = Object.fromEntries(craftOptions(item).map(([type, label, reason]) => [type, { label, reason }]));
+    return `<div class="bw-motes">${BENCH_MOTE_ORDER.filter(type => player.currencies[type] > 0).map(type => {
+        const option = options[type], reason = option ? option.reason : "Can't be used on this",
+            twice = type === "mirror" || (type === "twisting" && twistNeedsConfirm(item)),
+            armed = twice && armedButton === `${type}:${item.id}`,
+            locked = !reason && benchLocked(),
+            tip = reason ? `${currencyNames[type]}: ${reason}` : `${currencyNames[type]}: ${MOTE_BLURBS[type]}${twice ? ". Click twice to use" : ""}`;
+        return `<button class="bw-mote cur-${type}${reason ? " off" : ""}${armed ? " confirming" : ""}${locked ? " locked" : ""}" ${reason ? "disabled" : `data-action="${type}" data-id="${item.id}"`} data-tip="${escapeHtml(tip)}">${moteIconHtml(type, "bw-mote-icon")}<b>${armed ? "Confirm?" : formatCount(player.currencies[type])}</b>${locked ? BENCH_LOCK : ""}</button>`
+    }).join("")}</div>`
+}
+
+// A small action button with its cost under it (Remove, Fracture (Pick), Fracture (Random)).
+function benchSmall(attrs, label, cost, blocked, { active = false, confirm = false } = {}) {
+    const reason = blocked || (active ? "" : benchShortfall(cost)),
+        armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`,
+        locked = confirm && !reason && benchLocked();
+    return `<div class="bw-act"><button class="bench-btn bw-small${active ? " active" : ""}${armed ? " confirming" : ""}${locked ? " locked" : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : ""}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span>${locked ? BENCH_LOCK : ""}</button><small>${benchCostHtml(cost)}</small></div>`
+}
+
+// Left of the card: Remove and the two Fractures. Right of the card: Enchant in its own box, level with the card's bottom.
+function benchActions(item) {
+    const rare = craftsAsRare(item),
+        unique = infusable(item),
+        rareOnly = rare ? "" : "Only Rare items can take this craft",
+        fractureBlocked = rareOnly || (hasFracturedMod(item) ? "This item already has a fractured mod (only one allowed)" : item.mods.length ? "" : "No mods to fracture");
+    return `${unique ? "" : `<aside class="bw-actions bw-left"><section class="bw-small-stack">
+            ${benchSmall(`data-bench-remove-mode`, benchRemoveMode ? "Cancel Remove" : "Remove", benchCost("remove"), rareOnly || (item.mods.some(mod => !mod.fractured && !isLockedMod(mod, item)) ? "" : "No mod can be removed"), { active: benchRemoveMode })}
+            ${benchSmall(`data-bench-fracture-pick`, benchFracturePick ? "Cancel Pick" : "Fracture (Pick)", benchCost("fractureChosen"), fractureBlocked, { active: benchFracturePick })}
+            ${benchSmall(`data-bench="fracture-random"`, "Fracture (Random)", benchCost("fractureRandom"), fractureBlocked, { confirm: true })}</section></aside>`}
+    <aside class="bw-actions bw-right">
+        <section class="bw-ench-box">${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchant", benchCost("enchant"), unique ? "" : rareOnly)}
+            <span class="bw-ench-now${item.enchant ? "" : " none"}">${item.enchant ? formatModLine(item.enchant) : "No enchantment"}</span></section>
+    </aside>`
+}
+
+// Tier columns: one row per mod, a button per tier with its range. Click picks it; double click crafts it.
+const BENCH_NUMBER = /\d+(\.\d+)?(–\d+(\.\d+)?)?/g;
+function benchTierColumns(item, keys, kind) {
+    const tiers = Object.keys(BENCH_TIER_CURRENCY);
+    return `<div class="bw-tier-head"><span></span>${tiers.map(tier => `<b>${tierName(tier)}</b>`).join("")}</div>
+        <div class="bench-craft-list bw-list">${benchGroups(keys).map(([group, groupKeys]) => `<button class="bw-group${benchOpenGroups.has(group) ? " open" : ""}" data-bench-group="${group}" aria-expanded="${benchOpenGroups.has(group)}"><i>${benchOpenGroups.has(group) ? "▾" : "▸"}</i>${group}<small>${groupKeys.length}</small></button>` + (benchOpenGroups.has(group) ? groupKeys : []).map(key => `<div class="bw-row"><span class="bw-row-name">${modSideTag({ key, tier: "Lesser" })}${escapeHtml(benchModRange(key, tiers[tiers.length - 1], item).replace(BENCH_NUMBER, "#"))}${benchTagsHtml(key)}</span>${tiers.map(tier => {
+            const range = benchModRange(key, tier, item), pick = `${kind}|${key}|${tier}`;
+            return `<button class="bench-btn bw-tier-btn${benchSelect === pick ? " active" : ""}" data-bench-select="${pick}" data-bench-cost="${escapeHtml(benchCostHtml(benchCraftCost(key, tier)))}" data-tip="${escapeHtml(range)}"><span class="bench-btn-label">${(range.match(BENCH_NUMBER) || [""]).join(" / ")}</span></button>`
+        }).join("")}</div>`).join("")).join("")}</div>`
+}
+
+// Craft lists group each mod under a general heading, in this order.
+const benchOpenGroups = new Set(); // groups opened on this item; every group starts closed
+const BENCH_GROUPS = ["Life", "Defences", "Resistances", "Damage", "Speed", "Critical", "Attributes", "Mana", "Other"];
+function benchGroupOf(key) {
+    const tags = affixDefs[key]?.tags || [], has = tag => tags.includes(tag);
+    if (has("resistance")) return "Resistances";
+    if (has("life")) return "Life";
+    if (has("defence")) return "Defences";
+    if (has("critical")) return "Critical";
+    if (has("speed")) return "Speed";
+    if (has("attribute")) return "Attributes";
+    if (/Mana/.test(formatModPlain({ key, value: 1, tier: "Lesser" }))) return "Mana";
+    if (["physical", "fire", "cold", "lightning", "chaos", "attack", "caster"].some(has)) return "Damage";
+    return "Other"
+}
+const benchGroups = keys => BENCH_GROUPS.map(group => [group, keys.filter(key => benchGroupOf(key) === group)]).filter(([, groupKeys]) => groupKeys.length);
+
+// The cost strip: the picked craft's cost (or why it can't be made). The hidden button crafts it; a double click presses it.
+function benchApplyBar(item, kind) {
+    const [pickKind, key, arg] = benchSelect.split("|");
+    let attrs = "", cost = null, blocked = "Pick a mod", confirm = false;
+    if (pickKind === kind && kind === "craft" && BENCH_TIER_CURRENCY[arg] && benchCraftableKeys(item).includes(key) && !benchCraftFull(item)) {
+        attrs = `data-bench="craft" data-key="${key}" data-tier="${arg}"`; cost = benchCraftCost(key, arg); blocked = ""; confirm = arg === "Exalted"
+    }
+    if (pickKind === kind && kind === "atan" && BENCH_TIER_CURRENCY[arg] && atanCraftKeys(item).includes(key)) {
+        attrs = `data-atan="craft" data-key="${key}" data-tier="${arg}"`; cost = benchCraftCost(key, arg); blocked = ""; confirm = arg === "Exalted" || Boolean(item.atan?.mod)
+    }
+    if (pickKind === kind && kind === "special" && SPECIAL_CRAFTS[key]) {
+        attrs = `data-bench="special" data-key="${key}" data-choice="${arg || ""}"`; cost = SPECIAL_CRAFTS[key].cost; blocked = specialCraftBlocked(item, key); confirm = true
+    }
+    const reason = blocked || benchShortfall(cost),
+        armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`,
+        locked = !reason && benchLocked();
+    const shown = `${armed ? `<em class="bw-apply-confirm">Double-click again to confirm</em>` : ""}${cost ? benchCostHtml(cost) : ""}${reason && reason !== "Pick a mod" ? `<em class="bw-apply-why">${escapeHtml(reason)}</em>` : ""}${locked ? BENCH_LOCK : ""}`;
+    return `<div class="bw-apply"><button class="bw-apply-btn" hidden ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? "disabled" : ""}></button><span class="bw-apply-cost" data-picked="${escapeHtml(shown)}">${shown}</span></div>`
+}
+// Hovering a craft shows its cost in the strip; leaving it shows the picked craft's again.
+document.addEventListener("mouseover", event => {
+    const strip = document.querySelector("#benchModal .bw-apply-cost");
+    if (!strip) return;
+    const hovered = event.target.closest?.("#benchModal [data-bench-cost]");
+    const html = hovered && hovered.dataset.benchSelect !== benchSelect ? hovered.dataset.benchCost : strip.dataset.picked;
+    if (strip.innerHTML !== html) strip.innerHTML = html
+})
+
+// A craftable mod's tags under its line in the bench lists.
+const benchTagsHtml = key => { const tags = modTagNames({ key }); return tags.length ? `<small class="bench-mod-tags">${tags.map(escapeHtml).join(" · ")}</small>` : "" };
+
+// Tag pools as ledger rows: a glyph, the tag, how many mods it can roll.
+const BENCH_GLYPHS = {
+    life: '<path d="M8 14 2.5 8.6A3.2 3.2 0 0 1 8 4.4a3.2 3.2 0 0 1 5.5 4.2Z"/>',
+    physical: '<path d="M3 13 11 5M5 3l8 8M10.5 2.5l3 3M2.5 10.5l3 3" stroke-width="1.6" fill="none"/>',
+    fire: '<path d="M8 1.5c1 3 4 4.2 4 8a4 4 0 0 1-8 0c0-2 1-3 2-4 0 1.5.6 2.4 1.4 2.4C8.6 6 7 4 8 1.5Z"/>',
+    cold: '<path d="M8 1.5v13M2.4 4.8l11.2 6.4M2.4 11.2l11.2-6.4M6.3 2.6 8 4.2l1.7-1.6M6.3 13.4 8 11.8l1.7 1.6" stroke-width="1.3" fill="none"/>',
+    lightning: '<path d="M9.5 1 3.5 9h4L6 15l6.5-8.5h-4Z"/>',
+    chaos: '<path d="M8 3.2c2.8 0 4.6 2 4.6 4.3S10.8 12 8.4 12 5 10.4 5 8.6 6.4 6 8.1 6s2.3 1.1 2.3 2.2-.8 1.6-1.6 1.6" stroke-width="1.4" fill="none"/>',
+    speed: '<path d="M2.5 3.5 7 8l-4.5 4.5M8.5 3.5 13 8l-4.5 4.5" stroke-width="1.7" fill="none"/>',
+    attack: '<path d="M13.5 2.5 6 10l-1.5-.2-.3-1.5 7.5-7.5h1.8ZM3 10.5l2.5 2.5M2 13.5l1.6-1.6" stroke-width="1.3" stroke-linejoin="round" fill="none"/>',
+    caster: '<path d="M8 1.5 9.4 6.6 14.5 8 9.4 9.4 8 14.5 6.6 9.4 1.5 8 6.6 6.6Z"/>',
+    critical: '<circle cx="8" cy="8" r="4.6" stroke-width="1.3" fill="none"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke-width="1.3"/>',
+    defence: '<path d="M8 1.5 13.5 3.5V8c0 3.2-2.4 5.4-5.5 6.5C4.9 13.4 2.5 11.2 2.5 8V3.5Z"/>',
+    resistance: '<circle cx="8" cy="8" r="6" stroke-width="1.2" fill="none"/><circle cx="8" cy="8" r="3.2" stroke-width="1.2" fill="none"/><circle cx="8" cy="8" r="1"/>',
+    attribute: '<path d="M8 2 14 13H2Z" stroke-width="1.4" stroke-linejoin="round" fill="none"/><circle cx="8" cy="9.5" r="1.3"/>'
+};
+const benchGlyph = tag => `<svg class="bw-glyph" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" aria-hidden="true">${BENCH_GLYPHS[tag] || ""}</svg>`;
+// rows: [{ tag, attrs, count, blocked, tip }]
+function benchLedger(rows) {
+    return `<div class="bw-ledger">${rows.map(({ tag, attrs, count, blocked, tip, selected }) => {
+        const locked = !blocked && selected === undefined && benchLocked();
+        return `<button class="bw-tag tag-${tag}${locked ? " locked" : ""}${selected ? " active" : ""}" ${attrs} ${blocked ? `disabled data-tip="${escapeHtml(blocked)}"` : `data-tip="${escapeHtml(tip)}"`}>${benchGlyph(tag)}<span>${MOD_TAGS[tag]}</span><small>${count ? `${count} mod${count === 1 ? "" : "s"}` : "None"}</small>${locked ? BENCH_LOCK : ""}</button>`
+    }).join("")}</div>`
+}
+
+function benchCategoryBody(item, cat) {
+    if (cat === "augment") {
+        const cost = benchCost("augment"),
+            blocked = hasAugmentedMod(item) ? "This item already has a Targeted Augmentation mod" : canAugment(item) ? benchShortfall(cost) : "No open prefix or suffix slots";
+        return `<div class="bw-cost-line">Each ${benchCostHtml(cost)}</div>` + benchLedger(Object.keys(MOD_TAGS).map(tag => {
+            const pool = augmentPool(item, tag);
+            const fits = augmentKeys(item).filter(key => affixDefs[key].tags.includes(tag)).length;
+            return { tag, attrs: `data-bench="augment" data-key="${tag}"`, count: pool.length, blocked: pool.length ? blocked : fits ? `Too few mods fit (${fits} of ${AUGMENT_MIN_POOL})` : "No mod of this tag fits", tip: pool.map(filterModLabel).join(" · ") }
+        }))
+    }
+    if (cat === "target") {
+        const cost = benchCost("target"),
+            blocked = canBenchTargetReroll(item) ? benchShortfall(cost) : "Every mod is fractured";
+        return `<div class="bw-cost-line">Each ${benchCostHtml(cost)}</div>` + benchLedger(Object.keys(MOD_TAGS).map(tag => {
+            const count = benchTargetKeys(item, tag).length;
+            return { tag, attrs: `data-bench="target" data-target="${tag}"`, count, blocked: count ? blocked : `No ${MOD_TAGS[tag]}-tagged mods can roll on this item`, tip: `Reroll every non-fractured mod, with at least one ${MOD_TAGS[tag]} mod` }
+        }))
+    }
+    if (cat === "special") return benchSpecialBody(item);
+    const open = maxMods(item) - item.mods.length,
+        keys = benchCraftableKeys(item),
+        replaced = benchReplacedMod(item);
+    if (benchCraftFull(item)) return `<p class="bw-empty">Remove a crafted mod to craft again</p>`;
+    if (!open && !replaced) return `<p class="bw-empty">No open modifier slot</p>`;
+    if (!keys.length) return `<p class="bw-empty">Every mod that fits is already on it</p>`;
+    return (replaced ? `<div class="bw-cost-line">Replaces ${escapeHtml(formatModPlain(replaced))}</div>` : "") + benchTierColumns(item, keys, "craft")
+}
+
+// Special Crafts: the unlocked meta-crafts, each with its choices (which prefix or suffix to lock, which tag to ban).
+function benchSpecialBody(item) {
+    const unlocked = Object.keys(SPECIAL_CRAFTS).filter(specialCraftUnlocked),
+        replaced = benchReplacedMod(item),
+        pickButton = (pick, label, blocked) => `<button class="bench-btn bw-pick${benchSelect === pick ? " active" : ""}" data-bench-select="${pick}" data-bench-cost="${escapeHtml(benchCostHtml(SPECIAL_CRAFTS[pick.split("|")[1]].cost))}" ${blocked ? `disabled data-tip="${escapeHtml(blocked)}"` : ""}><span class="bench-btn-label">${label}</span></button>`;
+    const rows = unlocked.map(key => {
+        const def = SPECIAL_CRAFTS[key],
+            blocked = specialCraftBlocked(item, key),
+            label = key !== "extraCraft" && replaced ? "Replace" : "Craft",
+            head = `<span>${modSideTag({ key, special: true })}${escapeHtml(def.name)}</span>`;
+        if (key === "banTag") return `<div class="bw-row one">${head}</div>` + benchLedger(Object.keys(MOD_TAGS).map(tag => ({
+            tag, attrs: `data-bench-select="special|${key}|${tag}" data-bench-cost="${escapeHtml(benchCostHtml(def.cost))}"`, count: 1, blocked, tip: `Cannot roll ${MOD_TAGS[tag]} mods`, selected: benchSelect === `special|${key}|${tag}`
+        }))).replace(/<small>1 mod<\/small>/g, "");
+        return `<div class="bw-row one">${head}${pickButton(`special|${key}|`, label, blocked)}</div>`
+    }).join("");
+    return `<div class="bench-craft-list bw-list">${rows || `<p class="bw-empty">No Special Crafts yet</p>`}</div>`
+}
+
+// Under the card: Craft | Augment | Reroll | Special tabs. A Magic item takes only Targeted Augmentation.
+const BENCH_CATS = { craft: "Craft", augment: "Augment", target: "Reroll", special: "Special" };
+function benchCrafts(item) {
+    const rare = craftsAsRare(item),
+        cats = Object.entries(BENCH_CATS).filter(([cat]) => cat !== "special" || specialCraftsOpen()),
+        cat = rare ? (cats.some(([key]) => key === benchDrop) ? benchDrop : "craft") : "augment";
+    return `<section class="bw-crafts"><nav class="bag-tabs bw-cats">${cats.map(([key, label]) => `<button data-bench-drop="${key}" class="${key === cat ? "active" : ""}" ${!rare && key !== "augment" ? `disabled data-tip="Rare items only"` : ""}>${label}</button>`).join("")}</nav>
+        ${cat === "craft" || cat === "special" ? benchApplyBar(item, cat) : ""}<div class="bw-cat-body">${benchCategoryBody(item, cat)}</div></section>`
+}
+
+// A Unique: the four Infusions side by side.
+function renderUniqueBench(item) {
+    const duplicates = infusionDuplicates(item),
+        borrowedBlocked = infusionBlocked(item, "borrowed"),
+        predictableBlocked = infusionBlocked(item, "predictable"),
+        predictableCost = INFUSION_COSTS.predictable,
+        card = (kind, name, text, body) => `<div class="bw-inf ${kind}"><b>${name}</b><p>${text}</p>${body}</div>`,
+        borrowed = borrowedBlocked ? `<button class="bench-btn" disabled data-tip="${escapeHtml(borrowedBlocked)}"><span class="bench-btn-label">Infuse</span><small>Free</small></button>`
+            : `<div class="bw-inf-list">${duplicates.map(other => { const armed = armedButton === `bench:${benchItemId}:borrowed:${other.id}`, locked = benchLocked(); return `<button class="bench-btn${armed ? " confirming" : ""}${locked ? " locked" : ""}" data-bench="infuse" data-key="borrowed" data-choice="${other.id}" data-bench-confirm="borrowed:${other.id}" data-tip="Consume this copy (item level ${other.itemLevel})"><span class="bench-btn-label">${armed ? "Confirm?" : `Consume iLvl ${other.itemLevel}`}</span><small>Free</small>${locked ? BENCH_LOCK : ""}</button>` }).join("")}</div>`,
+        predictable = `<div class="bw-cost-line">Each ${benchCostHtml(predictableCost)}</div>` + benchLedger(Object.keys(MOD_TAGS).map(tag => {
+            const count = infusionTagKeys(item, tag).length;
+            return { tag, attrs: `data-bench="infuse" data-key="predictable" data-choice="${tag}"`, count, blocked: predictableBlocked || (count ? "" : `This Unique can't roll ${MOD_TAGS[tag]} mods`) || benchShortfall(predictableCost), tip: `Reroll its mods from its ${MOD_TAGS[tag]} mods · ${benchCostText(predictableCost)}` }
+        }));
+    return `<section class="bw-crafts bw-infuse"><h3 class="bw-sub">Unique Infusion</h3><div class="bw-inf-row">
+        ${card("borrowed", "Borrowed", "Consume a duplicate. Reroll its unique effects, favouring high rolls.", borrowed)}
+        ${card("unpredictable", "Unpredictable", "Reroll its random mods into Holy mods. Twists the Unique.", benchButton(`data-bench="infuse" data-key="unpredictable"`, "Infuse", INFUSION_COSTS.unpredictable, infusionBlocked(item, "unpredictable"), true))}
+        ${card("predictable", "Predictable", "Reroll its random mods from the tag you choose.", predictable)}
+        ${card("refusion", "Refusion", "Become another Unique of this slot. Twists the Unique.", benchButton(`data-bench="infuse" data-key="refusion"`, "Infuse", INFUSION_COSTS.refusion, infusionBlocked(item, "refusion"), true))}
+    </div></section>`
+}
+
+// Atan's Slot clicked: its panel replaces the crafts, and the item's other lines dim.
+function renderAtanBench(item) {
+    const { side, mod, origin } = item.atan,
+        rolled = origin === "rolled",
+        tab = rolled ? "roll" : atanTab,
+        sides = ["prefix", "suffix"].map(s => `<button class="${side === s ? "active" : ""}" data-atan-side="${s}" ${mod && side !== s ? `disabled data-tip="Empty the slot with a Void Mote to change its side"` : ""}>${s === "prefix" ? "Prefix" : "Suffix"}</button>`).join(""),
+        tabs = [["craft", "Craft it"], ["roll", "Roll it"]].map(([t, label]) => `<button class="${tab === t ? "active" : ""}" data-atan-tab="${t}" ${t === "craft" && rolled ? `disabled data-tip="A Rolled slot can't be crafted over: only a Void Mote empties it"` : ""}>${label}</button>`).join("");
+    let body;
+    if (tab === "craft") {
+        const keys = atanCraftKeys(item);
+        body = keys.length ? benchApplyBar(item, "atan") + benchTierColumns(item, keys, "atan") : `<p class="bw-empty">No other ${side} fits this item</p>`
+    } else {
+        const targetCost = benchCost("target"), reason = benchShortfall(targetCost);
+        body = `<div class="bw-atan-roll">${benchButton(`data-atan="roll" data-key=""`, "Havoc the slot", ATAN_ROLL_COST, "", Boolean(mod) && !rolled)}<span class="bw-cost-line">Targeted: each ${benchCostHtml(targetCost)}</span></div>` +
+            benchLedger(Object.keys(MOD_TAGS).map(tag => {
+                const count = atanRollPool(item, tag).length;
+                return { tag, attrs: `data-atan="roll" data-key="${tag}"`, count, blocked: count ? reason : `No ${MOD_TAGS[tag]} ${side} fits this item`, tip: `Reroll the slot into a ${MOD_TAGS[tag]} ${side} · ${benchCostText(targetCost)}` }
+            }))
+    }
+    const motes = mod ? `${rolled ? "" : ["sacred", "dominance", "divine"].map(type => benchButton(`data-atan="mote" data-key="${type}"`, `${benchCurrencyLabels[type]} Mote`, { gold: 0, [type]: 1 }, atanMoteReason(item, type))).join("")}${benchButton(`data-atan="void" data-key=""`, "Void the slot", { gold: 0, annulment: 1 }, "", true)}` : "";
+    return `<section class="bw-crafts bw-atan"><div class="bw-atan-head"><h3 class="bw-sub">${moteIconHtml("mirror", "bw-atan-eye")}Atan's Slot</h3>
+            <nav class="bag-tabs bw-cats">${sides}</nav><nav class="bag-tabs bw-cats">${tabs}</nav></div>
+        <div class="bw-cat-body">${body}</div>
+        <div class="bw-atan-foot">${motes}<button class="bw-back" data-atan-back>Whole item</button></div>
+    </section>`
+}
+
+// An item tile on the Prep screen. Items the bench can't take are dimmed, with the reason as a tooltip.
+function benchTile(item, attr, blocked = benchBlockedReason(item)) {
+    return `<div class="bench-tile${blocked ? " blocked" : ""}${benchSearchClass(item)}" ${blocked ? `data-tip="${escapeHtml(blocked)}"` : `${attr}`}>${renderItemTile(item, true)}${blocked ? "" : `<span class="bw-put">Put on Worktable</span>`}</div>`
+}
+
+// Prep: your paperdoll beside your Inventory (4 wide), as real item tiles.
 function renderBenchBrowse() {
     const carried = player.inventory.filter(item => !equippedSlotForItem(item)),
         pick = item => `data-bench-pick="${item.id}"`,
@@ -218,121 +544,18 @@ function renderBenchBrowse() {
             const item = getEquippedItem(slot);
             return `<div class="doll-slot doll-${slot} ${item ? "filled" : ""}">${item ? benchTile(item, pick(item)) : `<span class="doll-empty">${slotLabels[slot]}</span>`}</div>`
         }).join("");
-    return `<div class="bench-browse"><div class="paperdoll bench-doll">${doll}</div>
-        <div class="bench-bag"><h3>Inventory <span class="tiny">${carried.length}/${INVENTORY_LIMIT}</span></h3><div class="bag-grid">${carried.map(item => benchTile(item, pick(item))).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - carried.length))}</div></div></div>`
+    return `<div class="bw-prep"><div class="paperdoll bench-doll">${doll}</div>
+        <section class="bw-inv"><h3>Inventory <span class="tiny">${carried.length}/${INVENTORY_LIMIT}</span></h3><div class="bag-grid">${carried.map(item => benchTile(item, pick(item))).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - carried.length))}</div></section></div>`
 }
 
-// The item's text, as on its card, with Remove (and, while picking, Fracture) beside each mod of a Rare.
-function benchItemText(item, actions = true) {
-    const rare = actions && craftsAsRare(item),
-        open = maxMods(item) - item.mods.length,
-        modRows = modsBySide(item.mods).map(({ mod, index: i }) => `<div class="bench-mod ${mod.fractured ? "fractured" : ""}"><span>${formatMod(mod)}</span>${!rare || mod.fractured || (benchFracturePick ? mod.special : isLockedMod(mod, item)) ? "" : `<span class="bench-mod-actions">${benchFracturePick ? benchButton(`data-bench="fracture-chosen" data-index="${i}"`, "Fracture", benchCost("fractureChosen"), "", true) : benchButton(`data-bench="remove" data-index="${i}"`, "Remove", benchCost("remove"))}</span>`}</div>`).join("") +
-            (craftsAsRare(item) ? `<div class="bench-mod open"><span>Open modifier slot</span></div>`.repeat(Math.max(0, open)) : "");
-    return `<div class="bench-item item ${item.rarity.toLowerCase()}">
-            <strong class="item-name">${escapeHtml(item.name)}</strong>
-            <span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel || 1}${equippedSlotForItem(item) ? " · Equipped" : ""}</span>
-            <span class="item-slot">${escapeHtml(slotLabels[item.slot])}${item.type ? ` · ${escapeHtml(item.type)}` : ""}${basePercentileTag(item)}</span>
-            <div class="mods">${item.enchant ? `<div class="enchant-mod">${formatMod(item.enchant)}</div>` : ""}${item.base.length ? `<div class="base-mods">${formatBaseMods(item).join("<br>")}</div>` : ""}${modRows}</div>
-        </div>`
-}
-
-// A craftable mod's tags under its line in the bench lists.
-const benchTagsHtml = key => { const tags = modTagNames({ key }); return tags.length ? `<small class="bench-mod-tags">${tags.map(escapeHtml).join(" · ")}</small>` : "" };
-
-function benchDropBody(item, drop) {
-    if (drop === "augment") return `<p class="tiny">Adds the mod you choose at a random tier, up to Augmented.${item.rarity === "Magic" ? " The item becomes Rare." : ""} Costs ${benchCostHtml(benchCost("augment"))}.</p>
-            <div class="bench-craft-list">${!canAugment(item) ? `<p class="tiny">No open prefix or suffix slots. Remove a mod first.</p>` : augmentKeys(item).map(key =>
-                `<div class="bench-craft-row"><span>${modSideTag({ key, tier: "Lesser" })}${escapeHtml(filterModLabel(key))}${benchTagsHtml(key)}</span>${benchButton(`data-bench="augment" data-key="${key}"`, "Augment", benchCost("augment"), "", true)}</div>`).join("") || `<p class="tiny">Every mod that fits this item's open prefix and suffix slots is already on it.</p>`}</div>`;
-    if (drop === "target") {
-        const rerollBlocked = canBenchTargetReroll(item) ? "" : "Every mod is fractured";
-        return `<p class="tiny">Rerolls the item with at least one mod of the chosen tag. Costs ${benchCostHtml(benchCost("target"))}.</p>
-            <div class="bench-targets">${Object.entries(benchTargets).map(([key, target]) => benchTargetKeys(item, key).length ?
-                `<button class="bench-target" data-bench="target" data-target="${key}" ${rerollBlocked || benchShortfall(benchCost("target")) ? `disabled data-tip="${escapeHtml(rerollBlocked || benchShortfall(benchCost("target")))}"` : `data-tip="Re-roll every non-fractured mod, guaranteeing a ${target.name}-tagged mod"`}>${target.name}</button>` :
-                `<button class="bench-target" disabled data-tip="No ${target.name}-tagged mods can roll on this item">${target.name}</button>`).join("")}</div>`
-    }
-    if (drop === "special") return benchSpecialBody(item);
-    const open = maxMods(item) - item.mods.length,
-        craftKeys = benchCraftableKeys(item),
-        crafted = craftedMods(item).length,
-        full = benchCraftFull(item);
-    return `<p class="tiny">${open} open slot${open === 1 ? "" : "s"}. ${craftedModLimit(item) === 1 ? "One crafted mod per item; a new one replaces it." : "Holds two crafted mods."}</p>
-            <div class="bench-tier-tabs">${Object.keys(BENCH_TIER_CURRENCY).map(tier => `<button data-bench-tier="${tier}" class="${tier === benchTier ? "active" : ""}">${tierName(tier)} ${Object.keys(BENCH_TIER_CURRENCY[tier]).map(type => `<small class="cur-${type}">${benchCurrencyLabels[type]}</small>`).join(" + ")}</button>`).join("")}</div>
-            <div class="bench-craft-list">${full ? `<p class="tiny">This item has ${crafted} crafted mods. Remove one to craft again.</p>` : !open && !benchReplacedMod(item) ? `<p class="tiny">No open modifier slots. Remove a mod first.</p>` : craftKeys.length ? craftKeys.map(key =>
-                `<div class="bench-craft-row"><span>${modSideTag({ key, tier: benchTier })}${escapeHtml(benchModRange(key, benchTier, item))}${benchTagsHtml(key)}</span>${benchButton(`data-bench="craft" data-key="${key}"`, benchReplacedMod(item) ? "Replace" : "Craft", benchCraftCost(key, benchTier), "", benchTier === "Exalted")}</div>`).join("") : `<p class="tiny">Every mod that fits this item's open prefix and suffix slots is already on it.</p>`}</div>`
-}
-
-// Special Crafts: the unlocked meta-crafts, each with its choices (which prefix or suffix to lock, which tag to ban).
-function benchSpecialBody(item) {
-    const unlocked = Object.keys(SPECIAL_CRAFTS).filter(specialCraftUnlocked),
-        replaced = benchReplacedMod(item);
-    const rows = unlocked.map(key => {
-        const def = SPECIAL_CRAFTS[key],
-            blocked = specialCraftBlocked(item, key),
-            label = key !== "extraCraft" && replaced ? "Replace" : "Craft",
-            head = `<span>${modSideTag({ key, special: true })}${escapeHtml(def.name)}</span>`;
-        if (def.locks) {
-            const choices = specialCraftChoices(item, key);
-            return `<div class="bench-craft-row">${head}<small class="tiny">${benchCostHtml(def.cost)}</small></div>` + (choices.length ? choices.map((lock, i) =>
-                `<div class="bench-craft-row"><span>${["First", "Second"][i] || "Next"} ${def.locks}: ${escapeHtml(formatModPlain(item.mods.find(mod => mod.key === lock)))}</span>${benchButton(`data-bench="special" data-key="${key}" data-choice="${lock}"`, label, def.cost, blocked, true)}</div>`).join("") : `<p class="tiny">${escapeHtml(blocked)}.</p>`)
-        }
-        if (key === "banTag") return `<div class="bench-craft-row">${head}<small class="tiny">${benchCostHtml(def.cost)}</small></div>
-            <div class="bench-targets">${Object.entries(MOD_TAGS).map(([tag, name]) => { const reason = blocked || benchShortfall(def.cost); return `<button class="bench-target" data-bench="special" data-key="${key}" data-choice="${tag}" ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="Cannot roll ${name} mods · ${escapeHtml(benchCostText(def.cost))}"`}>${name}</button>` }).join("")}</div>`;
-        return `<div class="bench-craft-row">${head}${benchButton(`data-bench="special" data-key="${key}" data-choice=""`, "Craft", def.cost, blocked, true)}</div>`
-    }).join("");
-    return `<p class="tiny">Each takes a mod slot and counts as the crafted mod. Rerolls remove it along with the rest.</p>
-            <div class="bench-craft-list">${rows}${unlocked.length < Object.keys(SPECIAL_CRAFTS).length ? `<p class="tiny">More Special Crafts are found in the Labyrinth's unique maps.</p>` : ""}</div>`
-}
-
-// A Unique on the bench: only Enchant and the Unique Infusion dropdown.
-function renderUniqueBench(item) {
-    const open = benchDrop === "infuse",
-        row = (kind, name, text, button) => `<div class="bench-craft-row"><span><b>${name}</b></span>${button ?? benchButton(`data-bench="infuse" data-key="${kind}"`, "Infuse", INFUSION_COSTS[kind], infusionBlocked(item, kind), true)}</div><p class="tiny">${text}</p>`,
-        duplicates = infusionDuplicates(item),
-        borrowedBlocked = infusionBlocked(item, "borrowed"),
-        predictableBlocked = infusionBlocked(item, "predictable"),
-        predictableCost = INFUSION_COSTS.predictable,
-        body = row("borrowed", "Borrowed Infusion", "Consumes a duplicate of this Unique from your Inventory to re-roll its unique effects within their ranges, favouring high rolls. Free.", borrowedBlocked ? `<button class="bench-btn" disabled data-tip="${escapeHtml(borrowedBlocked)}"><span class="bench-btn-label">Infuse</span><small>Free</small></button>` : "") +
-            (borrowedBlocked ? "" : `<div class="bench-targets">${duplicates.map(other => `<button class="bench-target${armedButton === `bench:${benchItemId}:borrowed:${other.id}` ? " confirming" : ""}" data-bench="infuse" data-key="borrowed" data-choice="${other.id}" data-bench-confirm="borrowed:${other.id}" data-tip="Consume this copy (item level ${other.itemLevel})">${armedButton === `bench:${benchItemId}:borrowed:${other.id}` ? "Confirm?" : `Consume iLvl ${other.itemLevel}`}</button>`).join("")}</div>`) +
-            row("unpredictable", "Unpredictable Infusion", "Re-rolls its random mods into Holy mods from its pool. Corrupts the Unique.") +
-            `<div class="bench-craft-row"><span><b>Predictable Infusion</b></span><small class="tiny">${benchCostHtml(predictableCost)}</small></div><p class="tiny">Re-rolls its random mods from its pool, drawn from the tag you choose first.</p>
-            <div class="bench-targets">${Object.entries(MOD_TAGS).map(([tag, name]) => { const reason = predictableBlocked || (infusionTagKeys(item, tag).length ? "" : `This Unique can't roll ${name} mods`) || benchShortfall(predictableCost); return `<button class="bench-target" data-bench="infuse" data-key="predictable" data-choice="${tag}" ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : `data-tip="Re-roll its mods from its ${name} mods · ${escapeHtml(benchCostText(predictableCost))}"`}>${name}</button>` }).join("")}</div>` +
-            row("refusion", "Destructive Refusion", "Turns it into a random different Unique of the same slot that its item level allows. Corrupts the Unique.");
-    return `<div class="bench-focus">
-            <div class="bench-focus-item"><button class="bench-back" data-bench-back>← Back</button><div class="bench-item-row">${benchItemText(item)}${craftRail(item)}</div></div>
-            <aside class="bench-sidebar">
-                <div class="bench-dropdown${open ? " open" : ""}"><button class="bench-drop" data-bench-drop="infuse" aria-expanded="${open}">Unique Infusion<span>${open ? "▴" : "▾"}</span></button>${open ? `<div class="bench-drop-body"><div class="bench-craft-list">${body}</div></div>` : ""}</div>
-                <div class="bench-actions">${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchantment", benchCost("enchant"))}</div>
-                <p class="tiny">Possible: ${Object.values(enchantDefs).map(def => escapeHtml(def.text(`${def.min}–${def.max}`))).join(" · ")}</p>
-            </aside>
-        </div>`
-}
-
-// An item on the bench: its text on the left, the crafts in a sidebar on the right.
+// The Worktable: the Mote row, the item card centred with its actions on the right, the crafts under it.
 function renderBenchWork(item) {
     if (!item) return renderBenchBrowse();
-    if (infusable(item)) return renderUniqueBench(item);
-    const rare = craftsAsRare(item),
-        rareOnly = rare ? "" : "Only Rare items can take this craft",
-        fractureBlocked = rareOnly || (hasFracturedMod(item) ? "This item already has a fractured mod (only one allowed)" : item.mods.length ? "" : "No mods to fracture"),
-        drops = Object.entries(BENCH_DROPS).filter(([drop]) => drop !== "special" || specialCraftsOpen()).map(([drop, label]) => {
-            const blocked = drop === "augment" ? "" : rareOnly,
-                open = !blocked && benchDrop === drop;
-            return `<div class="bench-dropdown${open ? " open" : ""}"><button class="bench-drop" data-bench-drop="${drop}" aria-expanded="${open}" ${blocked ? `disabled data-tip="${blocked}"` : ""}>${label}<span>${open ? "▴" : "▾"}</span></button>${open ? `<div class="bench-drop-body">${benchDropBody(item, drop)}</div>` : ""}</div>`
-        }).join(""),
-        pickCost = benchCost("fractureChosen"),
-        pickReason = fractureBlocked || (benchFracturePick ? "" : benchShortfall(pickCost));
-    return `<div class="bench-focus">
-            <div class="bench-focus-item"><button class="bench-back" data-bench-back>← Back</button><div class="bench-item-row">${benchItemText(item)}${craftRail(item)}</div>${benchFracturePick ? `<p class="tiny bench-hint">Pick the mod to fracture.</p>` : ""}</div>
-            <aside class="bench-sidebar">${drops}
-                <div class="bench-actions">
-                    <button class="bench-btn${benchFracturePick ? " active" : ""}" data-bench-fracture-pick ${pickReason ? `disabled data-tip="${escapeHtml(pickReason)}"` : `data-tip="Choose which mod to fracture"`}><span class="bench-btn-label">${benchFracturePick ? "Cancel Pick" : "Fracture (Pick)"}</span><small>${benchCostHtml(pickCost)}</small></button>
-                    ${benchButton(`data-bench="fracture-random"`, "Fracture (Random)", benchCost("fractureRandom"), fractureBlocked, true)}
-                    ${benchButton(`data-bench="upgrade"`, "Ascend Tiers", benchCost("upgrade"), rareOnly || (benchUpgradableMods(item).length ? "" : "Every mod is already Augmented or higher, fractured, or at the highest tier its item level allows"), true)}
-                    ${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchantment", benchCost("enchant"), rareOnly)}
-                </div>
-                <p class="tiny">Possible enchantments: ${Object.values(enchantDefs).map(def => escapeHtml(def.text(`${def.min}–${def.max}`))).join(" · ")}</p>
-            </aside>
-        </div>`
+    const atan = benchAtanFocus && item.atan,
+        slot = equippedSlotForItem(item),
+        crafts = atan ? renderAtanBench(item) : infusable(item) ? renderUniqueBench(item) : benchCrafts(item);
+    return `<div class="bw-top"><button class="bw-back" data-bench-back>← Prep</button><span class="bw-where">${escapeHtml(slot ? slotLabels[slot] : "Inventory")}</span>${atan ? "" : benchMoteBar(item)}</div>
+        <div class="bw-stage">${benchCard(item)}${benchActions(item)}</div>${crafts}`
 }
 
 // ----- Interweaver tab -----
@@ -366,12 +589,12 @@ function weavePanel(item, slot, other) {
             if (!pool.includes(mod)) return `<div class="weave-mod lost" data-tip="Crafted mods never carry over">${formatMod(mod)}</div>`;
             const key = `${item.id}:${index}`,
                 note = mod.fractured ? "Always carries over" : other && !interweaveFits(mod, other) ? "Only kept if this item is the base: it can't roll on the other one" : "";
-            return `<button class="weave-mod${weaveWanted.has(key) ? " wanted" : ""}" data-weave-mod="${key}" aria-pressed="${weaveWanted.has(key)}"><span class="weave-check">${weaveWanted.has(key) ? "✓" : ""}</span><span>${formatMod(mod)}${note ? `<small>${escapeHtml(note)}</small>` : ""}</span></button>`
+            return `<button class="weave-mod${weaveWanted.has(key) ? " wanted" : ""}${benchSearchRe() ? benchSearchHit(mod) ? " hit" : " dim" : ""}" data-weave-mod="${key}" aria-pressed="${weaveWanted.has(key)}"><span class="weave-check">${weaveWanted.has(key) ? "✓" : ""}</span><span>${formatMod(mod)}${note ? `<small>${escapeHtml(note)}</small>` : ""}</span></button>`
         }).join("");
     return `<section class="weave-panel"><div class="weave-panel-head"><h3>${label}</h3><button data-weave-clear="${slot}">Change</button></div>
         <div class="bench-item item ${item.rarity.toLowerCase()}">
             <strong class="item-name">${escapeHtml(item.name)}</strong>
-            <span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel || 1}${equippedSlotForItem(item) ? " · Equipped" : ""}</span>
+            <span class="item-rarity">${item.rarity} · ${atanTouchedMark(item)}iLvl ${item.itemLevel || 1}${equippedSlotForItem(item) ? " · Equipped" : ""}</span>
             <span class="item-slot">${escapeHtml(slotLabels[item.slot])}${item.type ? ` · ${escapeHtml(item.type)}` : ""}${basePercentileTag(item)}</span>
             <div class="mods">${item.base.length ? `<div class="base-mods">${formatBaseMods(item).join("<br>")}</div>` : ""}${rows || `<p class="tiny">No mods.</p>`}</div>
         </div><p class="tiny">Tick the mods you want to keep.</p></section>`
@@ -413,6 +636,7 @@ function weaveStats(first, second) {
         <p class="tiny">${wanted.length ? `${wanted.length} wanted mod${wanted.length === 1 ? "" : "s"}` : "No mods ticked yet"} · <button class="link-button" data-weave-breakdown>${weaveBreakdown ? "hide breakdown" : "show breakdown"}</button></p>
         ${wanted.length ? `<div class="weave-split">${[first, second].map((base, i) => `<div><small>Base ← Item ${i + 1}</small><b>${weavePercent(odds.byBase[i])}</b></div>`).join("")}</div>` : ""}
         <div class="weave-cost"><span>Cost per try</span><b class="bench-gold">${cost.gold.toLocaleString()}g</b>${wanted.length && odds.chance > 0 ? `<span>Expected</span><b class="bench-gold">~${formatCount(Math.round(cost.gold / odds.chance))}g</b>` : ""}</div>
+        ${first.atan || second.atan ? `<p class="tiny">${first.atan && second.atan ? "Both items hold an empty Atan's Slot: the result keeps one, and the other is lost." : "The result keeps the empty Atan's Slot."}</p>` : ""}
         <h4>Expected affix counts</h4>
         ${weaveCounts(odds.counts.prefix, "p")}${weaveCounts(odds.counts.suffix, "s")}
         ${weaveBreakdown ? `<div class="weave-breakdown">${weaveBreakdownHtml(first, second, wanted)}</div>` : ""}
@@ -464,15 +688,15 @@ function renderBench() {
     if (el("benchModal").hidden) return;
     const item = benchItem(),
         weaver = interweaveUnlocked();
-    if (!item) { benchItemId = null; benchFracturePick = false }
+    if (!item) { benchItemId = null; benchFracturePick = benchRemoveMode = benchAtanFocus = false }
     if (!weaver) benchTab = "bench";
-    setHtml("benchSummary", `Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · ${["transmute", "alteration", "chaos", "exalted", "twisting", "annulment", "divine"].map(type => `<b class="cur-${type}">${formatCount(player.currencies[type])} ${benchCurrencyLabels[type]}</b>`).join(" · ")}`);
     setHtml("benchTabs", weaver ? ["bench", "weaver"].map(tab => `<button data-bench-tab="${tab}" class="${benchTab === tab ? "active" : ""}">${tab === "bench" ? "Crafting Bench" : "Interweaver"}</button>`).join("") : "");
     el("benchTabs").hidden = !weaver;
-    // Rebuilding the window resets a scrolled Craft or Augment list to the top, which would pull the button
+    el("benchSearch").closest(".bw-search").classList.toggle("has", Boolean(benchSearch.trim()));
+    // Rebuilding the window resets a scrolled Craft list to the top, which would pull the button
     // you just clicked out from under the cursor, so the same list keeps its scroll.
     const list = el("benchWork").querySelector(".bench-craft-list"),
-        listKey = `${benchTab}:${benchItemId}:${benchDrop}:${benchTier}`,
+        listKey = `${benchTab}:${benchItemId}:${benchDrop}:${benchAtanFocus}:${atanTab}`,
         listScroll = list && listKey === benchListKey ? list.scrollTop : 0;
     setHtml("benchWork", benchTab === "weaver" ? renderWeaver() : renderBenchWork(item));
     const rebuilt = el("benchWork").querySelector(".bench-craft-list");
@@ -494,10 +718,10 @@ function renderItemCard(item) {
         levelLock = item.unidentified ? `disabled data-tip="Identify it first"` : !equipped && player.level < requiredLevel(item) ? `disabled data-tip="Requires level ${requiredLevel(item)}"` : !equipped && !meetsAttributeRequirement(item) ? `disabled data-tip="Requires ${attributeRequirementText(item)}"` : "",
         identify = item.unidentified && !isInWarband(item) && !isReadOnlyItem(item) ? `<button class="identify-button" data-action="identify" data-id="${item.id}" ${player.gold < identifyCost(item) ? `disabled data-tip="Not enough gold"` : ""}>Identify [${identifyCost(item).toLocaleString()}g]</button>` : "";
     const legendary = isLegendary(item) && !item.unidentified;
-    return `<div class="item-card"><article class="item ${item.rarity.toLowerCase()}${legendary ? " legendary" : ""} ${equipped?"equipped":""} ${isCorrupted?"corrupted":""} ${item.mirrored?"mirrored":""} ${item.unidentified?"unidentified":""}">
+    return `<div class="item-card"><article class="item ${item.rarity.toLowerCase()}${legendary ? " legendary" : ""} ${equipped?"equipped":""} ${isCorrupted?"corrupted":""} ${item.mirrored?"mirrored":""} ${item.atan?"reflected":""} ${item.unidentified?"unidentified":""}">
             ${itemTopBar(item)}
             <strong class="item-name">${escapeHtml(item.name)}</strong>${uniqueBaseLine(item)}
-            <span class="item-rarity">${legendary ? "Legendary Unique" : item.rarity}${item.unidentified?` • <span class="unidentified-tag">Unidentified</span>`:""}${isCorrupted?" • Corrupted":""}${item.mirrored?` • <span class="mirrored-tag" data-tip="Mirrored: an exact copy that can't be modified in any way">Mirrored</span>`:""}${equipped?` • Equipped${equippedSlot === "offhand" && item.slot === "weapon" ? " (Off-hand)" : ""}`:""}</span>
+            <span class="item-rarity">${legendary ? "Legendary Unique" : item.rarity}${item.unidentified?` • <span class="unidentified-tag">Unidentified</span>`:""}${isCorrupted?` • <span class="twisted-tag">Twisted</span>`:""}${item.mirrored?` • <span class="mirrored-tag" data-tip="Mirrored: an exact copy that can't be modified in any way">Mirrored</span>`:""}${equipped?` • Equipped${equippedSlot === "offhand" && item.slot === "weapon" ? " (Off-hand)" : ""}`:""}</span>
             <span class="item-slot">${slotLabel}${basePercentileTag(item)}</span>
             <div class="mods">${item.unidentified ? `${mods}${identify}` : `${mods}${uniqueEffectHtml(item)}${item.flavor?`<span class="tiny unique-flavor">${escapeHtml(item.flavor)}</span>`:""}`}</div>
             <div class="item-actions">${isReadOnlyItem(item) ? "" : isInWarband(item) ? `<button data-action="withdraw" data-id="${item.id}">Take to Inventory</button>` : `
@@ -589,25 +813,33 @@ function auraLevelTip(key) {
         + (level < AURA_MAX_LEVEL ? `\n${auraTitle(key, level + 1)} at level ${(level + 1) * MILESTONE_EVERY}: ${auraText(key, level + 1).join(", ")}` : "\nFull strength.")
 }
 
+// Choir-Bound Pendant: the socket splits in two halves (auraPickerSlot: the half whose Auras window is open).
+let auraPickerSlot = 0;
+const socketAura = slot => slot ? (secondAuraOpen() && auras[player.aura2] ? player.aura2 : null) : auraDef() ? player.aura : null;
 function renderAuraSlot() {
     if (!auraLevel()) return `<div class="doll-aura locked" data-tip="Auras open at level ${MILESTONE_EVERY} and grow stronger at each Milestone.">${auraGem(null)}<b class="aura-name none">Opens at level ${MILESTONE_EVERY}</b></div>`;
-    const key = auraDef() ? player.aura : null,
-        slot = `<div class="doll-aura${key ? " on" : ""}${auraPickerOpen ? " open" : ""}" style="${auraLookVars(key)}" data-aura-slot data-tip="${escapeHtml(key ? `${auraLevelTip(key)}\nClick to change your aura.` : "Click to hold an aura.")}">${auraGem(key)}`
-            + `<b class="aura-name${key ? "" : " none"}">${key ? escapeHtml(auraTitle(key)) : "Empty Socket"}</b>${key ? `<span class="aura-reserve">${auraReserveText(key)}</span>` : ""}</div>`;
+    const split = secondAuraOpen();
+    if (!split) auraPickerSlot = 0;
+    const key = socketAura(auraPickerSlot),
+        half = (k, attrs, cls) => `<div class="${cls}${k ? " on" : ""}" style="${auraLookVars(k)}" ${attrs} data-tip="${escapeHtml(k ? `${auraLevelTip(k)}\nClick to change your aura.` : "Click to hold an aura.")}">${auraGem(k)}`
+            + `<b class="aura-name${k ? "" : " none"}">${k ? escapeHtml(auraTitle(k)) : "Empty Socket"}</b>${k ? `<span class="aura-reserve">${auraReserveText(k)}</span>` : ""}</div>`,
+        slot = split ? `<div class="doll-aura split${auraPickerOpen ? " open" : ""}">${[0, 1].map(i => half(socketAura(i), `data-aura-slot="${i}"`, `aura-half${auraPickerOpen && auraPickerSlot === i ? " open" : ""}`)).join("")}</div>`
+            : half(key, "data-aura-slot", `doll-aura${auraPickerOpen ? " open" : ""}`);
     if (!auraPickerOpen) return slot;
     const option = k => {
-        const blocked = auraBlocked(k), held = k === key;
+        const blocked = auraBlocked(k, auraPickerSlot), held = k === key;
         return `<button type="button" class="aura-option${held ? " on" : ""}${blocked ? " blocked" : ""}" style="${auraLookVars(k)}" data-aura-pick="${k}"${blocked ? ` aria-disabled="true"` : ""} data-tip="${escapeHtml(`${blocked ? `${blocked}\n` : ""}${auraLevelTip(k)}`)}">`
             + `${auraGem(k)}<b>${escapeHtml(auraTitle(k))}</b><span class="aura-effect">${auraText(k).map(line => keywordMarkup(escapeHtml(line))).join("<br>")}</span><small>${auraReserveText(k)}</small></button>`
     };
-    return slot + `<div class="aura-veil" data-aura-close></div><div class="aura-window" role="dialog" aria-label="Auras"><div class="aura-head"><h2>Auras</h2><p>Hold one at a time · Each Milestone raises them a level, up to V at level 50</p>`
+    return slot + `<div class="aura-veil" data-aura-close></div><div class="aura-window" role="dialog" aria-label="Auras"><div class="aura-head"><h2>Auras</h2><p>${split ? "Hold one in each socket" : "Hold one at a time"} · Each Milestone raises them a level, up to V at level 50</p>`
         + `<button type="button" class="aura-x" data-aura-close aria-label="Close">✕</button></div><div class="aura-grid">${Object.keys(auras).map(option).join("")}</div>`
         + `<div class="aura-foot"><button type="button" class="aura-release" data-aura-pick=""${key ? "" : " disabled"}>Release Aura</button></div></div>`
 }
 
-function setAuraPickerOpen(open) {
-    if (auraPickerOpen === open) return;
+function setAuraPickerOpen(open, slot = auraPickerSlot) {
+    if (auraPickerOpen === open && auraPickerSlot === slot) return;
     auraPickerOpen = open;
+    auraPickerSlot = slot;
     renderAll()
 }
 
@@ -620,8 +852,8 @@ function renderRunePanel() {
             const open = runeSlotOpen(i),
                 heading = `${runeSlotName(i)} · ${i === SEAL_RUNE_SLOT ? "Haureth's Chain of Office" : `Milestone level ${runeSlotLevel(i)}`}`,
                 state = !open ? "locked" : rune ? runeIconState(rune, i) : "pending",
-                title = !open ? `${heading}\nOpens at level ${runeSlotLevel(i)}.` : rune ? runeTitle(rune, heading) : `${heading}\nClick to choose a rune.`,
-                label = rune ? runeDef(rune).name.replace(/^Rune of (the )?/, "") : open ? "Choose a rune" : `Opens at level ${runeSlotLevel(i)}`;
+                title = !open ? `${heading}\nRequires Level ${runeSlotLevel(i)}.` : rune ? runeTitle(rune, heading) : `${heading}\nClick to choose a rune.`,
+                label = rune ? runeDef(rune).name.replace(/^Rune of (the )?/, "") : open ? "Choose a rune" : `Requires Level ${runeSlotLevel(i)}`;
             let respec = `<span></span>`;
             if (rune) {
                 const cost = runeRespecCost(i), armed = armedButton === `rune:${i}`,
@@ -719,12 +951,12 @@ function runeChoiceHtml(i, choices) {
 
 // Hides the choices that don't match the search (name, stats, ailment or category), and empty groups.
 function filterRuneChoices() {
-    const words = runeWindow.search.toLowerCase().split(/\s+/).filter(Boolean),
+    const re = searchRegex(runeWindow.search),
         body = el("runeWindowBody");
     if (!body) return;
     let shown = 0;
     body.querySelectorAll("[data-rune-search]").forEach(cardEl => {
-        const match = words.every(word => cardEl.dataset.runeSearch.includes(word));
+        const match = !re || re.test(cardEl.dataset.runeSearch);
         cardEl.hidden = !match;
         if (match) shown++
     });
@@ -777,43 +1009,152 @@ function renderArmyStats() {
     setHtml("armyWindowBody", armyStatsHtml())
 }
 
-// Vendor window: Rajan's stock, or your items and the Motes each breaks down into (Break Down).
-let vendorBreaking = false;
+// Vendor window (Rajan Hajhad), top down: his Unique on its plinth, the chase Magics (from VENDOR_CHASE_LEVEL), then
+// the Rares. A bought slot shows "Sold" until he restocks. Break Down docks to its right and picks from your Inventory.
+// Results show in vendorNote (notice() writes there while the window is open), never as toasts.
+let vendorNote = "", breakdownOpen = false, breakdownSweep = null; // breakdownSweep: true picks, false unpicks (Shift-drag)
+const breakdownPicks = new Set();
+const goldIcon = () => `<i class="gold-ico"></i>`;
+const vendorItemById = id => player?.vendor?.stock.find(offer => offer.item.id === id)?.item;
+// Uniques, and anything over a tenth of your gold, take two clicks.
+const vendorNeedsConfirm = ({ item, price }) => item.rarity === "Unique" || price > player.gold * .1;
 
-function renderVendor() {
-    el("vendorStock").hidden = vendorBreaking;
-    el("vendorList").hidden = !vendorBreaking;
-    el("vendorBreakToggle").textContent = vendorBreaking ? "Back to Stock" : "Break Down";
-    el("vendorSummary").textContent = vendorBreaking ? "Rajan Hajhad breaks unwanted gear down into Motes. Better mods and higher item levels give more, and Uniques give a Relic Shard." :
-        `Gold ${player.gold.toLocaleString()} · ${vendorRefreshesForGold() ? "Every map tier is cleared: his stock now only refreshes for gold." : player.level >= MAX_LEVEL ? "His stock refreshes each time you clear a new map tier." : `His stock refreshes at level ${(Math.floor(player.level / VENDOR_REFRESH_LEVELS) + 1) * VENDOR_REFRESH_LEVELS}.`}`;
-    const offers = player.vendor.stock.map(({ item, price }) => {
-        const armed = armedButton === `buy:${item.id}`,
-            slot = `${slotLabels[item.slot]}${item.slot === "weapon" ? ` (${item.hands === 2 ? "2H" : "1H"})` : ""}${item.type && !["Ring", "Amulet", "Belt", "Boots", "Gloves", "Helmet"].includes(item.type) ? ` · ${escapeHtml(item.type)}` : ""}`;
-        return `<div class="vendor-offer"><article class="item ${item.rarity.toLowerCase()}"><strong class="item-name">${escapeHtml(item.name)}</strong>${uniqueBaseLine(item)}<span class="item-rarity">${item.rarity} · iLvl ${item.itemLevel}${requiredLevel(item) > 1 ? ` · Req ${requiredLevel(item)}` : ""}${attributeRequirementText(item) ? ` · ${attributeRequirementText(item)}` : ""}</span><span class="item-slot">${slot}${basePercentileTag(item)}</span><div class="mods">${itemModsHtml(item)}${uniqueEffectHtml(item)}</div></article>${upgradeEstimateHtml(item)}<button data-vendor-buy="${item.id}" ${player.gold < price ? "disabled" : ""}${armed ? ` class="confirming"` : ""}>${armed ? "Confirm buy?" : `Buy ${price.toLocaleString()}g`}</button></div>`
-    }).join("");
-    setHtml("vendorStock", `${offers || `<p class="tiny">Rajan is sold out until his stock refreshes.</p>`}${vendorRefreshesForGold() ? `<button id="vendorRefreshButton" class="vendor-refresh${armedButton === "vendorRefresh" ? " confirming" : ""}" ${player.gold < VENDOR_GOLD_REFRESH ? "disabled" : ""}>${armedButton === "vendorRefresh" ? "Confirm refresh?" : `Refresh Stock ${VENDOR_GOLD_REFRESH.toLocaleString()}g`}</button>` : ""}`)
+function vendorRestockText() {
+    if (vendorRefreshesForGold()) return "Restocks only for gold";
+    if (player.level >= MAX_LEVEL) return "Restocks on your next new map tier";
+    return `Restocks at level ${(Math.floor(player.level / VENDOR_REFRESH_LEVELS) + 1) * VENDOR_REFRESH_LEVELS}`
 }
 
-// What a Mote does, in one line under its name (the same text as the craft rail's hover, MOTE_BLURBS in ui.js).
-const moteBlurbHtml = type => MOTE_BLURBS[type] ? `<em class="mote-blurb">${MOTE_BLURBS[type]}</em>` : "";
+function vendorBuyButton({ item, price }, cls) {
+    const armed = armedButton === `buy:${item.id}`;
+    return `<button class="${cls}${armed ? " confirming" : ""}" data-vendor-buy="${item.id}" ${player.gold < price ? `disabled data-tip="Need ${(price - player.gold).toLocaleString()} more gold"` : ""}>${armed ? "Confirm purchase?" : "Purchase"}</button>`
+}
+
+function vendorSlot(offer) {
+    if (!offer) return `<div class="vd-slot sold"><span>Sold</span></div>`;
+    const { item, price } = offer;
+    return `<div class="vd-slot ${item.rarity.toLowerCase()}">${renderItemTile(item, true)}<i class="vd-shade"></i><span class="vd-price${player.gold < price ? " poor" : ""}" data-tip="${price.toLocaleString()} gold">${goldIcon()}<b>${formatCount(price)}</b></span>${vendorBuyButton(offer, "vd-buy")}</div>`
+}
+
+function renderVendor() {
+    if (el("vendorModal").hidden) return;
+    const stock = player.vendor.stock,
+        unique = stock.find(offer => offer.item.rarity === "Unique"),
+        pad = (offers, count) => Array.from({ length: Math.max(count, offers.length) }, (_, i) => vendorSlot(offers[i])).join(""),
+        chaseOn = player.level >= VENDOR_CHASE_LEVEL,
+        poor = unique && player.gold < unique.price;
+    setHtml("vendorInfo", `<span class="vd-line"></span><span>Gold <b class="gold-amt">${goldIcon()}${player.gold.toLocaleString()}</b></span><i class="vd-dot">◆</i><span>${vendorRestockText()}</span><span class="vd-line"></span>`);
+    setHtml("vendorStock", `<div class="vd-show${chaseOn ? "" : " hug"}">${unique ? `<div class="vd-uslot">${renderItemTile(unique.item, true)}</div><div class="vd-deal${poor ? " poor" : ""}"><span class="vd-dealprice">${goldIcon()}${unique.price.toLocaleString()}</span>${vendorBuyButton(unique, "vd-dealbuy")}</div>` : `<div class="vd-uslot sold"><span>Sold</span></div>`}</div>`
+        + `<div class="vd-body${chaseOn ? "" : " hug"}">${chaseOn ? `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Magic"), VENDOR_CHASE_MAGICS)}</div><div class="vd-rule"><i></i></div>` : ""}`
+        + `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Rare"), VENDOR_RARES)}</div></div>`);
+    const forGold = vendorRefreshesForGold(), armed = armedButton === "vendorRefresh",
+        why = !forGold ? "Clear every map tier to unlock" : player.gold < VENDOR_GOLD_REFRESH ? `Need ${(VENDOR_GOLD_REFRESH - player.gold).toLocaleString()} more gold` : "";
+    setHtml("vendorFoot", `<span class="vd-note">${vendorNote}</span><button id="vendorRefreshButton" class="vd-plate${armed ? " confirming" : ""}" ${why ? `disabled data-tip="${why}"` : ""}>${armed ? "Confirm refresh?" : `Refresh Stock<span class="vd-cost">${goldIcon()}${formatCount(VENDOR_GOLD_REFRESH)}</span>`}</button><button id="vendorBreakToggle" class="vd-plate${breakdownOpen ? " on" : ""}" aria-pressed="${breakdownOpen}">Break Down</button>`);
+    renderBreakdown()
+}
+
+// ----- Break Down (docked beside the Vendor) -----
+// Your carried, unworn gear. Click picks an item, Shift-drag sweeps; the bulk buttons only pick. One button breaks
+// the picks down. Locked items show greyed and can't be picked.
+const breakdownPool = () => player.inventory.filter(item => !equippedSlotForItem(item));
+const breakdownBulkPool = kind => breakdownPool().filter(item => !item.locked && (kind === "all" ? !(item.rarity === "Rare" && item.mods.some(isChaseMod)) : item.rarity === kind));
+
+// All Normal / All Magic / Everything (which skips Rares with a chase mod). Pressed again, it unpicks them.
+function breakdownBulk(kind) {
+    const pool = breakdownBulkPool(kind), all = pool.every(item => breakdownPicks.has(item.id));
+    pool.forEach(item => all ? breakdownPicks.delete(item.id) : breakdownPicks.add(item.id))
+}
+
+function breakdownTotal(items) {
+    const total = {};
+    items.forEach(item => Object.entries(breakdownYield(item)).forEach(([key, n]) => total[key] = (total[key] || 0) + n));
+    return total
+}
+
+const breakdownYieldHtml = result => BREAKDOWN_ORDER.filter(key => result[key]).map(key => {
+    const name = key === "relicShard" ? "Relic Shard" : currencyNames[key];
+    return `<span class="bd-yi" data-tip="${result[key]} ${name}${result[key] === 1 ? "" : "s"}">${key === "relicShard" ? `<i class="bd-shard"></i>` : moteIconHtml(key, "bd-mote")}<b>×${result[key]}</b></span>`
+}).join("");
+
+function renderBreakdown() {
+    el("breakdownPanel").hidden = !breakdownOpen;
+    if (!breakdownOpen) return;
+    const pool = breakdownPool();
+    breakdownPicks.forEach(id => { const item = getItem(id); if (!item || item.locked || !pool.includes(item)) breakdownPicks.delete(id) });
+    const picked = pool.filter(item => breakdownPicks.has(item.id)), n = picked.length, armed = armedButton === "breakdownCommit",
+        pips = Array.from({ length: RELIC_SHARDS_PER_CASE }, (_, i) => `<i${i < player.relicShards ? ` class="on"` : ""}></i>`).join(""),
+        bulk = [["Normal", "All Normal"], ["Magic", "All Magic"], ["all", "Everything"]].map(([kind, label]) =>
+            `<button data-breakdown-bulk="${kind}" ${breakdownBulkPool(kind).length ? "" : "disabled"}${kind === "all" ? ` data-tip="Everything but Rares with a chase mod"` : ""}>${label}</button>`).join(""),
+        cells = pool.map(item => `<div class="bd-pick${breakdownPicks.has(item.id) ? " sel" : ""}${item.locked ? " locked" : ""}" data-breakdown-pick="${item.id}">${renderItemTile(item, true)}</div>`).join("")
+            + `<div class="bd-cell"></div>`.repeat(Math.max(0, INVENTORY_LIMIT - pool.length));
+    setHtml("breakdownBody", `<div class="bd-shards" data-tip="A Unique breaks down into a Relic Shard. ${RELIC_SHARDS_PER_CASE} fuse into a Mended Relic Case."><span>Relic Shards</span><span class="shard-pips">${pips}</span><b>${player.relicShards} / ${RELIC_SHARDS_PER_CASE}</b></div>`
+        + `<div class="bd-bulk">${bulk}</div><div id="breakdownGrid" class="bd-grid">${cells}</div>`
+        + `<div class="bd-foot"><div class="bd-yield">${n ? `<span class="lab">Yield</span>${breakdownYieldHtml(breakdownTotal(picked))}` : `<span class="lab">Select items to break down.</span>`}</div>`
+        + `<button id="breakdownCommit" class="bd-go${armed ? " confirming" : ""}" ${n ? "" : "disabled"}>${armed ? "Confirm?" : n ? `Break Down ${n} item${n === 1 ? "" : "s"}` : "Break Down"}</button></div>`)
+}
+
+// Picks or unpicks one item (a Shift-drag uses breakdownSweep for every item it passes).
+function breakdownMark(id, on = !breakdownPicks.has(id)) {
+    const item = getItem(id);
+    if (!item || item.locked || equippedSlotForItem(item) || breakdownPicks.has(id) === on) return;
+    if (on) breakdownPicks.add(id); else breakdownPicks.delete(id);
+    renderBreakdown()
+}
+
+// A Rare or Unique among the picks takes two clicks.
+function commitBreakdown() {
+    const picked = breakdownPool().filter(item => breakdownPicks.has(item.id) && !item.locked);
+    if (!picked.length) return;
+    if (picked.some(item => item.rarity === "Rare" || item.rarity === "Unique") && !confirmTwice("breakdownCommit")) return;
+    hideItemTooltip(true);
+    breakdownPicks.clear();
+    breakDownItems(picked)
+}
+
+// ----- Mote Merchant (Chero Rindi) -----
+// One row per Mote: buy (the seven he sells) and mutate side by side. The ×1 / ×10 / ×100 toggle sets how many
+// each click buys or makes; buying stops when the gold runs out. Results show in merchantNote.
+const MERCHANT_ORDER = ["transmute", "alteration", "binding", "chaos", "scouring", "exalted", "twisting", "annulment", "divine", "sacred", "dominance"],
+    MERCHANT_QTY = [1, 10, 100];
+let merchantQty = 1, merchantNote = "";
+
+// How many of `times` your gold buys at the rising prices, and what they cost.
+function merchantBuyPlan(type, times) {
+    let n = 0, cost = 0, bought = player.orbsBought[type];
+    while (n < times) {
+        const price = Math.round(orbShop[type].basePrice * ORB_PRICE_GROWTH ** bought);
+        if (cost + price > player.gold) break;
+        cost += price; n++; bought++
+    }
+    return { n, cost }
+}
+const merchantMakeable = type => Math.min(...Object.entries(moteMutations[type]).map(([cost, n]) => Math.floor(player.currencies[cost] / n)));
+
+function renderMerchant() {
+    if (el("merchantModal").hidden) return;
+    setHtml("merchantBar", `<span>Gold <b class="gold-amt">${goldIcon()}${player.gold.toLocaleString()}</b></span><span class="mm-qty" role="group" aria-label="How many">${MERCHANT_QTY.map(n => `<button data-merchant-qty="${n}" class="${n === merchantQty ? "on" : ""}" aria-pressed="${n === merchantQty}">×${n}</button>`).join("")}</span>`);
+    setHtml("orbShopList", MERCHANT_ORDER.filter(type => orbShop[type] || moteMutations[type]).map(type => {
+        const shop = orbShop[type], recipe = moteMutations[type];
+        let buy = `<div class="mm-cell none">Not sold</div>`, mutate = `<div class="mm-cell none">—</div>`;
+        if (shop) {
+            const price = orbPrice(type), rise = Math.round((price / shop.basePrice - 1) * 100), plan = merchantBuyPlan(type, merchantQty);
+            buy = `<div class="mm-cell"><span class="mm-price" data-tip="${price.toLocaleString()} gold each">${goldIcon()}${formatCount(price)}${rise >= 1 ? `<i class="mm-up" data-tip="+${rise}% over base. Eases back while you run maps.">▲</i>` : ""}</span>`
+                + `<button data-buy-orb="${type}" ${plan.n ? `data-tip="${plan.n} for ${plan.cost.toLocaleString()} gold"` : `disabled data-tip="Need ${(price - player.gold).toLocaleString()} more gold"`}>${plan.n && merchantQty > 1 ? `Buy ${plan.n} · ${formatCount(plan.cost)}` : "Buy"}</button></div>`
+        }
+        if (recipe) {
+            const can = merchantMakeable(type);
+            mutate = `<div class="mm-cell${can ? "" : " off"}"><span class="mm-recipe">${Object.entries(recipe).map(([cost, n]) => `<span data-tip="${n} ${currencyNames[cost]}${n === 1 ? "" : "s"} each">${n}${moteIconHtml(cost, "mm-ico s")}</span>`).join("<i>+</i>")}</span>`
+                + `<button data-mutate-mote="${type}" ${can ? `data-tip="You can make ${can.toLocaleString()}"` : `disabled data-tip="Not enough Motes"`}>${can && merchantQty > 1 ? `Mutate ${Math.min(can, merchantQty)}` : "Mutate"}</button></div>`
+        }
+        return `<div class="mm-row">${moteIconHtml(type, "mm-ico")}<span class="mm-who" data-tip="${escapeHtml(MOTE_BLURBS[type] || "")}"><span class="mm-name cur-${type} cur-text">${currencyNames[type]}</span><span class="mm-held">${formatCount(player.currencies[type])} held</span></span>${buy}${mutate}</div>`
+    }).join(""));
+    setHtml("merchantNote", merchantNote)
+}
 
 function renderTown() {
     renderExpedition();
     setHtml("townBar", townBarHtml());
-    setHtml("orbShopList", `<p class="tiny merchant-gold">Gold <b class="bench-gold">${player.gold.toLocaleString()}</b> · Shift-click to buy or mutate 10</p>` + Object.entries(orbShop).map(([type, orb]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${orb.name} <small>${formatCount(player.currencies[type])} held</small>${moteBlurbHtml(type)}</span><button data-buy-orb="${type}" ${player.gold < orbPrice(type) ? "disabled" : ""}>Buy ${orbPrice(type).toLocaleString()}g</button></div>`).join("") + `<h3 class="vendor-section">Mote Mutation</h3>` + Object.entries(moteMutations).map(([type, costs]) => `<div class="vendor-row"><span class="cur-${type} cur-text">${currencyNames[type]} <small>${formatCount(player.currencies[type])} held</small>${moteBlurbHtml(type)}</span><button data-mutate-mote="${type}" ${canMutateMote(type) ? "" : "disabled"}>${Object.entries(costs).map(([cost, n]) => `<b class="cur-${cost}">${n} ${currencyNames[cost].replace(" Mote", "")}</b>`).join(", ")}</button></div>`).join(""));
-    // Break Down: worn gear isn't offered; locked items show but can't be broken down until unlocked.
-    const pack = player.inventory.filter(item => !equippedSlotForItem(item)),
-        pips = Array.from({ length: RELIC_SHARDS_PER_CASE }, (_, i) => `<i${i < player.relicShards ? ` class="on"` : ""}></i>`).join(""),
-        shards = `<div class="relic-shards" data-tip="Breaking down a Unique gives a Relic Shard. ${RELIC_SHARDS_PER_CASE} fuse into a Mended Relic Case (a Unique of Tier 2 or better)."><span>Relic Shards</span><span class="shard-pips">${pips}</span><b>${player.relicShards} / ${RELIC_SHARDS_PER_CASE}</b></div>`,
-        bulk = [["breakNormal", "Normal", "All Normal"], ["breakMagic", "Magic", "All Magic"], ["breakAll", "all", "Everything"]].map(([key, kind, label]) => {
-            const count = sellablePackItems(kind).length, armed = armedButton === key;
-            return `<button data-vendor-bulk="${key}" ${count ? "" : "disabled"}${armed ? ` class="confirming"` : ""}>${armed ? `Confirm ${count} item${count === 1 ? "" : "s"}?` : `Break Down ${label}`}</button>`
-        }).join(""),
-        rows = pack.map(item => {
-            const armed = armedButton === `break:${item.id}`;
-            return `<div class="vendor-row breakdown-row${item.locked ? " locked" : ""}" data-item-tile="${item.id}"><span class="rarity-${item.rarity.toLowerCase()}">${escapeHtml(item.name)}${item.unidentified ? ` <small>(unidentified)</small>` : ""}</span><span class="breakdown-yield">${breakdownText(breakdownYield(item), true)}</span>${item.locked ? `<button disabled data-tip="Unlock it in your Inventory to break it down">Locked</button>` : `<button data-vendor-break="${item.id}"${armed ? ` class="confirming"` : ""}>${armed ? "Confirm?" : "Break Down"}</button>`}</div>`
-        }).join("");
-    setHtml("vendorList", `<div class="vendor-bulk">${shards}${pack.length ? bulk : ""}</div>${rows || `<p class="tiny">Nothing to break down. Worn gear isn't listed.</p>`}`);
+    renderMerchant();
     renderVendor()
 }
 
@@ -949,10 +1290,10 @@ function worldZoneFactsHtml(key) {
 const worldZoneKicker = key => `Zone ${Object.keys(zones).indexOf(key) + 1} · Levels ${zones[key].min}–${zones[key].max}`;
 
 // In Zones, the map always shows a small version of the zone card on top: your current zone, or the zone you clicked.
-// Your current zone's Begin Combat hangs under the strip; another zone's sits in the strip and the hanging one goes.
+// Your current zone's Begin Combat and a boss's Fight hang under the strip; another zone's sits in the strip and the hanging one goes.
 function worldZoneStripHtml(key) {
-    if (gateBosses[key]) return `<div class="zone-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span></div>`
-        + `<div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "zone-strip-begin")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
+    if (gateBosses[key]) return `<div class="zone-strip gate-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span></div>`
+        + `<div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "zone-strip-go")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
     const zone = zones[key], locked = !zoneOpen(key),
         action = key === player.zone ? `<button class="primary zone-strip-go" data-begin-zone="${key}">Begin Combat</button>` : locked ? `<button class="zone-strip-begin" disabled>${zoneLockText(key)}</button>` : `<button class="primary zone-strip-begin" data-begin-zone="${key}">Begin Combat</button>`;
     return `<div class="zone-strip" data-zone-theme="${key}"><div class="zone-strip-name"><h3>${zone.name.split(": ")[1]}</h3><span class="tile-kicker">${worldZoneKicker(key)}</span></div>`
@@ -1012,13 +1353,14 @@ const TOWN_GLYPHS = {
     cult: '<path d="M12 2c2.4 3 2.6 5.2.9 6.8-.5.5-1.3.5-1.8 0C9.4 7.2 9.6 5 12 2z"/><path d="M8.5 10h7v10h-7z"/><path d="M5 20h14v2H5z"/>',
     vendor: '<path d="M12 3v17M5 7h14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 7l-3 7h6zM19 7l-3 7h6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M1.8 14.2c.6 1.8 1.8 2.6 3.2 2.6s2.6-.8 3.2-2.6zM15.8 14.2c.6 1.8 1.8 2.6 3.2 2.6s2.6-.8 3.2-2.6zM8 20h8v1.6H8z"/>',
     merchant: '<circle cx="11" cy="13" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 10.4a3.4 3.4 0 0 1 3-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M19 2l.9 2.1L22 5l-2.1.9L19 8l-.9-2.1L16 5l2.1-.9z"/>',
+    prestige: '<circle cx="12" cy="18" r="2.6"/><circle cx="5.5" cy="7" r="2"/><circle cx="18.5" cy="7" r="2"/><circle cx="12" cy="4" r="1.6"/><path d="M12 15.5V5.5M12 15.6L6.4 8.6M12 15.6l5.6-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
     bench: '<path d="M4.5 9.5l5-5 3.2 3.2-1.4 1.4 1.4 1.4-2.1 2.1-1.4-1.4-1.6 1.6z"/><path d="M10.8 11.8l8.6 8.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M2 21h9v1.4H2z"/>'
 };
 const townGlyph = key => `<svg class="town-glyph" viewBox="0 0 24 24" aria-hidden="true">${TOWN_GLYPHS[key]}</svg>`;
 // Vendor / Mote Merchant / Crafting Bench as baked gold links; the Labyrinth header uses the same row.
 function serviceLinksHtml() {
     return [["vendor", 'data-open-window="vendorModal"', "Vendor", "V"], ["merchant", 'data-open-window="merchantModal"', "Mote Merchant", "B"], ["bench", "data-open-bench", "Crafting Bench", "G"]]
-        .map(([key, open, name, hotkey]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkey}">${townGlyph(key)}${name}<kbd>${hotkey}</kbd></button>`).join("")
+        .map(([key, open, name, hotkey]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkey}">${townGlyph(key)}${name}<kbd>(${hotkey})</kbd></button>`).join("")
 }
 function townBarHtml() {
     const top = Math.max(...Object.keys(townUpgrades).map(key => player.town[key])),
@@ -1049,7 +1391,9 @@ function townBarHtml() {
 
 function renderExpedition() {
     const labShown = expeditionShowsLabyrinth();
-    if (!el("labServices").childElementCount) el("labServices").innerHTML = serviceLinksHtml();
+    // The Labyrinth's links add Prestige (T) once Infinite Tier is open; redrawn when its badge or state changes.
+    const linksKey = [infiniteUnlocked(), prestigeUnlocked(), prestigePointsFree(), prestigeOpen].join();
+    if (el("labServices").dataset.key !== linksKey) { el("labServices").innerHTML = serviceLinksHtml() + prestigeLinkHtml(); el("labServices").dataset.key = linksKey }
     el("seeWorldMapButton").disabled = Boolean(player.mapRun);
     el("seeWorldMapButton").dataset.tip = player.mapRun ? "Finish or abandon your map first" : "";
     if (labShown) worldMapOpen = false;
@@ -1389,14 +1733,18 @@ function webTipHtml(key) {
         + `<p class="tiny">${treeChange("passives", key) === "refund" ? "Marked for refund. " : ""}${reason ? `<span class="web-blocked">${escapeHtml(reason)}</span>` : `Click to take ${path.length > 1 ? `all ${path.length} points` : "it"}.`}</p>`
 }
 
-// A Mastery's effects: a list for its hover card, or (buttons) the rows of its picker, each with its DPS / Life impact.
+// The chosen picker row's running border tracer (.mastery-trace, styles.css): stacked faint dashes make a streak with a smooth tail.
+// Its lap is phased to the clock, so it doesn't jump back to the start when the picker re-renders.
+const MASTERY_PICKER_LAP_S = 5;
+const masteryTraceSvg = () => `<svg class="mastery-trace" aria-hidden="true" style="animation-delay:-${(performance.now() / 1000 % MASTERY_PICKER_LAP_S).toFixed(2)}s">${'<rect pathLength="100"/>'.repeat(12)}</svg>`;
+
 function masteryEffectsHtml(key, buttons) {
     const node = getClassTree().nodes[key], open = masteryOpen(key), chosen = masteryChoice(key);
     const rows = passiveMasteries[node.mastery].effects.map((effect, i) => {
         const holder = masteryEffectHolder(node.mastery, i, key), text = escapeHtml(describePassiveStats(effect).join(", ")),
             note = holder ? "Held by another Mastery" : chosen === i ? "Chosen" : "";
         if (!buttons) return `<li class="${chosen === i ? "mastery-chosen" : holder ? "mastery-taken" : ""}">${text}${note ? ` <span class="tiny">(${note.toLowerCase()})</span>` : ""}</li>`;
-        return `<button type="button" class="mastery-option${chosen === i ? " chosen" : ""}" data-mastery-choose="${key}:${i}"${holder ? " disabled" : ""}><span class="mastery-text">${text}</span>${note ? `<span class="tiny">${note}</span>` : impactHtml(masteryImpact(key, i))}</button>`
+        return `<button type="button" class="mastery-option${chosen === i ? " chosen" : ""}" data-mastery-choose="${key}:${i}"${holder ? " disabled" : ""}><span class="mastery-text">${text}</span>${note ? `<span class="tiny">${note}</span>` : impactHtml(masteryImpact(key, i))}${chosen === i ? masteryTraceSvg() : ""}</button>`
     });
     if (buttons) return rows.join("");
     // "Requires Bow": red while the weapon isn't equipped.
@@ -1541,7 +1889,10 @@ function drawPassiveTree(changes) {
         apply.disabled = short;
         apply.dataset.tip = short ? `These changes cost ${changes.gold.toLocaleString()} gold; you have ${player.gold.toLocaleString()}.`
             : `Apply ${changes.count} change${changes.count === 1 ? "" : "s"} (Enter): ${impact?.text || "no effect on your current build"}.${changes.refunds ? ` Refunds ${changes.refunds} point${changes.refunds === 1 ? "" : "s"}.` : ""}`;
-        el("passiveDiscardButton").dataset.tip = "Drop every change you haven't applied (Backspace)."
+        const discard = el("passiveDiscardButton"), armed = armedButton === "tree-discard";
+        discard.textContent = armed ? "Confirm discard?" : "Discard";
+        discard.classList.toggle("confirming", armed);
+        discard.dataset.tip = "Drop every change you haven't applied. Click twice, or press Backspace twice."
     }
     el("passiveInfinite").hidden = !infiniteUnlocked();
     if (infiniteUnlocked()) setHtml("passiveInfinite", renderInfiniteBar());
@@ -1666,8 +2017,8 @@ function passiveSearchEntries() {
     })))
 }
 function applyPassiveSearch() {
-    const query = el("passiveSearch").value.trim().toLowerCase(),
-        matches = query ? passiveSearchEntries().filter(entry => entry.text.toLowerCase().includes(query)).map(entry => ({ key: entry.key, title: entry.title, named: entry.title.toLowerCase().includes(query) })) : [],
+    const re = searchRegex(el("passiveSearch").value),
+        matches = re ? passiveSearchEntries().filter(entry => re.test(entry.text)).map(entry => ({ key: entry.key, title: entry.title, named: re.test(entry.title) })) : [],
         hits = new Set(matches.map(match => match.key));
     if (hits.size !== passiveSearchHits.size || matches.some(match => !passiveSearchHits.has(match.key))) {
         passiveSearchHits = hits;
@@ -1750,7 +2101,7 @@ function brillianceTipHtml(key) {
 // The Path picker: all three Paths side by side with hoverable trees (like PoE's Ascendancy choice).
 function openPathPicker(unlocked) {
     if (!player || !brillianceOpen()) return;
-    el("pathPickerTitle").textContent = unlocked === true ? "Brilliance Tree Unlocked! Select Path?" : "Paths of Brilliance";
+    el("pathPickerTitle").textContent = unlocked === true ? "Choose a Path" : "Paths of Brilliance";
     el("pathPickerText").textContent = player.brilliancePath ? `You walk the Path of the ${getBrilliancePath().title}. Changing it costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold and refunds every Brilliance Mote.` : `Hover the nodes to see what each Path offers. Choosing is free, but changing your Path later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.`;
     el("pathPickerList").innerHTML = brilliancePaths[player.classKey].map(path => {
         const current = player.brilliancePath === path.key;
@@ -1771,12 +2122,14 @@ function updateLootModal() {
     const incoming = lootQueue[0];
     el("fullInventoryModal").hidden = !incoming;
     if (!incoming) return;
-    const waiting = lootQueue.length - 1;
+    const waiting = lootQueue.length - 1, armed = armedButton === "discard:incoming";
+    el("discardIncomingButton").classList.toggle("confirming", armed);
+    el("discardIncomingButton").textContent = armed ? "Confirm discard?" : "Discard Incoming Item";
     el("pendingItem").innerHTML = `<strong>Incoming ${incoming.rarity}: ${escapeHtml(incoming.name)}</strong><br><span class="tiny">${[...formatBaseMods(incoming), ...modsBySide(incoming.mods).map(({ mod }) => formatMod(mod))].join(" · ")}</span>${uniqueEffectHtml(incoming)}${waiting ? `<br><span class="tiny">${waiting} more item${waiting === 1 ? "" : "s"} waiting after this one.</span>` : ""}`;
     // Worn and locked items are never offered (as with bulk sells); a tile is discarded on its second click.
     const discardable = sellablePackItems();
     el("fullInventoryList").innerHTML = discardable.length ?
-        discardable.map(item => `<div class="bench-tile roamer-tile discard-tile${armedButton === `discard:${item.id}` ? " armed" : ""}" data-discard-existing="${item.id}">${renderItemTile(item, true).replace(` draggable="true"`, "")}</div>`).join("") :
+        discardable.map(item => `<div class="bench-tile roamer-tile discard-tile${armedButton === `discard:${item.id}` ? " armed" : ""}" data-discard-existing="${item.id}">${renderItemTile(item, true)}</div>`).join("") :
         `<p class="discard-none">Everything you carry is locked. Unlock an item in your Inventory, or discard the incoming one.</p>`
 }
 
@@ -1787,7 +2140,7 @@ function skillPreviewText(key) {
     const current = skillPreview(player.skill),
         change = key !== player.skill && current?.pack ? Math.round((preview.pack / current.pack - 1) * 100) : null,
         delta = change === null ? "" : ` <b class="${change > 0 ? "up" : change < 0 ? "down" : "same"}">${change > 0 ? "+" : ""}${change}%</b>`;
-    return `<span class="skill-est" data-tip="Estimated with your current gear and passives. Packs average ${(PACK_MIN + PACK_MAX) / 2} monsters; Area and Chain skills also hit the others.">≈ ${preview.dps.toLocaleString()} DPS single target · ${preview.pack.toLocaleString()} vs a pack${delta}</span>`
+    return `<span class="skill-est" data-tip="Estimated with your current gear and passives. Packs average ${(PACK_MIN + PACK_MAX) / 2} monsters; Area skills also hit the others.">≈ ${preview.dps.toLocaleString()} DPS single target · ${preview.pack.toLocaleString()} vs a pack${delta}</span>`
 }
 
 function renderSkillTraining() {
@@ -1828,7 +2181,7 @@ function renderGlobalStats() {
         row = (label, value, cls = "") => `<div class="gstat-row ${cls}"><span>${label}</span><b>${value}</b></div>`,
         section = (title, rows) => `<section><h4>${title}</h4>${rows.join("")}</section>`;
     setHtml("globalStatsBody", [
-        section("Character", [row("Class", classTitle()), row("Level", player.level), row("Time in combat", formatSeconds(life.combatSeconds)), row("Created", new Date(life.createdAt).toLocaleDateString())]),
+        section("Character", [row("Class", classTitle()), row("Level", player.level), row("Playtime", formatSeconds(life.playSeconds)), row("Time in combat", formatSeconds(life.combatSeconds)), row("Created", new Date(life.createdAt).toLocaleDateString())]),
         section("Combat", [row("Packs slain", n(life.kills)), row("Magic packs slain", n(life.magicKills)), row("Rare packs slain", n(life.rareKills)), row("Labyrinth bosses slain", n(life.bossKills)), row("Deaths", n(life.deaths)), row("Damage dealt", n(life.damageDealt)), row("Highest hit", n(life.highestHit)), row("Critical strikes", n(life.crits)), row("Damage taken", n(life.damageTaken)), row("Hits evaded", n(life.hitsEvaded)), row("Hits blocked", n(life.hitsBlocked))]),
         section("Loot", [row("Items looted", n(life.itemsLooted)), row("Uniques found", n(life.uniquesFound)), row("Maps found", n(life.mapsFound)), row("Items sold", n(life.itemsSold)), row("Gold earned", n(life.goldEarned)), row("Gold spent", n(life.goldSpent)), row("Gold lost to death", n(life.goldLost))]),
         section("Currency (found / used)", CURRENCY_KEYS.map(type => row(currencyNames[type], `${n(life.currencyFound[type])} / ${n(life.currencyUsed[type])}`, `cur-${type}`))),
@@ -1841,7 +2194,7 @@ function renderAll() {
     enforcePassiveBudget();
     ["stashButton", "changeSkillButton"].forEach(id => {
         el(id).disabled = player.combatActive;
-        el(id).dataset.tip = player.combatActive ? "Town only: use Return to Town / Pause" : ""
+        el(id).dataset.tip = player.combatActive ? "Town only: Return to Town first" : ""
     });
     el("equippedSkillName").textContent = getSkillStats(player.skill).name;
     renderPlayer();
@@ -1853,6 +2206,7 @@ function renderAll() {
     renderTown();
     renderMapBanner();
     renderLabyrinth();
+    renderPrestige();
     renderGlobalStats();
     renderHoard();
     renderBench();
@@ -1862,5 +2216,6 @@ function renderAll() {
     renderCompany();
     renderCodexButton();
     renderCodex();
-    if (!el("passiveView").hidden) renderPassiveTree()
+    if (!el("passiveView").hidden) renderPassiveTree();
+    updateHints()
 }

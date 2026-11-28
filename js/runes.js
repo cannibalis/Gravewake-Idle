@@ -251,7 +251,7 @@ const RUNE_AILMENTS = ["ignite", "chill", "freeze", "shock", "bleed", "poison", 
 // Depths bosses the "endgame" ones; the equipped skill's signature Core Rune can turn up from either. Only runes this
 // character hasn't found yet can turn up.
 const CHASE_FIND_CHANCE = { actRare: .005, gateBoss: .10, bossKey: .15, depthsBoss: .20 },
-    KINDLED_BEAM_MAX = 5, ROUT_MAX = 20, DESPERATION_LIFE = .35,
+    KINDLED_BEAM_MAX = 5, ROUT_MAX = 20,
     RUNE_REND_MAX = 2, RUNE_WITHER_MAX = 3, // the Flensing's and the Withering Touch's own stack caps (before their +maximum)
     CHASE_FIND_TEXT = { act: "Found in the Act zones: Rare packs and the bosses between zones.", endgame: "Found from Labyrinth Boss Key bosses and Labyrinth Depths bosses." };
 
@@ -359,7 +359,9 @@ function runeRecommendations(index) {
     return runeRecommendCache.value
 }
 // Rune of the Twin Core: the Core Rune is this much stronger.
-const twinCoreScale = def => def?.core && player?.runes?.slots.includes("twinCore") ? 1 + secondaryRunes.twinCore.stats.twinCore : 1;
+// Runewright's Cord: the Core Rune is stronger and Secondary Runes weaker (the Twin Core's boost counts as a Secondary's).
+const runewrightScale = def => def?.core ? 1 + uniqueStat("coreRuneMore") : 1 - uniqueStat("secondaryRuneLess");
+const twinCoreScale = def => def?.core && player?.runes?.slots.includes("twinCore") ? 1 + secondaryRunes.twinCore.stats.twinCore * (1 - uniqueStat("secondaryRuneLess")) : 1;
 
 // A rune's numbers at a character level.
 function scaleRune(def, scale) {
@@ -376,10 +378,10 @@ function scaleRune(def, scale) {
 let runeRevision = 0, runeCache = { key: null, list: [] };
 function activeRunes(skillKey = player?.skill) {
     if (!player?.runes) return [];
-    const key = [player.level, coreSkillKey(skillKey), runeRevision, runeEffectiveness(), runeSlotOpen(SEAL_RUNE_SLOT)].join("|");
+    const key = [player.level, coreSkillKey(skillKey), runeRevision, runeEffectiveness(), runeSlotOpen(SEAL_RUNE_SLOT), uniqueStat("coreRuneMore"), uniqueStat("secondaryRuneLess")].join("|");
     if (runeCache.key === key && runeCache.player === player) return runeCache.list;
     // The Core Rune works only for the skill it belongs to (other skills' previews leave it out).
-    const list = player.runes.slots.map((rune, i) => rune && runeSlotOpen(i) ? runeDef(rune) : null).filter(def => def && (!def.core || def.skill === coreSkillKey(skillKey))).map(def => scaleRune(def, runeScale() * runeEffectiveness() * twinCoreScale(def)));
+    const list = player.runes.slots.map((rune, i) => rune && runeSlotOpen(i) ? runeDef(rune) : null).filter(def => def && (!def.core || def.skill === coreSkillKey(skillKey))).map(def => scaleRune(def, runeScale() * runeEffectiveness() * twinCoreScale(def) * runewrightScale(def)));
     runeCache = { key, player, list };
     return list
 }
@@ -444,7 +446,7 @@ function runeMoreFactor(skill, average = false, split = damageSplit(skill)) {
         if (s.speedMore) more *= 1 + s.speedMore * 10 * Math.max(0, isSpell ? castSpeedIncrease(average) : attackSpeedIncrease(skill, average));
         if (s.blockMore) more *= 1 + s.blockMore * getBlockChance();
         if (s.sacrificeMore) more *= 1 + s.sacrificeMore;
-        if (s.lowLifeMore) more *= 1 + s.lowLifeMore * (average ? 1 / 3 : clamp((1 - player.hp / getMaxHp()) / (1 - DESPERATION_LIFE), 0, 1));
+        if (s.lowLifeMore) more *= 1 + s.lowLifeMore * (average ? 1 / 3 : clamp((1 - player.hp / getMaxHp()) / (1 - LOW_LIFE), 0, 1));
         if (s.routMore) more *= 1 + s.routMore * (average ? ROUT_MAX / 2 : Math.min(ROUT_MAX, player.rout || 0));
         if (s.maxResMore) {
             const max = getResistances().max, over = Math.max(0, Math.min(max.fire, max.cold, max.lightning) - BASE_MAX_RES),
@@ -456,12 +458,12 @@ function runeMoreFactor(skill, average = false, split = damageSplit(skill)) {
     return total
 }
 
-// Hits against an Ignited, Chilled (or Frozen) or Staggered (Frozen, Stunned) enemy, and the Kindled Beam's stacks.
+// Hits against an Ignited, Chilled (or Frozen) or Staggered (isStaggered) enemy, and the Kindled Beam's stacks.
 function runeTargetMore(target) {
     if (!target) return 1;
     const ignited = (target.dots || []).some(dot => dot.kind === "ignite"),
         on = key => target.status?.[key]?.remaining > 0;
-    return (ignited ? 1 + runeStat("vsIgnitedMore") : 1) * (on("chill") || on("freeze") ? 1 + runeStat("vsChilledMore") : 1) * (target.staggered || on("freeze") || on("stun") ? 1 + runeStat("vsStaggeredMore") : 1)
+    return (ignited ? 1 + runeStat("vsIgnitedMore") : 1) * (on("chill") || on("freeze") ? 1 + runeStat("vsChilledMore") : 1) * (isStaggered(target) ? 1 + runeStat("vsStaggeredMore") : 1)
 }
 
 // Stat runes: a share of your Life, Armour, Evasion, Energy Shield and Mana added to every hit's base damage.
@@ -482,7 +484,7 @@ const shockEffect = () => SHOCK_EFFECT * (1 + runeStat("shockEffect") + getPassi
 const strikeExplodeScale = (skillKey = player?.skill) => skills[skillKey]?.tags?.includes("Strike") ? STRIKE_EXPLODE_SCALE : 1;
 function explodeInto(damage, source, burn = 0) {
     queueCarry(damage, source, burn);
-    if (damage > 0 && runeStat("explodeCharge")) classChargeGain[player.classKey]?.()
+    if (damage > 0 && runeStat("explodeCharge")) gainClassCharge()
 }
 
 // On a kill (applyKillEffects): the Carrier spreads the pack's ailments, the Trophy takes one of a Rare's mods,
@@ -658,7 +660,7 @@ function announceRuneSlot(level) {
 
 // ----- Text -----
 const runePct = value => `${Number((value * 100).toFixed(1))}%`;
-const chargeNames = { marauder: "Endurance", witch: "Power", ranger: "Frenzy" };
+const classChargeName = () => { const type = classCharge(); return type ? type[0].toUpperCase() + type.slice(1) : "" };
 const runeStatText = {
     damage: v => `${runePct(v)} increased Damage`,
     more: v => v >= 0 ? `${runePct(v)} more Damage` : `${runePct(-v)} less Damage`,
@@ -693,7 +695,7 @@ const runeStatText = {
     spellRepeat: v => `Spells have a ${runePct(v)} chance to cast twice`,
     extraBolts: v => `Skills that fire bolts fire ${v} more`,
     singleMore: v => `${runePct(v)} more damage with single-target skills`,
-    areaMore: v => v >= 0 ? `${runePct(v)} more damage with Area and Chaining skills` : `${runePct(-v)} less damage with Area and Chaining skills`,
+    areaMore: v => v >= 0 ? `${runePct(v)} more damage with Area skills` : `${runePct(-v)} less damage with Area skills`,
     spellMore: v => `${runePct(v)} more Spell Damage`,
     attackMore: v => `${runePct(v)} more Attack Damage`,
     attackSpeedLess: v => `${runePct(v)} less Attack Speed`,
@@ -701,7 +703,7 @@ const runeStatText = {
     beamMore: v => `Each hit on the same pack deals ${runePct(v)} more damage, up to ${KINDLED_BEAM_MAX} times`,
     vsStaggeredMore: v => `Hits against Staggered, Stunned or Frozen enemies deal ${runePct(v)} more damage`,
     sacrificeMore: v => `${runePct(v)} more Damage`,
-    sacrificeCost: v => `Each use costs an extra ${runePct(v)} of your maximum Mana, or ${runePct(v * SACRIFICE_LIFE_SHARE)} of your maximum Life when you lack the Mana (never your last Life)`,
+    sacrificeCost: v => `Each use costs an extra ${runePct(v)} of your maximum Mana, or ${runePct(v * SACRIFICE_LIFE_SHARE)} of your maximum Life (Energy Shield with Chaos Inoculation) when you lack the Mana (never your last point)`,
     alloyConvert: v => `${runePct(v)} of Physical Damage converted to the element (Fire, Cold or Lightning) you have the most increased damage of`,
     igniteMore: v => `Ignites deal ${runePct(v)} more damage`,
     vsIgnitedMore: v => `Hits against Ignited enemies deal ${runePct(v)} more damage`,
@@ -728,7 +730,7 @@ const runeStatText = {
     blockMore: v => `${runePct(v)} more damage per 1% chance to Block`,
     fortifyEffect: v => `${runePct(v)} increased effect of Fortify`,
     fortifyOnHit: v => `Melee hits have a ${runePct(v)} chance to Fortify you`,
-    lowLifeMore: v => `Up to ${runePct(v)} more damage the lower your Life (full at ${Math.round(DESPERATION_LIFE * 100)}% Life)`,
+    lowLifeMore: v => `Up to ${runePct(v)} more damage the lower your Life (full on Low Life)`,
     maxResMore: v => `Elemental Damage: ${runePct(v)} more per 1% maximum Fire, Cold and Lightning Resistance above ${BASE_MAX_RES}% (the lowest counts)`,
     luckyCrit: () => "Your Critical Strike Chance is Lucky (rolled twice, the better kept)",
     spreadAilments: () => "When a pack dies, its ailments spread to the next pack with the time they have left",
@@ -739,7 +741,7 @@ const runeStatText = {
     evadeFlat: v => `+${Number(v.toFixed(1))}% chance to Evade`,
     avoidHeal: v => `Blocking or Evading a hit recovers ${runePct(v)} of your maximum Life`,
     trophy: () => "Killing a Rare monster takes one of its mods for 10 seconds (as Laak's Logic does)",
-    critCharge: () => `Critical Strikes grant ${player ? `a ${chargeNames[player.classKey]}` : "your class's"} Charge`,
+    critCharge: () => `Critical Strikes grant ${player ? `a ${classChargeName()}` : "your class's"} Charge`,
     twinCore: v => `Your Core Rune is ${runePct(v)} stronger`,
     shockEffect: v => `${runePct(v)} increased effect of Shock`,
     explodeIgnited: v => `Packs slain while Burning have a ${runePct(v)} chance to explode`,
@@ -748,7 +750,7 @@ const runeStatText = {
     explodePoisoned: v => `Packs slain while Poisoned, Drained or Withered have a ${runePct(v)} chance to explode`,
     explodeBleeding: v => `Packs slain while Bleeding or Rended have a ${runePct(v)} chance to explode`,
     cull: v => `Culling Strike: hits kill packs left below ${runePct(v)} of their maximum Life`,
-    explodeCharge: () => `When a pack explodes, gain ${player ? `a ${chargeNames[player.classKey]}` : "your class's"} Charge`
+    explodeCharge: () => `When a pack explodes, gain ${player ? `a ${classChargeName()}` : "your class's"} Charge`
 };
 const runeEffectText = {
     ignite: e => `${e.chance ? `${runePct(e.chance)} chance to Ignite` : "Ignites"}${e.perSecond ? `: burns for ${runePct(e.perSecond)} of the hit each second` : ""}${e.duration ? ` for ${e.duration}s` : ""}`,
@@ -786,7 +788,7 @@ const runeEffectText = {
 function runeLines(key, level = player.level) {
     const def = runeDef(key);
     if (!def) return [];
-    const rune = scaleRune(def, runeScale(level) * runeEffectiveness());
+    const rune = scaleRune(def, runeScale(level) * runeEffectiveness() * runewrightScale(def));
     const explodes = Object.keys(RUNE_EXPLOSIONS).map(stat => rune.stats[stat]),
         everyAilment = explodes.every(value => value && value === explodes[0]),
         statLines = Object.entries(rune.stats).filter(([k]) => !(everyAilment && RUNE_EXPLOSIONS[k])).map(([k, v]) => runeStatText[k]?.(v));

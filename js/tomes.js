@@ -19,8 +19,8 @@ const TOME_USES = 3,
 const tomeCategories = {
     scryer: { short: "Scryer", name: "Scryer's Tome", tiers: [
         { text: "100% more Maps found", effect: { mapFind: 2 } },
-        { text: "Boss Keys are 150% more likely and roll 5 to 6 mods", effect: { bossKeyChance: 2.5, bossKeyMinMods: 5 } },
-        { text: "Maps found are corrupted Rares with 6 mods", effect: { corruptSixMaps: true } }] },
+        { text: "150% more Sigils toward Boss Keys, and Boss Keys formed roll 5 to 6 mods", effect: { bossKeyChance: 2.5, bossKeyMinMods: 5 } },
+        { text: "Maps found are Twisted Rares with 6 mods", effect: { corruptSixMaps: true } }] },
     reliquary: { short: "Relic", name: "Reliquary Tome", tiers: [3, 2, 1].map(tier => ({ text: `The map's last monster drops a Tier ${tier} Unique`, effect: { lastUniqueTier: tier } })) },
     horde: { short: "Horde", name: "Horde Tome", tiers: [[25, 15], [50, 30], [100, 50]].map(([rare, quantity]) => ({ text: `${rare}% more Rare Monsters, +${quantity}% Item Quantity`, effect: { rareMonsters: 1 + rare / 100, quantity } })) },
     moteweaver: { short: "Motes", name: "Moteweaver's Tome", tiers: [25, 50, 100].map(more => ({ text: `${more}% more Augmentation to Transcendent Motes found`, effect: { highMotes: more / 100 } })) },
@@ -32,10 +32,10 @@ const tomeCategories = {
     chronicler: { short: "Chronicle", name: "Chronicler's Tome", tiers: [
         { text: "Escalation: each pack slain gives monsters +1% Life and Damage and the map +1% Item Quantity", effect: { escalation: 1 } },
         { text: "Hoarded Spoils: +50% Item Quantity, but gear is held until the map is completed and lost with the map", effect: { quantity: 50, hoardSpoils: true } },
-        { text: "Echo: once completed, the map returns as a corrupted copy", effect: { echoMap: true } }] },
+        { text: "Echo: once completed, the map returns as a Twisted copy", effect: { echoMap: true } }] },
     alchemist: { short: "Alchemy", name: "Alchemist's Tome", tiers: [
         { text: "Each Mote found has a 15% chance to drop as the next rarer Mote", effect: { moteUpgrade: .15 } },
-        { text: "Rare gear drops already Twisted (corrupted)", effect: { twistRares: true } },
+        { text: "Rare gear drops already Twisted", effect: { twistRares: true } },
         { text: "No Sublime, Light, Bound, Havoc or Null Motes drop: every 25 of them become one Augmentation-or-rarer Mote", effect: { distilMotes: 25 } }] },
     herald: { short: "Herald", name: "Herald's Tome", tiers: [
         { text: "Every 10th pack is a Herald: a Rare monster with 2 extra mods that always drops a Rare item", effect: { herald: 10 } },
@@ -140,6 +140,8 @@ function spendTomes() {
     player.tomeSlots.forEach((slot, i) => {
         if (!slot) return;
         keys.push(slot.key);
+        // Prestige (Plunder): a chance the Tome keeps its use.
+        if (Math.random() < prestigeJuice("tomeSave")) return;
         if (--slot.uses > 0) return;
         player.tomeSlots[i] = null;
         player.tomeRefill[i] = slot.refill || slot.key
@@ -212,6 +214,8 @@ function rollTomeDrop(run, quantity) {
 // Exquisite Scryer's Tome: a dropped map becomes a corrupted 6-mod Rare (Unique maps stay as they are).
 function tomeMap(item, run = player.mapRun) {
     if (!tomeEffect("corruptSixMaps", run) || item.rarity === "Unique") return item;
+    // In an Infinite map it can come out a Mindscape (MINDSCAPE_SCRYER_CHANCE).
+    if (!item.mindscape && run?.infinite && Math.random() < MINDSCAPE_SCRYER_CHANCE) item = makeMindscape(item.biome);
     item.rarity = "Rare";
     item.mods.push(...rollMapMods(item, 6 - item.mods.length));
     item.corrupted = true;
@@ -255,7 +259,7 @@ function markTomePack(run, foe) {
 }
 
 // The Echo due as this kill, if any: they come after the map's packs, in run.finale order.
-const runFinale = run => !run.isBoss && run.finale?.[run.kills - mapKillsRequired(run.tier)];
+const runFinale = run => !run.isBoss && run.finale?.[run.kills - runPacks(run)];
 
 // An Echo is built like this tier's Labyrinth boss; a Legendary Figure's Echo hits with Chaos.
 function echoEnemy(finale, run, stats) {
@@ -273,7 +277,7 @@ function tomeMonsterSlain(foe, run) {
         const pool = figureUniques(foe.echo.slice(7));
         receiveItem(pool.length ? buildUnique(pool[roll(0, pool.length - 1)], itemLevel + 2) : makeUnique(itemLevel + 2, true), true)
     }
-    if (run.infinite && tomeEffect("infiniteDouble", run)) gainInfiniteKill()
+    if (run.infinite && tomeEffect("infiniteDouble", run)) gainInfiniteKill(run.mindscape ? MINDSCAPE_KILL_WEIGHT : 1)
 }
 
 // On completion: Hoarded Spoils are handed over (through the loot filter) and the Echo copy returns.
@@ -281,7 +285,7 @@ function tomeMapComplete(run) {
     if (run.spoils?.length) notice(`Hoarded Spoils: ${run.spoils.length} item${run.spoils.length === 1 ? "" : "s"} from ${run.name} are released.`);
     (run.spoils || []).forEach(item => { item.id = itemId++; receiveItem(item) });
     if (run.echo) {
-        notice(`${run.name} echoes back as a corrupted copy.`);
+        notice(`${run.name} echoes back as a Twisted copy.`);
         receiveMap({ ...run.echo, id: itemId++, corrupted: true })
     }
 }
@@ -302,9 +306,14 @@ let labTomeCat = null;
 const ownedTomes = (category = null) => Object.keys(TOME_DEFS).filter(key => player.tomes[key] > 0 && (!category || TOME_DEFS[key].category === category));
 const tomesHeld = keys => keys.reduce((sum, key) => sum + Math.ceil(player.tomes[key] / TOME_USES), 0);
 
+// A Tome matches on its name, kind, tier and effect.
+const tomeHay = key => { const def = TOME_DEFS[key]; return [def.name, tomeCategories[def.category].name, TOME_TIERS[def.tier], def.text].join(" | ") };
+
 function renderTomeWindow() {
-    const all = ownedTomes(), shown = ownedTomes(labTomeCat);
-    setHtml("labTomeHead", `<button class="active" disabled>${labTomeCat ? escapeHtml(tomeCategories[labTomeCat].name.replace(/ Tome$/, "")) + " Tomes" : "Labyrinth Tomes"} <span class="tiny">${tomesHeld(shown)}</span></button>`);
+    const all = ownedTomes(), inCat = ownedTomes(labTomeCat),
+        re = labSearchRe(labTomeSearch),
+        shown = re ? inCat.filter(key => labSearchHit(re, tomeHay(key))) : inCat;
+    setHtml("labTomeHead", `<button class="active" disabled>${labTomeCat ? escapeHtml(tomeCategories[labTomeCat].name.replace(/ Tome$/, "")) + " Tomes" : "Labyrinth Tomes"} <span class="tiny">${labSearchCount(tomesHeld(shown), tomesHeld(inCat), re)}</span></button>`);
     setHtml("labTomeRail", Object.entries(tomeCategories).map(([key, cat]) => {
         const held = tomesHeld(ownedTomes(key));
         return `<button class="${held ? "current" : ""} ${labTomeCat === key ? "active" : ""}" data-tome-cat="${key}" data-tip="${escapeHtml(cat.name)}${held ? ` · ${held} held` : " · none held"}">${cat.short}${held ? `<sup>${held}</sup>` : ""}</button>`
@@ -315,9 +324,9 @@ function renderTomeWindow() {
 
 function tomeListHtml(keys, anyHeld) {
     const owned = [...keys].sort((a, b) => TOME_DEFS[b].tier - TOME_DEFS[a].tier || a.localeCompare(b));
-    if (!owned.length) return `<p class="tiny lab-list-empty">${anyHeld ? `No ${escapeHtml(tomeCategories[labTomeCat].name)}s.` : "No Labyrinth Tomes yet. They drop from monsters inside maps."}</p>`;
+    if (!owned.length) return `<p class="tiny lab-list-empty">${anyHeld && labSearchRe(labTomeSearch) ? "No Tomes match your search." : anyHeld ? `No ${escapeHtml(tomeCategories[labTomeCat].name)}s.` : "No Labyrinth Tomes yet. They drop from monsters inside maps."}</p>`;
     return owned.map(key => {
         const def = TOME_DEFS[key], uses = player.tomes[key], part = uses % TOME_USES, why = tomeSlotBlockedReason(key);
-        return `<button class="map-chip tome-chip tier-${def.tier} ${why ? "blocked" : ""}" draggable="true" data-tome-drag="${key}" data-tome-pick="${key}" data-tip="${escapeHtml(why || "Click or drag it onto a Tome slot")}"><span class="map-chip-tier">${TOME_TIERS[def.tier]}</span><span class="map-chip-name">${escapeHtml(tomeCategories[def.category].name)}<small>${escapeHtml(def.text)}</small></span><span class="map-chip-yield">×${Math.ceil(uses / TOME_USES)}${part ? `<br>one at ${part}/${TOME_USES}` : ""}</span></button>`
+        return `<button class="map-chip tome-chip tier-${def.tier} ${why ? "blocked" : ""}" data-tome-drag="${key}" data-tome-pick="${key}" data-tip="${escapeHtml(why || "Click or drag it onto a Tome slot")}"><span class="map-chip-tier">${TOME_TIERS[def.tier]}</span><span class="map-chip-name">${escapeHtml(tomeCategories[def.category].name)}<small>${escapeHtml(def.text)}</small></span><span class="map-chip-yield">×${Math.ceil(uses / TOME_USES)}${part ? `<br>one at ${part}/${TOME_USES}` : ""}</span></button>`
     }).join("")
 }

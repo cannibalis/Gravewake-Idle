@@ -472,16 +472,16 @@ function webTick() {
     if (!webScene.world) return;
     animateAstrolabe(webScene.sky);
     animateMasteries(webScene.items);
-    animatePending(webScene.items);
     flashSearchNode(webScene.items, key => webItemLook(webScene.items[key]));
     animateSearchBeats(webScene.beats, webScene.items, webScene.world.scale.x);
+    animatePending(webScene.beats, webScene.items); // after the beats: that layer is cleared there
     animateApplyBurst(webScene.beats, webScene.items, webItemLook);
     const brl = webScene.heartBrl;
     if (brl?.tree) {
         animateBackdrop(brl.tree.glows, brl.tree.motes);
-        animatePending(brl.tree.items);
         flashSearchNode(brl.tree.items, key => brillianceNodeLook(brl.tree.items[key], true));
         animateSearchBeats(brl.tree.beats, brl.tree.items, webScene.world.scale.x * HEART_BRL_K);
+        animatePending(brl.tree.beats, brl.tree.items);
         animateApplyBurst(brl.tree.beats, brl.tree.items, item => brillianceNodeLook(item, true));
         animateHeartSmoke(brl)
     }
@@ -490,35 +490,64 @@ function webTick() {
 // A web node's look as drawWeb last left it (for the animations that redraw it).
 const webItemLook = item => webNodeLook({ kind: item.kind, fam: item.fam, state: item.state, refund: item.refund, match: passiveSearchHits.has(item.key), path: false, hovered: webHover === item.key });
 
-// Pending nodes (taken in the tree but not applied yet) keep their colours and breathe a little brighter and darker
-// (held at the darker side with Reduce Motion).
-const PENDING_PULSE_S = 1.5;
-function animatePending(items) {
+// Pending nodes (taken in the tree but not applied yet) keep their colours and breathe slowly brighter and darker, and
+// a ring of four curved bars turns slowly around them (still with Reduce Motion, the node held at its darker side).
+const PENDING_PULSE_S = 3, PENDING_TURN_S = 9, PENDING_BARS = 4, PENDING_BAR_SHARE = .62, PENDING_RING_GAP = 8;
+const pendingTurn = () => pixiStill() ? 0 : performance.now() / 1000 / PENDING_TURN_S;
+// The outline the bars run along, `off` units outside the node: a Keystone's diamond or a Mastery's hexagon (straight
+// bars that turn sharply at the corners), or a circle for every other node.
+function pendingOutline(item, off) {
+    if (item.kind === "keystone") { const r = (item.size + off) * Math.SQRT2; return [[r, 0], [0, r], [-r, 0], [0, -r]] }
+    if (item.kind === "mastery") { const r = item.size + off / Math.cos(Math.PI / 6); return [0, 1, 2, 3, 4, 5].map(i => [r * Math.cos(Math.PI / 3 * i - Math.PI / 2), r * Math.sin(Math.PI / 3 * i - Math.PI / 2)]) }
+    return null
+}
+// The ring's bars around the node: each covers `share` of its quarter of the outline (share 1 closes it), turning.
+function drawPendingRing(g, item, off, share, alpha, width = 3.5) {
+    const { x, y } = item.at || item.node, turn = pendingTurn(), corners = pendingOutline(item, off), stroke = { width, color: 0xfff4d4, alpha, cap: "round", join: "miter" };
+    for (let i = 0; i < PENDING_BARS; i++) {
+        const from = turn + (i + (1 - share) / 2) / PENDING_BARS, to = from + share / PENDING_BARS; // in turns of the outline
+        if (!corners) {
+            const r = item.size + off, a0 = from * Math.PI * 2, a1 = to * Math.PI * 2;
+            g.moveTo(x + r * Math.cos(a0), y + r * Math.sin(a0)).arc(x, y, r, a0, a1).stroke(stroke);
+            continue
+        }
+        // Along the polygon: its sides share the outline equally; the bar keeps every corner it passes.
+        const n = corners.length, at = t => { const u = ((t % 1) + 1) % 1 * n, k = Math.floor(u), f = u - k, [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % n]; return [x + ax + (bx - ax) * f, y + ay + (by - ay) * f] },
+            points = [at(from)];
+        for (let k = Math.floor(from * n) + 1; k < to * n; k++) points.push(at(k / n));
+        points.push(at(to));
+        g.moveTo(...points[0]);
+        points.slice(1).forEach(point => g.lineTo(...point));
+        g.stroke(stroke)
+    }
+}
+function animatePending(g, items) {
     const pulse = pixiStill() ? 0 : .5 + .5 * Math.sin(performance.now() / 1000 * Math.PI * 2 / PENDING_PULSE_S),
         shade = Math.round(165 + 90 * pulse);
     Object.values(items).forEach(item => {
         if (!item.pending) return;
         item.g.tint = shade << 16 | shade << 8 | shade;
-        if (item.halo.visible) item.halo.alpha = .35 + .6 * pulse
+        if (item.halo.visible) item.halo.alpha = .35 + .6 * pulse;
+        drawPendingRing(g, item, PENDING_RING_GAP, PENDING_BAR_SHARE, .85)
     })
 }
 
-// Apply: each node it lights clicks into place: a white flash that fades, a quick pop back to size, and a ring
-// snapping outward (no ring with Reduce Effects; nothing with Reduce Motion).
-const APPLY_BURST_MS = 450;
+// Apply locks each new node in: its turning bars close into one ring, the ring shrinks onto the node, and the node
+// clicks into place with a white flash and a small pop (nothing with Reduce Motion).
+const APPLY_BURST_MS = 700;
 let applyBurst = null;
 function playApplyBurst(keys) { applyBurst = keys?.length && !pixiStill() ? { keys: new Set(keys), at: performance.now() } : null }
 function animateApplyBurst(g, items, lookOf) {
     if (!applyBurst) return;
-    const p = Math.min(1, (performance.now() - applyBurst.at) / APPLY_BURST_MS), ease = 1 - (1 - p) ** 3;
+    const p = Math.min(1, (performance.now() - applyBurst.at) / APPLY_BURST_MS),
+        ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t) },
+        close = ease(p / .4), shrink = ease((p - .3) / .45), click = clamp((p - .72) / .28, 0, 1);
     applyBurst.keys.forEach(key => {
         const item = items[key];
         if (!item) return;
-        drawNodeShape(item, lookOf(item), (1 - p) ** 2);
-        item.g.scale.set(1 + .3 * (1 - ease));
-        if (pixiNoEffects()) return;
-        const { x, y } = item.at || item.node, r = item.size * (item.kind === "keystone" ? 1.45 : 1) + 3;
-        g.circle(x, y, r + 24 * ease).stroke({ width: 1 + 3 * (1 - p), color: 0xfff4d4, alpha: .9 * (1 - p) })
+        if (p < .75) drawPendingRing(g, item, PENDING_RING_GAP * (1 - shrink), PENDING_BAR_SHARE + (1 - PENDING_BAR_SHARE) * close, .85 + .15 * close, 3.5 + 1.5 * shrink);
+        drawNodeShape(item, lookOf(item), click ? (1 - click) ** 2 : 0);
+        item.g.scale.set(click ? 1 + .18 * Math.sin(Math.PI * click) : 1)
     })
 }
 

@@ -23,6 +23,7 @@ input:is([type="text"], [type="search"], [type="number"], :not([type])), textare
   --muted: #a69b9e;
   --unique: #ef912e;
   --legendary: #b67cff;
+  --twisted: #b583e6; /* the Twisted Mote's violet: Twisted items, mods and labels */
 }
 * {
   box-sizing: border-box;
@@ -583,18 +584,69 @@ select {
   min-height: 19px;
   font-size: 0.97rem;
 }
+/* Twisted items: the Twisted Mote's violet frame and tag. The name keeps its rarity colour, so a Twisted
+   item never reads as a Legendary (which owns the violet name, tinted card, glow and foil). */
 .item.corrupted {
-  border-color: var(--red) !important;
-  box-shadow: inset 0 0 17px rgba(212, 74, 74, 0.18);
+  border-color: var(--twisted) !important;
+  box-shadow: inset 0 0 17px rgba(181, 131, 230, 0.16);
 }
-.item.corrupted .item-rarity,
-.item.corrupted .item-name {
-  color: #ff8b8b;
+.twisted-tag {
+  color: var(--twisted);
+  font-weight: 700;
 }
 .item.mirrored {
   border-color: #8fe3ff !important;
   box-shadow: inset 0 0 17px rgba(143, 227, 255, 0.16);
 }
+/* An item with Atan's Slot keeps its rarity's border, with a faint purple glow inside. */
+.item.reflected {
+  box-shadow: inset 0 0 17px rgba(176, 108, 255, 0.16);
+}
+.item-tile.reflected { box-shadow: inset 0 0 12px rgba(176, 108, 255, 0.28); }
+/* Atan's Slot (2026-11-23): its own line under the mods, set off by a purple hairline. */
+.atan-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 4px 0 2px;
+  border-top: 1px solid rgba(176, 108, 255, 0.45);
+  color: #d6b0ff;
+}
+.atan-line .atan-mod { flex: 1; }
+.atan-line .atan-label {
+  color: #9a7ac0;
+  font-size: 0.78em;
+  font-style: italic;
+  white-space: nowrap;
+}
+.atan-line.empty .atan-mod { color: #8a7a9c; font-style: italic; }
+.atan-eye { width: 16px; height: 16px; flex: none; }
+.atan-line.atan-pick { cursor: pointer; padding-left: 4px; padding-right: 4px; }
+.atan-line.atan-pick:hover { background: rgba(176, 108, 255, 0.08); }
+.atan-focused .atan-line { outline: 1px solid #b06cff; outline-offset: 1px; background: rgba(176, 108, 255, 0.08); }
+.atan-focused .bench-mod { opacity: 0.4; }
+.atan-focused .bench-mod-actions { pointer-events: none; }
+.atan-panel { border-color: rgba(176, 108, 255, 0.3); }
+.atan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: #d6b0ff;
+}
+.atan-head-eye { width: 34px; height: 34px; }
+.atan-panel .atan-tabs { margin-bottom: 0; }
+.atan-panel .atan-tabs button.active { border-color: #7a4eb0; color: #e8ccff; background: #1e1526; }
+.atan-panel .atan-tabs button:disabled { opacity: 0.4; }
+.atan-eye-live { pointer-events: none; }
+.atan-eye-live .atan-iris { transition: transform 0.35s ease-out; }
+.mote-cell.held .mote-icon.atan-eye-live { opacity: 0.85; }
+/* The living Eye repaints every frame: keep it and the label over it on steady layers, so the label's text
+   rendering doesn't switch back and forth (it flickered between two colours). */
+.mote-cell .atan-eye-live,
+.mote-cell.cur-mirror i { will-change: transform; }
+.reflected-tag,
 .mirrored-tag {
   color: #8fe3ff;
   font-weight: 700;
@@ -1231,7 +1283,7 @@ select {
   box-shadow: 0 0 16px rgba(255, 225, 77, 0.35), 0 6px 18px rgba(0, 0, 0, 0.55);
 }
 .toast.mirror {
-  --toast-color: #8fe3ff;
+  --toast-color: #9147ff;
   animation: toast-in 0.25s ease-out both, mirror-glow 1.6s ease-in-out 0.25s infinite;
 }
 .toast.brilliance {
@@ -1249,8 +1301,8 @@ select {
   to { opacity: 0; transform: translateX(24px); }
 }
 @keyframes mirror-glow {
-  0%, 100% { box-shadow: 0 0 10px rgba(143, 227, 255, 0.35), 0 6px 18px rgba(0, 0, 0, 0.55); }
-  50% { box-shadow: 0 0 26px rgba(143, 227, 255, 0.8), 0 6px 18px rgba(0, 0, 0, 0.55); }
+  0%, 100% { box-shadow: 0 0 10px rgba(145, 71, 255, 0.35), 0 6px 18px rgba(0, 0, 0, 0.55); }
+  50% { box-shadow: 0 0 26px rgba(145, 71, 255, 0.8), 0 6px 18px rgba(0, 0, 0, 0.55); }
 }
 .mirror-button {
   border-color: #8fe3ff;
@@ -1464,7 +1516,7 @@ select {
 .cur-sacred { --cur: #ffa45c; }
 .cur-dominance { --cur: #e2505c; }
 .cur-divine { --cur: #ffe14d; }
-.cur-mirror { --cur: #8fe3ff; }
+.cur-mirror { --cur: #9147ff; } /* Atan's Mote: deep violet, apart from Twisted's lavender */
 button.cur-btn {
   border-color: var(--cur);
   color: var(--cur);
@@ -1564,11 +1616,11 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
   width: 290px;
   flex: none;
 }
-.map-slot.drag-over {
+.map-slot.held-ok {
   border-color: #cdb6f2;
   background: rgba(171, 131, 230, 0.14);
 }
-.map-slot.filled.drag-over {
+.map-slot.filled.held-ok {
   outline: 1px dashed #cdb6f2;
   outline-offset: 4px;
 }
@@ -1602,7 +1654,7 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
   color: var(--tome);
   cursor: var(--cur-point);
 }
-.tome-slot.drag-over { border-color: #cdb6f2; background: rgba(171, 131, 230, 0.14); }
+.tome-slot.held-ok { border-color: #cdb6f2; background: rgba(171, 131, 230, 0.14); }
 .tome-slot-name { font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
 .tome-slot-uses { color: var(--muted); font-size: 0.68rem; }
 .tier-0 { --tome: #b9a88f; }
@@ -1844,6 +1896,28 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
   color: #ff8a7a;
   font-weight: normal;
 }
+/* Sigil gauge (js/sigil-gauge.js draws the canvas; the count sits on the bar) */
+.sigil-gauge {
+  position: relative;
+  height: 32px;
+}
+.sigil-gauge canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sigil-gauge span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #efe6ff;
+  font: 400 0.86rem/1 "IM Fell English", Georgia, serif;
+  letter-spacing: 0.03em;
+  text-shadow: 0 0 3px #000, 0 1px 1px #000;
+  pointer-events: none;
+}
 #expeditionLabyrinth > .depths-panel {
   margin: 0;
   padding: 14px 16px 16px;
@@ -1913,10 +1987,6 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
 .doll-slot.blocked .doll-empty {
   color: #7a4848;
 }
-.drop-ok {
-  border-color: #66b978 !important;
-  box-shadow: 0 0 0 1px #66b978, 0 0 14px rgba(102, 185, 120, 0.35);
-}
 .bag-tabs {
   display: flex;
   gap: 4px;
@@ -1943,9 +2013,6 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
   grid-auto-rows: 112px;
   gap: 6px;
   margin-top: 10px !important;
-}
-.bag-grid.drop-ok {
-  border-radius: 5px;
 }
 .bag-cell {
   border: 1px dashed #2c272f;
@@ -1981,7 +2048,7 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
 .item-tile.magic { border-color: #4f83e5; }
 .item-tile.rare { border-color: #e0ba44; }
 .item-tile.unique { border-color: #ef912e; background: linear-gradient(150deg, #24180e, #0e0d10); }
-.item-tile.corrupted { border-color: var(--red); }
+.item-tile.corrupted { border-color: var(--twisted); }
 .item-tile.mirrored { border-color: #8fe3ff; }
 .item-tile.unidentified { box-shadow: inset 0 0 0 999px rgba(212, 74, 74, 0.2); }
 .item-tile.map-tile { border-left: 4px solid var(--biome); }
@@ -2223,10 +2290,12 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
 .item-level .level-unmet {
   color: var(--red);
 }
+/* The rule under the base stats: the compare card's divider, fading out at both ends in the rarity rim colour. */
 .base-mods {
   margin-bottom: 5px;
   padding-bottom: 5px;
-  border-bottom: 1px solid rgba(159, 129, 101, 0.35);
+  border-bottom: 1px solid;
+  border-image: linear-gradient(90deg, transparent, var(--rim, #6b5a3a), transparent) 1;
   color: #d8cfc0;
 }
 .craft-rail {
@@ -2260,66 +2329,91 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
   flex: none;
 }
 
-/* ---------- Comparison window ---------- */
+/* ---------- Comparison window: your worn item's card, read as a diff ---------- */
 .item-compare {
   position: fixed;
   z-index: 9;
-  width: 300px;
-  padding: 12px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+  --cmp-up: #7fd38c;
+  --cmp-down: #ff7f7f;
+  --cmp-mixed: #f0cc65;
+  --cmp-lost: #b8746c;
+  --cmp-ink: #d8cfc2;
+  --cmp-dim: #968c80;
 }
-.cmp-verdict:disabled { cursor: var(--cur-refuse); filter: saturate(.6); }
-.cmp-head {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 8px;
-}
-.cmp-head strong.magic { color: #75a9ff; }
-.cmp-head strong.rare { color: #f0cc65; }
-.cmp-head strong.unique { color: #ffb15e; }
-.cmp-rows,
-.cmp-totals {
-  display: grid;
-  gap: 2px;
-}
-.cmp-totals {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid #3c3340;
-}
-.cmp-row {
+.cmp-card {
+  --rar: #f0cc65;
+  --rim: #6b5a3a;
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.76rem;
+  flex-direction: column;
+  width: 300px;
+  border: 1px solid var(--rim);
+  background: linear-gradient(150deg, #1d1a20, #0c0b0e);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+  font-family: Georgia, serif;
+  text-align: center;
 }
-.cmp-row span {
-  color: #cfc5b8;
+.cmp-card.normal { --rar: #e9e1d8; --rim: #5a554e; }
+.cmp-card.magic { --rar: #75a9ff; --rim: #44598a; }
+.cmp-card.unique { --rar: #ffb15e; --rim: #8a531c; }
+.cmp-card.empty { --rar: #968c80; --rim: #4a453f; }
+.cmp-card header { border-bottom: 1px solid var(--rim); }
+.cmp-title {
+  display: grid;
+  gap: 1px;
+  padding: 9px 12px 7px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 16%, transparent), color-mix(in srgb, var(--rar) 8%, transparent));
 }
-.cmp-row s {
-  color: #8d6a6a;
+.cmp-title strong { color: var(--rar); font: 1.18rem/1.15 "IM Fell English SC", Georgia, serif; }
+.cmp-title span { color: var(--cmp-dim); font-size: 0.82rem; }
+/* The header's lower half, at half strength: Est. DPS and Effective Life as two figures */
+.cmp-figs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 6px 12px 7px;
+  border-top: 1px solid color-mix(in srgb, var(--rim) 50%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 8%, transparent), color-mix(in srgb, var(--rar) 4%, transparent));
 }
-.cmp-row b.up { color: #7fd38c; }
-.cmp-row b.down { color: #ff7f7f; }
-.cmp-row b.same { color: #6d6570; }
-.cmp-verdict {
+.cmp-fig { display: grid; justify-items: center; }
+.cmp-fig + .cmp-fig { border-left: 1px solid color-mix(in srgb, var(--rim) 70%, transparent); }
+.cmp-fig b { font: 400 1.5rem/1.05 Georgia, serif; }
+.cmp-fig span { color: var(--cmp-ink); font-size: 0.84rem; line-height: 1.2; }
+.cmp-fig small { color: var(--cmp-dim); font-size: 0.74rem; line-height: 1.25; }
+.cmp-body { display: flex; flex: 1; flex-direction: column; padding: 8px 12px 10px; }
+.cmp-mod { color: var(--cmp-ink); font-size: 0.88rem; line-height: 1.38; }
+.cmp-mod.lost { color: var(--cmp-lost); }
+.cmp-mod s { text-decoration-thickness: 1px; }
+.cmp-card .up { color: var(--cmp-up); }
+.cmp-card .down { color: var(--cmp-down); }
+.cmp-card .mixed { color: var(--cmp-mixed); }
+.cmp-card .same { color: var(--cmp-dim); }
+.cmp-body hr { height: 1px; margin: auto 18px 7px; padding-top: 0; border: 0; background: linear-gradient(90deg, transparent, var(--rim), transparent); }
+.cmp-mods { margin-bottom: 7px; }
+.cmp-word { margin-bottom: 7px; color: var(--plate-ink); font: 1.3rem/1.1 "IM Fell English SC", Georgia, serif; }
+.cmp-word:has(+ .cmp-note) { margin-bottom: 0; }
+.cmp-note { margin-bottom: 8px; color: var(--cmp-dim); font-size: 0.82rem; }
+/* The equip button: an Action button (small stone), its text in the verdict colour */
+.cmp-equip {
   display: block;
   width: 100%;
-  margin-top: 10px;
-  padding: 6px 8px;
-  border: 0;
+  padding: 5px 10px 6px;
+  border: 1px solid var(--plate-edge);
   border-radius: 4px;
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 700;
+  background: var(--plate-bg);
+  box-shadow: var(--plate-shadow);
+  color: var(--plate-ink);
+  font: 1rem "IM Fell English SC", Georgia, serif;
   text-align: center;
+  text-shadow: 0 1px 1px #000;
   cursor: var(--cur-point);
+  transition: border-color 0.12s, box-shadow 0.12s, filter 0.12s;
 }
-.cmp-verdict:hover { filter: brightness(1.12); }
-.cmp-verdict.up { color: #0f2a14; background: #7fd38c; }
-.cmp-verdict.down { color: #2a0f0f; background: #ff8f8f; }
-.cmp-verdict.mixed { color: #2a210f; background: #f0cc65; }
-.cmp-verdict.same { color: #e9e1d8; background: #3c3340; }
+.cmp-card .cmp-equip.up { color: #9be3a5; }
+.cmp-card .cmp-equip.down { color: #ff9a8f; }
+.cmp-card .cmp-equip.mixed { color: #f4d77a; }
+.cmp-card .cmp-equip.same { color: var(--plate-ink); }
+.cmp-equip:hover:not(:disabled) { border-color: #e2ad47; box-shadow: var(--plate-glow); }
+.cmp-equip:active:not(:disabled) { filter: brightness(0.88); }
+.cmp-equip:disabled { opacity: 0.5; cursor: var(--cur-refuse); }
 
 /* ---------- Drop toasts ---------- */
 .toast.rare { --toast-color: #f0cc65; }
@@ -2342,18 +2436,11 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
 .treasure-tile span { color: #ffb15e; font-weight: 700; }
 .treasure-tile b { color: var(--gold); }
 
-/* Two-slot comparisons (rings, dual wielding) sit side by side */
-.item-compare.multi {
-  width: min(600px, calc(calc(100 * var(--vw, 1vw)) - 8px));
-}
+/* Two-slot comparisons (rings, dual wielding): one card per slot, side by side */
 .item-compare.multi .cmp-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.item-compare.multi .cmp-section + .cmp-section {
-  padding-left: 14px;
-  border-left: 1px solid #3c3340;
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
 }
 
 /* ---------- Paperdoll, currency filter ---------- */
@@ -2631,7 +2718,7 @@ b.cur-transmute, b.cur-alteration, b.cur-binding, b.cur-chaos, b.cur-scouring, b
 }
 /* Twisted mods: added to the base section by a Twisted Mote. */
 .mod-twisted {
-  color: #b583e6;
+  color: var(--twisted);
 }
 /* Chase mods: rare Rare-only affixes with a name and a flavour line. */
 .mod-chase {
@@ -2823,9 +2910,9 @@ body.alt-held .alt-hide {
 .guide-states b {
   margin-right: 5px;
 }
-.state-corrupt { color: #e65b5b; }
+.state-corrupt { color: var(--twisted); }
 .state-fracture { color: #d8c08a; }
-.state-mirror { color: #8fe3ff; }
+.state-mirror { color: #9147ff; }
 .guide-bench {
   padding: 8px 10px;
   border: 1px solid #4a3c35;
@@ -5096,10 +5183,12 @@ body:has(#codexModal:not([hidden])) .bark {
 .army-figures { display: flex; flex-wrap: wrap; gap: 3px; }
 .army-row .army-figure { animation: army-idle 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -0.37s); }
 .army-row.army-strike .army-figure { animation: army-strike 0.45s ease-out, army-idle 3.2s ease-in-out 0.45s infinite; }
+.army-row .army-figure.army-flinch { animation: army-flinch 0.35s ease-out, army-idle 3.2s ease-in-out 0.35s infinite; }
 .army-label { color: #b9adbb; font-size: 0.74rem; text-align: right; }
 @keyframes army-idle { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 @keyframes army-strike { 0% { transform: translateY(0); filter: none; } 35% { transform: translateY(-3px) scale(1.12); filter: drop-shadow(0 0 5px currentColor); } 100% { transform: translateY(0); filter: none; } }
-@media (prefers-reduced-motion: reduce) { .army-row .army-figure, .army-row.army-strike .army-figure { animation: none; } }
+@keyframes army-flinch { 0% { transform: translateX(0); opacity: 1; } 30% { transform: translateX(-3px) rotate(-6deg); opacity: 0.55; } 100% { transform: translateX(0); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .army-row .army-figure, .army-row.army-strike .army-figure, .army-row .army-figure.army-flinch { animation: none; } }
 
 .doll-row .minion-panel { grid-column: 2; grid-row: 2; }
 .doll-row:has(> .minion-panel:not([hidden])) > .inv-side { grid-row: 1 / span 2; }
@@ -6010,7 +6099,7 @@ h1, h2, h3, h4 { font-family: var(--s-head); font-weight: 400 }
 :root[data-short] .ng-class-name { margin-top: 10px; font-size: 1.6rem }
 :root[data-short] .ng-class-stats { margin-top: 12px; padding: 10px 6px 12px }
 
-/* Town: the Expedition Map fills the screen below the hero bar, with your Exile beside it (not while the Labyrinth shows). */
+/* Town: the Expedition Map fills the screen below the hero bar, with your Survivor beside it (not while the Labyrinth shows). */
 .town-grid:not(:has(.lab-shown)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(280px, calc(22 * var(--vw, 1vw)), 380px);
@@ -6045,7 +6134,7 @@ h1, h2, h3, h4 { font-family: var(--s-head); font-weight: 400 }
 .town-grid:has(.lab-shown) .town-hero {
   display: none;
 }
-/* Your Exile stands in the class headstone from New Game (.ng-stone). */
+/* Your Survivor stands in the class headstone from New Game (.ng-stone). */
 .town-hero-stone {
   display: flex;
   flex: 1 1 220px;
@@ -6148,8 +6237,10 @@ h1, h2, h3, h4 { font-family: var(--s-head); font-weight: 400 }
 .zone-strip-go {
   position: absolute;
   top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin-inline: auto; /* centred by margins, not a transform: a pressed button's 1px dip used to replace translateX(-50%) and throw it sideways */
   padding: 9px 46px 11px;
   border-top: 0;
   border-radius: 0 0 10px 10px;
@@ -6354,7 +6445,7 @@ body:has(#game:not([hidden])) .logo {
 .map-slot, .tome-slot, .bag-cell, .depths-slot, .depths-tile, .hoard-tabs .hoard-buy, .co-chip.shut, .codex-relics li.lost {
   border-style: solid;
 }
-.map-slot.filled.drag-over { outline-style: solid }
+.map-slot.filled.held-ok { outline-style: solid }
 .enchant-mod { border-bottom-style: solid }
 .bag-cell { border-color: #241f27 }
 .tome-slot, .map-slot { border-color: #3a3140 }
@@ -6628,7 +6719,7 @@ button.cur-btn { background: #1a1619 }
 #paperdoll .item-tile.magic { border-color: rgba(79, 131, 229, 0.6); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.8), 0 0 7px rgba(79, 131, 229, 0.3) }
 #paperdoll .item-tile.rare { border-color: rgba(224, 186, 68, 0.6); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.8), 0 0 7px rgba(224, 186, 68, 0.3) }
 #paperdoll .item-tile.unique { border-color: rgba(239, 145, 46, 0.65); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.8), 0 0 7px rgba(239, 145, 46, 0.32) }
-#paperdoll .item-tile.corrupted { border-color: rgba(212, 74, 74, 0.7); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.8), 0 0 7px rgba(212, 74, 74, 0.3) }
+#paperdoll .item-tile.corrupted { border-color: rgba(181, 131, 230, 0.7); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.8), 0 0 7px rgba(181, 131, 230, 0.3) }
 #paperdoll .item-tile.normal { border-color: rgba(150, 140, 130, 0.35) }
 
 /* Title screen: About sits centred under the three main buttons; its note opens below it, inside the window. */
@@ -6652,7 +6743,7 @@ button.cur-btn { background: #1a1619 }
 .skill-runes .skill-rune { display: grid; justify-self: center; width: 22px; height: 22px; cursor: var(--cur-help) }
 .skill-runes .skill-rune-core { width: 27px; height: 27px }
 
-/* Town without panels: the Expedition Map and your Exile sit on the page, split by a hairline (not while the Labyrinth shows). */
+/* Town without panels: the Expedition Map and your Survivor sit on the page, split by a hairline (not while the Labyrinth shows). */
 #townView .town-grid:not(:has(.lab-shown)) { gap: 0 }
 #townView .town-grid:not(:has(.lab-shown)) > .tile:not(.map-open) { border: 0; border-radius: 0; background: none; box-shadow: none }
 #townView .town-grid:not(:has(.lab-shown)) > .tile:not(.map-open)::before,
@@ -6756,7 +6847,7 @@ body:has(#game:not([hidden])) .logo { color: #fbe3a8 }
 #codexModal .codex-entry p { font-family: "IM Fell English", Georgia, serif; font-size: 1.05rem }
 #codexModal .codex-relics, #codexModal .codex-relics * { font-family: var(--s-body) }
 
-/* Labyrinth: your Exile stands beside it as in the Town, split by the same hairline (one screen tall, it stays put if the Depths make the page longer). */
+/* Labyrinth: your Survivor stands beside it as in the Town, split by the same hairline (one screen tall, it stays put if the Depths make the page longer). */
 .town-grid:has(.lab-shown) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, calc(22 * var(--vw, 1vw)), 380px); align-items: start }
 .town-grid:has(.lab-shown) > .expedition-tile { grid-column: 1; align-self: stretch }
 .town-grid > .expedition-tile.lab-shown:not(.map-open) { padding-right: 22px }
@@ -6935,8 +7026,7 @@ html { scrollbar-gutter: stable }
 :is(.town-bar, .lab-services) button.service-link + button.service-link { box-shadow: inset 1px 0 0 rgba(217, 169, 85, 0.32) }
 .service-link .town-glyph { width: 20px; height: 20px; color: #a8834a }
 .service-link:hover .town-glyph { color: #f0c66d }
-.service-link kbd { margin-left: 1px; padding: 0 5px; border: 1px solid rgba(217, 169, 85, 0.3); border-radius: 3px; color: #8d8478; font: 0.72rem/1.45 var(--s-body) }
-.service-link:hover kbd { border-color: rgba(240, 198, 109, 0.6); color: #d4c3a2 }
+.service-link:hover kbd { color: #d4c3a2 }
 .lab-services button.service-link, .lab-services button.service-link:hover:not(:disabled) { padding: 4px 16px; font-size: 1rem }
 .lab-services button.service-link:first-child, .lab-services button.service-link:first-child:hover:not(:disabled) { padding-left: 2px } /* hover must not shift the row */
 :is(.town-bar, .lab-services) button.service-link + button.service-link:hover:not(:disabled) { box-shadow: inset 1px 0 0 rgba(217, 169, 85, 0.32) } /* divider stays on hover */
@@ -7111,7 +7201,7 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
 .map-slot.filled .item-card { align-items: flex-start }
 .map-slot.filled .mods { min-height: 0 }
 .map-slot.filled .item-card > .item { width: 298px; min-height: 0; padding: 7px 11px }
-.map-slot.drag-over, .map-slot.filled.drag-over .item { filter: drop-shadow(0 0 10px rgba(233, 196, 106, 0.55)) }
+.map-slot.held-ok, .map-slot.filled.held-ok .item { filter: drop-shadow(0 0 10px rgba(233, 196, 106, 0.55)) }
 .tome-slots {
   position: relative; grid-template-columns: repeat(2, 150px); gap: 5px; margin-top: 6px; padding: 4px;
   border: 12px solid transparent; border-image: var(--device-iron) / 12px stretch; background: #0d0c0b padding-box; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
@@ -7155,7 +7245,7 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
 .map-slot.filled .craft-rail .cur-chaos::before { content: "Hav" } .map-slot.filled .craft-rail .cur-scouring::before { content: "Nul" }
 .map-slot.filled .craft-rail .cur-divine::before { content: "Holy" } .map-slot.filled .craft-rail .cur-twisting::before { content: "Twi" }
 .map-slot.filled .craft-rail .cur-annulment::before { content: "Void" } .map-slot.filled .craft-rail .cur-sacred::before { content: "Asc" }
-.map-slot.filled .craft-rail .cur-dominance::before { content: "Trn" } .map-slot.filled .craft-rail .cur-mirror::before { content: "Ref" }
+.map-slot.filled .craft-rail .cur-dominance::before { content: "Trn" } .map-slot.filled .craft-rail .cur-mirror::before { content: "Atan" }
 .map-slot.filled .craft-rail button.cur-btn.confirming::before { content: "Sure?"; color: #ffb3a8 }
 
 /* ---------- Item cards: Mote sockets (2026-11-11) ---------- */
@@ -7179,7 +7269,7 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
 .craft-rail:not(.map-slot .craft-rail) .cur-chaos::before { content: "Hav" } .craft-rail:not(.map-slot .craft-rail) .cur-scouring::before { content: "Nul" }
 .craft-rail:not(.map-slot .craft-rail) .cur-divine::before { content: "Holy" } .craft-rail:not(.map-slot .craft-rail) .cur-twisting::before { content: "Twi" }
 .craft-rail:not(.map-slot .craft-rail) .cur-annulment::before { content: "Void" } .craft-rail:not(.map-slot .craft-rail) .cur-sacred::before { content: "Asc" }
-.craft-rail:not(.map-slot .craft-rail) .cur-dominance::before { content: "Trn" } .craft-rail:not(.map-slot .craft-rail) .cur-mirror::before { content: "Ref" }
+.craft-rail:not(.map-slot .craft-rail) .cur-dominance::before { content: "Trn" } .craft-rail:not(.map-slot .craft-rail) .cur-mirror::before { content: "Atan" }
 .craft-rail:not(.map-slot .craft-rail) button.cur-btn.confirming::before { content: "Sure?"; color: #ffb3a8 }
 
 
@@ -7242,25 +7332,56 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
   box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, inset 0 -2px 0 rgba(0, 0, 0, 0.6), 0 0 18px color-mix(in srgb, var(--toast-color) 40%, transparent), 0 8px 18px rgba(0, 0, 0, 0.6);
 }
 
-/* ---------- Reflected Mote banner (2026-11-13) ---------- */
-/* A forged plaque at the top of the screen, 50% larger than a toast: fades in, pulses slowly for about 3 seconds, then slowly fades out. */
-.mirror-banner {
-  position: fixed; top: 120px; left: 50%; z-index: 12; display: grid; gap: 2px;
+/* ---------- Grand drops (2026-11-23): chase Uniques, Legendaries, Reflected Motes (GRAND_DROPS, js/combat.js) ---------- */
+/* Each kind's colour, as a colour and as r, g, b. */
+.grand-chase { --grand-c: #ef912e; --grand-g: 239, 145, 46 }
+.grand-legendary { --grand-c: #b67cff; --grand-g: 182, 124, 255 }
+.grand-mirror { --grand-c: #9147ff; --grand-g: 145, 71, 255 }
+/* Loot Filter "Announce" drops take their rarity's colour. */
+.grand-filter.grand-normal { --grand-c: #e0dcd6; --grand-g: 224, 220, 214 }
+.grand-filter.grand-magic { --grand-c: #86b2ff; --grand-g: 134, 178, 255 }
+.grand-filter.grand-rare { --grand-c: #f0cc65; --grand-g: 240, 204, 101 }
+.grand-filter.grand-unique { --grand-c: #ef912e; --grand-g: 239, 145, 46 }
+/* Off the Battleground: a forged plaque at the top of the screen, 50% larger than a toast: fades in, pulses slowly for about 3 seconds, then slowly fades out. */
+.grand-banner {
+  position: fixed; top: 120px; left: 50%; z-index: 12; display: grid; gap: 2px; overflow: hidden;
   min-width: min(330px, calc(calc(100 * var(--vw, 1vw)) - 32px)); padding: 12px 24px 14px;
-  border: 3px solid #8fe3ff; border-radius: 2px; text-align: center; pointer-events: none; transform: translateX(-50%);
+  border: 3px solid var(--grand-c); border-radius: 2px; text-align: center; pointer-events: none; transform: translateX(-50%);
   background: linear-gradient(rgba(16, 14, 12, 0.7), rgba(16, 14, 12, 0.7)), #1f1c19 var(--stone-speck);
-  box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, 0 0 24px rgba(143, 227, 255, 0.35), 0 10px 30px rgba(0, 0, 0, 0.7);
-  animation: mirror-banner-in 0.6s ease-out both, mirror-banner-pulse 1.5s ease-in-out 0.6s 2, mirror-banner-out 1.4s ease-in 3.2s forwards;
+  box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, 0 0 24px rgba(var(--grand-g), 0.35), 0 10px 30px rgba(0, 0, 0, 0.7);
+  animation: grand-banner-in 0.6s ease-out both, grand-banner-pulse 1.5s ease-in-out 0.6s 2, grand-banner-out 1.4s ease-in 3.2s forwards;
 }
-.mirror-banner span { color: #b6a68c; font-family: var(--s-head); font-size: 1.23rem }
-.mirror-banner b { color: #8fe3ff; font-family: var(--s-head); font-size: 1.65rem; font-weight: 400; text-shadow: 0 0 14px rgba(143, 227, 255, 0.6), 0 2px 0 #000 }
-.mirror-banner small { color: #d8cfc0; font-family: var(--s-head); font-size: 1.11rem; letter-spacing: 0.04em }
-@keyframes mirror-banner-in { from { opacity: 0; transform: translate(-50%, -12px) } to { opacity: 1; transform: translateX(-50%) } }
-@keyframes mirror-banner-pulse {
-  50% { box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, 0 0 46px rgba(143, 227, 255, 0.8), 0 10px 30px rgba(0, 0, 0, 0.7) }
+.grand-banner span { color: #b6a68c; font-family: var(--s-head); font-size: 1.23rem }
+.grand-banner b { color: var(--grand-c); font-family: var(--s-head); font-size: 1.65rem; font-weight: 400; text-shadow: 0 0 14px rgba(var(--grand-g), 0.6), 0 2px 0 #000 }
+.grand-banner small { color: #d8cfc0; font-family: var(--s-head); font-size: 1.11rem; letter-spacing: 0.04em }
+/* A Legendary's plaque carries a faint foil sheen, like its item card. */
+.grand-banner.grand-legendary::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: color-dodge;
+  background: repeating-linear-gradient(115deg, transparent 0 18px, rgba(255, 255, 255, 0.06) 18px 22px, rgba(182, 124, 255, 0.1) 22px 30px, transparent 30px 60px);
 }
-@keyframes mirror-banner-out { to { opacity: 0 } }
-@media (prefers-reduced-motion: reduce) { .mirror-banner { animation: mirror-banner-out 1.4s ease-in 3.2s forwards } }
+@keyframes grand-banner-in { from { opacity: 0; transform: translate(-50%, -12px) } to { opacity: 1; transform: translateX(-50%) } }
+@keyframes grand-banner-pulse {
+  50% { box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, 0 0 46px rgba(var(--grand-g), 0.8), 0 10px 30px rgba(0, 0, 0, 0.7) }
+}
+@keyframes grand-banner-out { to { opacity: 0 } }
+/* On the Battleground the drop lands under a pillar of light (bgArt.drop) and the stage darkens round it for about 5 seconds;
+   Legendaries and Reflected Motes also glow round the stage's edge. Over the canvases, under the stage's buttons. */
+.bg-grand {
+  position: absolute; inset: 0; z-index: 1; border-radius: 8px; pointer-events: none;
+  background: radial-gradient(ellipse at 45% 62%, transparent 38%, rgba(0, 0, 0, 0.5) 100%);
+  animation: bg-grand-in 0.5s ease-out both, bg-grand-out 1.2s ease-in 4.4s forwards;
+}
+.bg-grand.grand-edge {
+  box-shadow: inset 0 0 50px 4px rgba(var(--grand-g), 0.4);
+  animation: bg-grand-in 0.5s ease-out both, bg-grand-pulse 1.5s ease-in-out 0.5s 2, bg-grand-out 1.2s ease-in 4.4s forwards;
+}
+@keyframes bg-grand-in { from { opacity: 0 } }
+@keyframes bg-grand-pulse { 50% { box-shadow: inset 0 0 80px 10px rgba(var(--grand-g), 0.6) } }
+@keyframes bg-grand-out { to { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) {
+  .grand-banner { animation: grand-banner-out 1.4s ease-in 3.2s forwards }
+  .bg-grand, .bg-grand.grand-edge { animation: bg-grand-out 1.2s ease-in 4.4s forwards }
+}
 
 /* Title screen: backup reminder under About (renderBackupReminder). */
 .backup-reminder { display: flex; align-items: center; gap: 14px; margin: 0; max-width: calc(90 * var(--vw, 1vw)); color: var(--s-ink); font-size: 1rem; text-shadow: 0 1px 0 #000, 0 0 12px rgba(0, 0, 0, .9) }
@@ -7385,7 +7506,7 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
 .bag-grid .item-tile.rare { border-top-color: rgba(224, 186, 68, 0.45) !important }
 .bag-grid .item-tile.unique { border-top-color: rgba(239, 145, 46, 0.5) !important; background: #1d160e !important }
 .bag-grid .item-tile.unique.legendary { border-top-color: rgba(182, 124, 255, 0.5) !important; background: #1a1322 !important }
-.bag-grid .item-tile.corrupted { border-top-color: rgba(212, 74, 74, 0.55) !important }
+.bag-grid .item-tile.corrupted { border-top-color: rgba(181, 131, 230, 0.55) !important }
 .bag-grid .item-tile.boss-key { border-top-color: rgba(224, 74, 74, 0.55) !important; background: #1c1011 !important }
 .bag-grid .item-tile.map-tile { border-left: 3px solid var(--biome) !important }
 .bag-grid .item-tile.unidentified { box-shadow: inset 0 0 0 999px rgba(212, 74, 74, 0.16) }
@@ -7437,7 +7558,7 @@ button.top-button:is(.active, [aria-expanded="true"]):not(.primary):hover,
 .toast { position: relative }
 body:has(.modal:not([hidden])) #toastStack,
 body:has(.modal:not([hidden])) #systemToastStack:not(:has(.notice, .critical)),
-body:has(.modal:not([hidden])) :is(.level-up-banner, .mirror-banner) { z-index: 3 }
+body:has(.modal:not([hidden])) :is(.level-up-banner, .grand-banner) { z-index: 3 }
 /* The same message again counts up instead of stacking. */
 .toast-count { position: absolute; top: 6px; right: 10px; color: var(--toast-color); font-family: Georgia, serif; font-size: 0.85rem; font-style: normal }
 /* Critical: a death or a full Inventory stays at the top of the system stack until clicked. */
@@ -7456,7 +7577,8 @@ body:has(.modal:not([hidden])) :is(.level-up-banner, .mirror-banner) { z-index: 
   background: #24201c; box-shadow: none; color: #b9ab95; font-family: var(--s-head); font-size: 0.95rem
 }
 .bag-tabs > button:is([data-bag], [data-bench-tab]):hover:not(:disabled):not(.active) { color: #f5d78d }
-.bag-tabs > button:is([data-bag], [data-bench-tab]).active {
+.bag-tabs > button:is([data-bag], [data-bench-tab]).active,
+.bag-tabs > button:is([data-bag], [data-bench-tab]).active:hover:not(:disabled) {
   border-color: var(--rule); border-top: 2px solid #c99442; border-bottom-color: #13110f; background: #13110f; box-shadow: none; color: #f5d78d
 }
 .bag-tabs > button[data-bag] .tiny { font-family: var(--s-body) }
@@ -7508,9 +7630,9 @@ body:has(.modal:not([hidden])) :is(.level-up-banner, .mirror-banner) { z-index: 
 
 
 /* ---------- One-viewport Labyrinth (2026-11-17) ---------- */
-/* The Labyrinth column is exactly one screen tall beside your Exile: the Map Device row takes the spare height and its
+/* The Labyrinth column is exactly one screen tall beside your Survivor: the Map Device row takes the spare height and its
    lists scroll inside. Before a board is dealt the Depths are one line (title, charge, Open); a dealt board still sits
-   under the biome row, and only this column scrolls to it (the Hero Bar and your Exile stay put). */
+   under the biome row, and only this column scrolls to it (the Hero Bar and your Survivor stay put). */
 @media (min-width: 901px) {
   .town-grid:has(.lab-shown) > .expedition-tile { height: max(640px, calc(calc(100 * var(--vh, 1vh)) - var(--town-top, 0px) - 14px)); overflow-y: auto; scrollbar-width: thin }
   .expedition-tile.lab-shown .lab-body { flex: 1 0 auto }
@@ -7550,6 +7672,13 @@ body:has(.modal:not([hidden])) :is(.level-up-banner, .mirror-banner) { z-index: 
 #paperdoll > .doll-aura.locked { cursor: var(--cur-help) }
 .doll-aura.locked .aura-name { font-style: italic; font-family: Georgia, serif; letter-spacing: 0 }
 .aura-reserve { font: italic calc(12.5 * var(--doll-u)) Georgia, serif; color: #a8987c }
+/* Choir-Bound Pendant: the socket split in two halves with a thin divider; each half opens the Auras window for itself. */
+#paperdoll > .doll-aura.split { flex-direction: row; align-items: stretch; gap: 0; cursor: default }
+.aura-half { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(3 * var(--doll-u)); cursor: var(--cur-point); text-align: center }
+.aura-half + .aura-half { border-left: 1px solid rgba(201, 160, 110, 0.28) }
+.aura-half .aura-gem { width: calc(60 * var(--doll-u)); height: calc(60 * var(--doll-u)) }
+.aura-half .aura-name { white-space: normal; line-height: 1.05 }
+.aura-half:hover .aura-gem .mount, .aura-half.open .aura-gem .mount { stroke: #e2ad47 }
 /* Auras window: a popup box (Killing Blow Summary's frame) centred on the paperdoll, which a veil dims behind it. */
 #paperdoll > .aura-veil { position: absolute; inset: 0; z-index: 29; background: rgba(8, 6, 5, 0.62) }
 #paperdoll > .aura-window { position: absolute; z-index: 30; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(880 * var(--doll-u)); background: #1f1c19;
@@ -7775,6 +7904,8 @@ body:has(.modal:not([hidden])) :is(.level-up-banner, .mirror-banner) { z-index: 
   border-color: var(--rule); border-top: 2px solid #c99442; border-bottom-color: #13110f; background: #13110f; color: #f5d78d
 }
 #inventoryView .inv-side-tabs { gap: 4px; padding-bottom: 0 }
+/* Tabs swap their 1px and 2px top edges at once: an animated edge made the whole tab row (and what sits under it) dip a pixel mid-switch. */
+:is(.inv-side-tabs, #labListTabs, .bag-tabs, .hoard-tabs) > button { transition-property: color, background-color, border-color, box-shadow }
 
 /* Toggles: Gilded Iron. Break Down (Vendor) and every checkbox. */
 /* Respec (passive tree) is a toggle too: pressed while Respec mode is on. It sits in the host bar beside Reset Tree. */
@@ -7870,9 +8001,52 @@ button:disabled:not(.town-bar-upgrade, .service-link) { cursor: var(--cur-refuse
 }
 .mastery-option:hover:not(:disabled) { border-color: rgba(214, 178, 106, 0.7); }
 .mastery-option.chosen {
+  position: relative;
   border-color: #9a6fd0;
   background: rgba(70, 44, 98, 0.45);
 }
+/* The chosen effect wears a tracer like the tree's Mastery crest (animateMasteries, js/web-pixi.js): a soft white streak,
+   brightest at its head, laps the border clockwise every 5s (MASTERY_PICKER_LAP_S, js/windows.js). Twelve stacked
+   faint dashes of growing length make its smooth fading tail. */
+@property --mastery-head { syntax: "<number>"; inherits: true; initial-value: 0 }
+@keyframes mastery-trace { to { --mastery-head: 100 } }
+.mastery-trace {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(230, 205, 255, 0.9));
+  animation: mastery-trace 5s linear infinite;
+}
+.mastery-trace rect {
+  x: 0.5px;
+  y: 0.5px;
+  width: calc(100% - 1px);
+  height: calc(100% - 1px);
+  rx: 4px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  opacity: 0.17;
+  stroke-dasharray: var(--len) calc(100 - var(--len));
+  stroke-dashoffset: calc(var(--len) - var(--mastery-head));
+}
+.mastery-trace rect:nth-child(1) { --len: 3.8 }
+.mastery-trace rect:nth-child(2) { --len: 5.7 }
+.mastery-trace rect:nth-child(3) { --len: 7.5 }
+.mastery-trace rect:nth-child(4) { --len: 9.3 }
+.mastery-trace rect:nth-child(5) { --len: 11.2 }
+.mastery-trace rect:nth-child(6) { --len: 13 }
+.mastery-trace rect:nth-child(7) { --len: 14.8 }
+.mastery-trace rect:nth-child(8) { --len: 16.7 }
+.mastery-trace rect:nth-child(9) { --len: 18.5 }
+.mastery-trace rect:nth-child(10) { --len: 20.3 }
+.mastery-trace rect:nth-child(11) { --len: 22.2 }
+.mastery-trace rect:nth-child(12) { --len: 24 }
+@media (prefers-reduced-motion: reduce) { .mastery-trace { display: none } }
 .mastery-option:disabled { opacity: 0.45; cursor: default; }
 .mastery-option .tip-impact { margin: 0; }
 .web-tip li.mastery-chosen { color: #c9a8f0; }
@@ -7929,6 +8103,11 @@ button:disabled:not(.town-bar-upgrade, .service-link) { cursor: var(--cur-refuse
 body.mote-held, body.mote-held * { cursor: var(--cur-mote) !important }
 body.mote-held #itemTooltip, body.mote-held #itemCompare { pointer-events: none }
 body.mote-held .item-tile:hover { box-shadow: inset 0 0 0 1px #c9a06e }
+/* Held Mote targets (markMoteTargets): a light glow on items it can go on, the rest greyed. */
+.item-tile { transition: box-shadow .18s, opacity .18s, filter .18s }
+:is(.item-tile, #paperdoll .item-tile).mote-ok { box-shadow: inset 0 0 0 1px rgba(232, 204, 140, .55), 0 0 7px rgba(232, 204, 140, .32) }
+:is(.item-tile, #paperdoll .item-tile).mote-ok:hover { box-shadow: inset 0 0 0 1px #e8cc8c, 0 0 10px rgba(232, 204, 140, .5) }
+:is(.item-tile, #paperdoll .item-tile).mote-no { filter: grayscale(.75) brightness(.8); opacity: .5 }
 
 /* ---------- Mote rails: icons (2026-11-21) ---------- */
 /* The Map Device's and the Crafting Bench's Mote sockets show each Mote's icon, count in the corner, in one 42px column.
@@ -7969,7 +8148,7 @@ body.mote-held .item-tile:hover { box-shadow: inset 0 0 0 1px #c9a06e }
 .gl-tab:hover { color: #ffe7b0; border-color: #e2ad47 }
 .gl-tab svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2 }
 #bgStage > .gl-show { left: -1px; top: 10px }
-#combatView.gl-open #bgStage > .gl-show, #combatView.gl-popped #bgStage > .gl-show { display: none }
+#combatView.gl-open #bgStage > .gl-show { display: none }
 .combat-layout > .gl-hide { display: none; left: clamp(270px, calc(20 * var(--vw, 1vw)), 360px); top: 30px }
 #combatView.globes.gl-open:not(.gl-popped) .combat-layout > .gl-hide { display: grid }
 #combatView.globes #bgBuffs { left: 34px }
@@ -8021,14 +8200,11 @@ body.mote-held .item-tile:hover { box-shadow: inset 0 0 0 1px #c9a06e }
 #combatView.globes #bgStage { border-color: transparent; background-clip: padding-box; overflow: hidden }
 .gl-hud, .gl-mini, .gl-menu { user-select: none }
 #combatView.bg-max .gl-show { display: none }
-/* The Battleground menu in the bottom-right under the Mana globe, opening upward; Restore (while maximized) takes the
-   free top-right corner */
-#combatView.globes .bg-controls { position: static }
-#combatView.globes .bg-controls > * { position: absolute; z-index: 5 }
+/* The Battleground menu in the top-right corner, opening downward (Show FPS draws beside it); Restore (while
+   maximized) sits to its left */
+#combatView.globes .bg-controls { z-index: 5 }
 #combatView.globes .bg-controls button { padding: 2px 8px }
-#combatView.globes .bg-controls .bg-more-button { right: 4px; bottom: 4px }
-#combatView.globes .bg-more { top: auto; right: 4px; bottom: 38px }
-#combatView.globes .bg-controls > :is(#bgMaxButton, #bgMinButton) { top: 8px; right: 8px }
+#combatView.globes .bg-controls .bg-more-button { padding: 3px 10px; font-size: 0.96rem }
 #combatView.bg-max.globes .battle-column:has(#mapBanner:not([hidden])) .bg-canvas { height: calc(calc(100 * var(--vh, 1vh)) - var(--battle-top, 0px) - 46px - 42px) }
 
 /* ---------- Killing Blow Summary (2026-11-22, js/death-recap.js) ---------- */
@@ -8189,3 +8365,738 @@ body.mote-held .item-tile:hover { box-shadow: inset 0 0 0 1px #c9a06e }
 .qs-aura .aura-gem { width: 34px; height: 34px; flex: none }
 .qs-aura b { display: block; color: color-mix(in srgb, var(--aura-c) 75%, #f1e7d6); font-size: 1.05rem; font-weight: 400; line-height: 1.2 }
 .qs-aura em { display: block; color: var(--muted); font-family: var(--s-head); font-size: 0.86rem; font-style: normal; line-height: 1.1 }
+
+/* Item cards: the compare card's frame and header (2026-11-24). A muted rarity rim, the tooltip gradient, and a
+   rarity-tinted header (--rar) that fades down to a rim-coloured rule. Twisted and Reflected keep their own rims. */
+.item-card > .item { --rar: #ddd5d0; --rim: #5a554e; border-color: var(--rim); border-radius: 0; background: linear-gradient(150deg, #1d1a20, #0c0b0e) }
+.item-card > .item.magic { --rar: #75a9ff; --rim: #44598a }
+.item-card > .item.rare { --rar: #f0cc65; --rim: #6b5a3a }
+.item-card > .item.unique { --rar: #ffb15e; --rim: #8a531c }
+.item-card > .item.unique.legendary { --rar: #d3a8ff; --rim: #5d3f85; background: linear-gradient(150deg, #22152f, #0e0d12) }
+.item-card > .item.unique:not(.corrupted, .mirrored) { border-color: var(--rim) !important }
+.item-card > .item > :is(.item-name, .item-base, .item-rarity, .item-slot) { background: color-mix(in srgb, var(--rar) 10%, transparent) }
+.item-card > .item > .item-name { background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 16%, transparent), color-mix(in srgb, var(--rar) 10%, transparent)); font-size: 1.18rem; line-height: 1.15 }
+.item-card > .item > .item-slot { background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 10%, transparent), color-mix(in srgb, var(--rar) 8%, transparent)); border-bottom-color: var(--rim) }
+
+/* Softer item frames (2026-11-24, his ask: the hard lines hurt). Every item frame keeps its rarity colour but at
+   reduced strength, so the edge reads as a tint rather than a drawn line. */
+.item-card > .item { border-color: color-mix(in srgb, var(--rim) 60%, transparent) }
+.item-card > .item.unique:not(.corrupted, .mirrored) { border-color: color-mix(in srgb, var(--rim) 60%, transparent) !important }
+.item-card > .item.corrupted { border-color: color-mix(in srgb, var(--twisted) 50%, transparent) !important }
+.item-card > .item.mirrored { border-color: rgba(143, 227, 255, 0.45) !important }
+.item-card > .item > .item-slot { border-bottom-color: color-mix(in srgb, var(--rim) 55%, transparent) }
+.cmp-card { border-color: color-mix(in srgb, var(--rim) 60%, transparent) }
+.cmp-card header { border-bottom-color: color-mix(in srgb, var(--rim) 55%, transparent) }
+.item-tile { border-color: rgba(94, 91, 89, 0.45) }
+.item-tile.magic { border-color: rgba(79, 131, 229, 0.42) }
+.item-tile.rare { border-color: rgba(224, 186, 68, 0.38) }
+.item-tile.unique { border-color: rgba(239, 145, 46, 0.42) }
+.item-tile.unique.legendary { border-color: rgba(182, 124, 255, 0.45) }
+.item-tile.corrupted { border-color: rgba(181, 131, 230, 0.45) }
+.item-tile.mirrored { border-color: rgba(143, 227, 255, 0.4) }
+.item-tile.boss-key { border-color: rgba(224, 74, 74, 0.45) }
+#paperdoll .item-tile.magic { border-color: rgba(79, 131, 229, 0.38) }
+#paperdoll .item-tile.rare { border-color: rgba(224, 186, 68, 0.36) }
+#paperdoll .item-tile.unique { border-color: rgba(239, 145, 46, 0.4) }
+#paperdoll .item-tile.corrupted { border-color: rgba(181, 131, 230, 0.42) }
+#paperdoll .item-tile.normal { border-color: rgba(150, 140, 130, 0.22) }
+.bag-grid .item-tile { border-top-width: 2px !important; border-top-color: rgba(107, 99, 91, 0.35) !important }
+.bag-grid .item-tile.magic { border-top-color: rgba(79, 131, 229, 0.32) !important }
+.bag-grid .item-tile.rare { border-top-color: rgba(224, 186, 68, 0.3) !important }
+.bag-grid .item-tile.unique { border-top-color: rgba(239, 145, 46, 0.32) !important }
+.bag-grid .item-tile.unique.legendary { border-top-color: rgba(182, 124, 255, 0.32) !important }
+.bag-grid .item-tile.corrupted { border-top-color: rgba(181, 131, 230, 0.36) !important }
+.bag-grid .item-tile.boss-key { border-top-color: rgba(224, 74, 74, 0.36) !important }
+
+/* ---------- Crafting Bench redesign (2026-11-25): Prep + Worktable ---------- */
+/* Other system messages stay hidden while the Bench is open: its results show under the item card. */
+body:has(#benchModal:not([hidden])) #systemToastStack .toast:not(.critical) { display: none }
+/* The window keeps its top edge put, so Enchant and the rolls never move under the cursor as the card grows. */
+#benchModal { place-items: start center; padding-top: max(18px, calc(13 * var(--vh, 1vh))) }
+#benchModal .bench-card {
+  --rule: rgba(201, 160, 110, 0.24); --ink: #d8cfc2; --dim: #968c80; --chase: #ffcf6e;
+  position: relative; width: min(1400px, 96vw); max-height: calc(100 * var(--vh, 1vh) - max(18px, calc(13 * var(--vh, 1vh))) - 18px); padding: 0; display: flex; flex-direction: column; overflow: visible;
+  border: 1px solid #3a332b; box-shadow: 0 0 0 1px #000, 0 24px 60px rgba(0, 0, 0, .8); font-family: Georgia, serif; color: var(--ink);
+}
+#benchModal .bw-head { display: grid; grid-template-columns: auto auto 1fr auto; align-items: end; gap: 22px; margin: 0; padding: 12px 18px 0; border-bottom: 1px solid var(--rule) }
+#benchModal .bw-head h2 { margin: 0 0 8px; font: 1.7rem/1 var(--s-head); color: #e3c88f; letter-spacing: .02em }
+#benchModal .bw-head .bench-tabs { margin: 0; border: 0; gap: 2px }
+#benchModal .bw-head .bench-tabs button { padding: 6px 16px 7px }
+#benchModal .bw-head #closeBenchButton { grid-column: -2 / -1; justify-self: end; align-self: center; margin-bottom: 6px }
+.bw-search { justify-self: end; align-self: center; display: flex; align-items: center; gap: 8px; width: 340px; height: 32px; padding: 0 10px; margin-bottom: 6px;
+  border: 1px solid #3c352d; background: #0d0c0b; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .8); color: var(--dim); transition: border-color .15s, box-shadow .15s }
+.bw-search.has { border-color: #8a6d3e; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .8), 0 0 10px rgba(227, 176, 98, .18); color: #e3c88f }
+.bw-search svg { width: 15px; height: 15px; flex: none }
+.bw-search input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none; color: #efe4cf; font: .95rem Georgia, serif; outline: none; padding: 0 }
+.bw-search input::placeholder { color: #6f665c; font-style: italic }
+#benchModal .bench-work { display: block; padding: 12px 16px 14px; overflow-y: auto; min-height: 0 }
+
+/* Padlock: every roll is held for a moment after the search finds a match on a changed line */
+.bw-lock { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; padding: 2px; border-radius: 50%; background: #1b1714; border: 1px solid #a07c45; color: #e9c27c; line-height: 0; z-index: 2; pointer-events: none }
+.bw-lock svg { width: 100%; height: 100% }
+#benchModal :is(.bench-btn, .bw-tag, .bw-mote).locked { position: relative; filter: saturate(.5) brightness(.75); cursor: var(--cur-refuse) }
+
+/* Prep: the grid paperdoll with real tiles, the Inventory 4 wide */
+.bw-prep { display: grid; grid-template-columns: 1fr 420px; gap: 18px; align-items: start }
+.bw-prep .paperdoll { width: 100%; max-width: none; margin: 0; padding: 12px; grid-template-rows: 128px 128px 128px 86px; border: 1px solid var(--rule); background: #100e0c }
+.bw-inv h3 { margin: 0 0 6px; font: 1.05rem var(--s-head); color: #cdb487; font-weight: 400 }
+.bw-inv .tiny { color: var(--dim); font-family: Georgia, serif }
+.bw-inv .bag-grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 104px; gap: 4px; max-height: none }
+.bw-inv .bag-cell { border: 1px solid #221e1a; background: #0d0c0b }
+.bw-prep .bench-tile { position: relative; overflow: visible; transition: filter .15s }
+.bw-prep .bench-tile > .item-tile { overflow: hidden }
+.bw-prep .bench-tile.bw-lit .item-tile { border-color: #f0cc65 !important; box-shadow: 0 0 0 1px #f0cc65, 0 0 14px rgba(240, 204, 101, .5) }
+.bw-prep .bench-tile.bw-grey { filter: grayscale(1) brightness(.45) }
+.bw-prep .bench-tile:not(.blocked):hover .item-tile { box-shadow: 0 0 12px rgba(227, 176, 98, .35) }
+.bw-put { display: none; position: absolute; left: 50%; top: -13px; translate: -50% 0; z-index: 4; padding: 3px 10px 4px; white-space: nowrap; pointer-events: none;
+  border: 1px solid #6b5a3a; background: #16130f; box-shadow: 0 4px 12px rgba(0, 0, 0, .7); color: #f0d9a8; font: .82rem var(--s-head) }
+.bw-prep .bench-tile:hover .bw-put { display: block }
+
+/* Worktable: the Mote row */
+.bw-top { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--rule) }
+.bw-back { border: 0; background: none; box-shadow: none; color: #9a8f82; font: .98rem var(--s-head); padding: 4px 6px; transition: color .12s, text-shadow .12s }
+.bw-back:hover { color: #f0d9a8; text-shadow: 0 0 8px rgba(227, 176, 98, .4) }
+.bw-where { color: #cdb487; font: 1.05rem var(--s-head); padding-right: 6px; border-right: 1px solid var(--rule); margin-right: 2px; padding-right: 14px }
+.bw-motes { display: flex; flex-wrap: wrap; gap: 6px }
+.bw-mote { position: relative; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px 0 4px; border: 1px solid #2e2924; background: #0f0e0c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03); color: var(--ink); font: .92rem Georgia, serif; transition: border-color .12s, box-shadow .12s, opacity .12s }
+.bw-mote:hover:not(:disabled) { border-color: #8a6d3e; box-shadow: 0 0 10px rgba(227, 176, 98, .3) }
+.bw-mote .bw-mote-icon { width: 32px; height: 32px }
+.bw-mote b { font-weight: 400 }
+.bw-mote.off, .bw-mote:disabled { opacity: .32; filter: grayscale(.85) }
+.bw-mote.confirming { border-color: var(--red); color: #ffb3b3 }
+
+/* Worktable: the card centred, the actions to its right */
+.bw-stage { display: grid; grid-template-columns: 1fr 520px 1fr; align-items: stretch; margin-bottom: 14px }
+.bw-stage > .bw-card { grid-column: 2; grid-row: 1; align-self: start }
+.bw-stage > .bw-left { grid-column: 1; grid-row: 1; justify-self: end; align-self: center; width: 260px; margin-right: 48px }
+.bw-stage > .bw-right { grid-column: 3; grid-row: 1; width: 260px; margin-left: 48px; align-self: end }
+.bw-card { --rar: #ddd5d0; --rim: #5a554e; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--rim) 60%, transparent);
+  background: linear-gradient(150deg, #1d1a20, #0c0b0e); box-shadow: 0 10px 26px rgba(0, 0, 0, .6); text-align: center; transition: filter .2s }
+.bw-card.magic { --rar: #75a9ff; --rim: #44598a } .bw-card.rare { --rar: #f0cc65; --rim: #6b5a3a } .bw-card.unique { --rar: #ffb15e; --rim: #8a531c }
+.bw-card > header { display: grid; gap: 2px; padding: 11px 14px 9px; border-bottom: 1px solid color-mix(in srgb, var(--rim) 55%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 16%, transparent), color-mix(in srgb, var(--rar) 8%, transparent)) }
+.bw-card > header strong { color: var(--rar); font: 400 1.32rem/1.15 var(--s-head) }
+.bw-card > header span { color: var(--dim); font-size: .84rem }
+.bw-card > header em { color: #b9ab95; font-style: normal }
+.bw-body { padding: 10px 14px 12px; display: grid; gap: 8px }
+.bw-base { color: var(--ink); font-size: .92rem; line-height: 1.45; padding-bottom: 8px; border-bottom: 1px solid; border-image: linear-gradient(90deg, transparent, var(--rim), transparent) 1 }
+.bw-mods { display: grid; gap: 2px }
+.bw-mod { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; min-height: 30px; padding: 3px 8px; text-align: left; font-size: .95rem;
+  border: 1px solid transparent; transition: opacity .15s, background .3s }
+.bw-mod.ench { color: #a9c7ff; font-size: .9rem; grid-template-columns: 1fr; text-align: center }
+.bw-mod.act { grid-template-columns: 1fr auto auto }
+.bw-mod .mod-side { color: #6f665c }
+.bw-affix { color: #786e62; font: italic .78rem Georgia, serif; white-space: nowrap }
+.bw-mod.fractured { color: #e9d6a8 }
+.bw-mod.open { color: #5a524a; font-style: italic; border: 1px dashed #2b2620; grid-template-columns: 1fr; text-align: center }
+.bw-mod.chase { color: var(--chase); text-shadow: 0 0 8px rgba(255, 190, 80, .45) }
+.bw-mod.dim { opacity: .3 }
+.bw-mod.hit { background: linear-gradient(90deg, rgba(240, 204, 101, .13), rgba(240, 204, 101, .04)); border-color: rgba(240, 204, 101, .55); box-shadow: 0 0 12px rgba(240, 204, 101, .18) }
+/* The line the last action changed: boxed, then the box fades */
+.bw-card :is(.bw-mod, .atan-line).changed { animation: bw-changed 3.5s ease-in forwards }
+@keyframes bw-changed {
+  0%, 55% { border-color: color-mix(in srgb, var(--rar) 85%, #fff); box-shadow: inset 0 0 10px color-mix(in srgb, var(--rar) 18%, transparent), 0 0 10px color-mix(in srgb, var(--rar) 30%, transparent) }
+  100% { border-color: transparent; box-shadow: none }
+}
+.bw-card .atan-line { border: 1px solid transparent }
+.bw-mod .bench-btn { position: relative; display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; font-size: .74rem }
+.bw-card.grey { filter: grayscale(1) brightness(.55) }
+.bw-card.lit { border-color: rgba(240, 204, 101, .75); box-shadow: 0 0 0 1px rgba(240, 204, 101, .35), 0 0 22px rgba(240, 204, 101, .22), 0 10px 26px rgba(0, 0, 0, .6) }
+.bw-card.atan-focused .bw-mod, .bw-card.atan-focused .bw-base { opacity: .3 }
+.bw-result { padding: 7px 12px 8px; border-top: 1px solid color-mix(in srgb, var(--rim) 45%, transparent); background: rgba(0, 0, 0, .25); color: #b9ab95; font-size: .84rem }
+.bw-actions { display: grid; gap: 30px; align-content: start }
+.bw-ench-box { display: grid; gap: 7px; padding: 10px; border: 1px solid #5a4c3a; background: rgba(201, 160, 110, .04) }
+.bw-ench-box .bench-btn { position: relative; width: 100% }
+.bw-ench-now { color: #a9c7ff; font-size: .82rem; line-height: 1.25; text-align: center }
+.bw-ench-now.none { color: #5f574e; font-style: italic }
+.bw-small-stack { display: grid; gap: 9px; justify-items: center }
+.bw-act { display: grid; justify-items: center; gap: 2px }
+.bw-act .bw-small { position: relative; width: 172px; padding: 5px 8px; font-size: 1.06rem; line-height: 1.15 }
+.bw-act > small { color: var(--dim); font-size: .74rem }
+.bw-small.active { border-color: #b8914f; box-shadow: var(--plate-glow); color: #ffe7b0 }
+
+/* Worktable: the craft categories */
+.bw-crafts { display: grid; gap: 8px; align-content: start; --tw: 128px }
+.bw-cats { margin: 0; gap: 2px; border-bottom: 1px solid var(--rule) }
+.bw-cats button { flex: 1; padding: 7px 10px }
+.bw-cat-body { display: grid; gap: 8px; padding-top: 2px }
+.bw-tier-head { display: grid; grid-template-columns: 1fr repeat(3, var(--tw)); gap: 5px; padding: 0 12px 0 6px; color: #8d7f6a; font: .82rem var(--s-head) }
+.bw-tier-head b { font-weight: 400; text-align: center }
+#benchModal .bw-list { display: grid; grid-template-columns: 1fr; gap: 3px; max-height: 300px; overflow: auto; scrollbar-width: thin; scrollbar-color: #5a4b36 transparent }
+.bw-row { display: grid; grid-template-columns: 1fr repeat(3, var(--tw)); gap: 5px; align-items: center; padding: 4px 6px; border-bottom: 1px solid rgba(201, 160, 110, .08); font-size: .9rem; text-align: left }
+.bw-row.one { grid-template-columns: 1fr auto }
+.bw-row.sub { padding-left: 22px }
+.bw-row:hover { background: rgba(201, 160, 110, .05) }
+.bw-row-name { display: block; line-height: 1.25 }
+.bw-row .bench-mod-tags { display: block; color: #6f665c; font-size: .7rem }
+.bw-tier-btn { position: relative; padding: 3px 4px; min-width: 0; width: var(--tw) }
+.bw-tier-btn .bench-btn-label { font-size: .86rem; color: #efe4cf }
+.bw-tier-btn small { white-space: nowrap }
+.bw-empty { color: #5f574e; font-style: italic; text-align: center; padding: 30px 0; margin: 0 }
+.bw-empty.small { padding: 4px 0 }
+.bw-cost-line { color: var(--dim); font-size: .84rem }
+/* Tag pools as a ledger: three columns of text rows, the pool size on the right */
+.bw-ledger { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 26px; border-top: 1px solid var(--rule) }
+.bw-tag { --t: #c9b48a; position: relative; display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; padding: 7px 6px; border: 0; border-bottom: 1px solid rgba(201, 160, 110, .1);
+  background: none; box-shadow: none; text-align: left; color: #d8cfc2; font: .98rem Georgia, serif; transition: background .12s, color .12s }
+.bw-tag small { color: #7a7064; font-size: .78rem }
+.bw-tag:hover:not(:disabled) { background: linear-gradient(90deg, rgba(201, 160, 110, .1), transparent); color: #f0d9a8 }
+.bw-tag:disabled { opacity: .3 }
+.bw-tag .bw-lock { top: 2px; left: -4px; right: auto }
+.bw-glyph { width: 16px; height: 16px; flex: none; color: var(--t) }
+.bw-tag.tag-life { --t: #e07a6a } .bw-tag.tag-physical { --t: #c9b48a } .bw-tag.tag-fire { --t: #f08a4b } .bw-tag.tag-cold { --t: #7fb4f0 } .bw-tag.tag-lightning { --t: #f2dc6b } .bw-tag.tag-chaos { --t: #c07ad8 }
+.bw-tag.tag-speed { --t: #9fd39a } .bw-tag.tag-attack { --t: #e0a96a } .bw-tag.tag-caster { --t: #a49af0 } .bw-tag.tag-critical { --t: #f0cc65 } .bw-tag.tag-defence { --t: #b9ab95 } .bw-tag.tag-resistance { --t: #8fc7c0 } .bw-tag.tag-attribute { --t: #d8b98a }
+
+/* Unique Infusion: four cards in a row */
+.bw-sub { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font: 1.05rem var(--s-head); color: #cdb487; font-weight: 400 }
+.bw-inf-row { display: grid; grid-template-columns: 1fr 1fr 2fr 1fr; gap: 8px; align-items: stretch }
+.bw-inf { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #3a2a18; background: linear-gradient(180deg, rgba(255, 177, 94, .07), rgba(0, 0, 0, 0) 40%), #0f0d0b; text-align: center }
+.bw-inf > b { color: #ffb15e; font: 400 1.05rem var(--s-head) }
+.bw-inf > p { margin: 0; color: var(--dim); font-size: .8rem; line-height: 1.3 }
+.bw-inf > .bench-btn { margin-top: auto; width: 100%; position: relative }
+.bw-inf .bw-ledger { grid-template-columns: 1fr 1fr; column-gap: 14px; text-align: left }
+.bw-inf .bw-tag { padding: 4px 4px; font-size: .86rem }
+.bw-inf-list { display: grid; gap: 4px; margin-top: auto }
+.bw-inf-list .bench-btn { position: relative }
+
+/* Atan's Slot: a panel in place of the crafts */
+.bw-atan-head { display: grid; grid-template-columns: auto 1fr 1fr; gap: 16px; align-items: end }
+.bw-atan .bw-sub { color: #b7a3e6 }
+.bw-atan-eye { width: 30px; height: 30px }
+.bw-atan-roll { display: flex; align-items: center; gap: 14px }
+.bw-atan-roll .bench-btn { position: relative }
+.bw-atan-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 8px; border-top: 1px solid var(--rule) }
+.bw-atan-foot .bench-btn { position: relative }
+.bw-atan-foot .bw-back { margin-left: auto }
+.bw-card .atan-line.atan-pick { cursor: var(--cur-point) }
+
+/* A new chase mod: a plaque across the window's header, never over the item */
+.bw-banner { position: absolute; z-index: 6; left: 50%; top: 4px; display: grid; gap: 1px; padding: 6px 28px 7px; text-align: center; pointer-events: none; white-space: nowrap; transform: translateX(-50%);
+  --grand-c: #ffcf6e; --grand-g: 255, 190, 80; border: 2px solid var(--grand-c); background: linear-gradient(rgba(16, 14, 12, .7), rgba(16, 14, 12, .7)), #1f1c19 var(--stone-speck);
+  box-shadow: 0 0 0 3px #12100e, 0 0 0 4px #5e4d34, inset 0 1px 0 #5a5148, 0 0 24px rgba(var(--grand-g), .35), 0 10px 30px rgba(0, 0, 0, .7);
+  animation: grand-banner-in .6s ease-out both, grand-banner-pulse 1.5s ease-in-out .6s 2, grand-banner-out 1.4s ease-in 3.2s forwards }
+.bw-banner span { color: #b49a6a; font: .9rem var(--s-head); letter-spacing: .06em }
+.bw-banner b { color: #ffe3a1; font: 400 1.35rem/1.1 var(--s-head); text-shadow: 0 0 14px rgba(255, 190, 80, .6), 0 2px 0 #000 }
+.bw-banner small { color: #ffcf6e; font-size: .82rem }
+
+/* Interweaver: three columns, the item cards in the Bench's frame, search lines lit or dimmed */
+#benchModal .weave-layout { gap: 16px }
+#benchModal .weave-panel .bench-item { --rar: #f0cc65; --rim: #6b5a3a; border: 1px solid color-mix(in srgb, var(--rim) 60%, transparent); border-radius: 0; background: linear-gradient(150deg, #1d1a20, #0c0b0e); padding: 0 }
+#benchModal .weave-panel .bench-item.magic { --rar: #75a9ff; --rim: #44598a }
+#benchModal .weave-panel .bench-item > .item-name { display: block; padding: 10px 12px 2px; background: color-mix(in srgb, var(--rar) 14%, transparent); font: 400 1.2rem var(--s-head) }
+#benchModal .weave-panel .bench-item > :is(.item-rarity, .item-slot) { display: block; padding: 0 12px 4px; background: color-mix(in srgb, var(--rar) 9%, transparent) }
+#benchModal .weave-panel .bench-item > .item-slot { border-bottom: 1px solid color-mix(in srgb, var(--rim) 55%, transparent); padding-bottom: 8px }
+#benchModal .weave-panel .bench-item .mods { padding: 8px 10px }
+#benchModal .weave-panel > .tiny, #benchModal .interweave-flavor { display: none }
+#benchModal .weave-chance { font: 400 3rem/1 var(--s-head); color: #f0cc65 }
+#benchModal .weave-mod.dim { opacity: .3 }
+#benchModal .weave-mod.hit { background: linear-gradient(90deg, rgba(240, 204, 101, .13), rgba(240, 204, 101, .04)); outline: 1px solid rgba(240, 204, 101, .55) }
+#benchModal .weave-result .bw-card { margin-top: 6px }
+
+/* Craft lists: pick a mod's tier, then Apply (its cost beside it), centred under the category tabs */
+.bw-apply { display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 34px }
+.bw-apply-btn[hidden] { display: none }
+.bw-apply-cost { position: relative; display: inline-flex; align-items: center; gap: 10px; min-width: 150px; color: var(--dim); font-size: .95rem }
+.bw-apply-cost em { font-style: italic; font-size: .85rem }
+.bw-apply-confirm { color: #f0cc65 }
+.bw-apply-why { color: #b06a5a }
+.bw-tier-btn .bench-btn-label { font-size: .95rem }
+#benchModal :is(.bw-tier-btn, .bw-pick).active { border-color: #e3b062; box-shadow: var(--plate-glow), 0 0 0 1px #e3b062; color: #ffe7b0 }
+#benchModal :is(.bw-tier-btn, .bw-pick).active .bench-btn-label { color: #ffe7b0 }
+.bw-tag.active { background: linear-gradient(90deg, rgba(227, 176, 98, .18), transparent); color: #ffe7b0; box-shadow: inset 2px 0 0 #e3b062 }
+/* The Worktable shows every mod's Alt view (tier, range, tags) without holding Alt */
+body:not(.alt-held) #benchModal :is(.bw-mods, .bw-mod.ench, .weave-panel .mods) .alt-show { display: inline }
+
+/* Hover grace (2026-11-25, his ask): the item card and the comparison each carry an invisible 5px rim that still
+   counts as "on the card", so reading mods near an edge never drops the card or swaps it for a tile beneath.
+   Padding grows the hit box; the matching negative margin keeps the card drawn exactly where it was placed.
+   Keep it equal to HOVER_RIM (js/ui.js), which showCompare takes off when it places the comparison. */
+#itemTooltip, #itemCompare { padding: 5px; margin: -5px; background: none; }
+
+/* Craft lists: a heading over each general group (Life, Defences, Resistances, Damage...) */
+#benchModal .bw-group { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: #1f1c19; box-shadow: none; color: #cdb487; font: .95rem var(--s-head); letter-spacing: .04em; text-align: left }
+#benchModal .bw-group:hover { color: #f0d9a8; background: #262119 }
+#benchModal .bw-group i { font-style: normal; color: #8d7f6a }
+#benchModal .bw-group small { color: #7a7064; font: .78rem Georgia, serif }
+#benchModal .bw-list:has(.bw-group) { max-height: 320px }
+
+
+/* ===== UI polish (2026-11-26) ===== */
+/* One hotkey label everywhere, as on the Hero Bar: "(I)" in muted Georgia after the button's name. */
+button kbd { margin-left: .3em; color: #a39684; font: inherit; font-family: var(--s-body); font-size: .84em; letter-spacing: 0 }
+
+/* ---------- Labyrinth: Maps and Tomes search tabs (2026-11-26) ---------- */
+/* Docked over the foot of each list; the list scrolls clear of it. */
+.lab-maps { position: relative }
+.expedition-tile.lab-shown .lab-maps > .map-mini-list { padding-bottom: 46px !important }
+.lab-search { position: absolute; left: 10px; right: 10px; bottom: 37px; z-index: 3; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
+  background: rgba(11, 10, 10, .8); border: 1px solid #2c2722; border-bottom: 0; border-radius: 5px 5px 0 0;
+  box-shadow: 0 -6px 14px rgba(0, 0, 0, .45); color: var(--dim); transition: border-color .15s, box-shadow .15s }
+.lab-search.has { border-color: #5e4a2f; color: #c9b183; box-shadow: 0 -6px 14px rgba(0, 0, 0, .45), 0 -1px 8px rgba(227, 176, 98, .08) }
+.lab-search:focus-within { border-color: #6f5838 }
+.lab-search svg { width: 14px; height: 14px; flex: none }
+.lab-search input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none; color: #efe4cf; font: .9rem Georgia, serif; outline: none; padding: 0 }
+.lab-search input::placeholder { color: #6f665c; font-style: italic }
+.lab-search input::-webkit-search-cancel-button { display: none }
+/* The mod lines a map search hit, under the map's name. */
+.map-chip:has(.map-chip-hit) .map-chip-name { white-space: normal }
+.map-chip-hit { display: block; margin-top: 2px; font-style: normal; font-size: .72rem; color: #a9a092; white-space: normal; overflow-wrap: anywhere }
+.map-chip-hit mark { background: none; color: #e9c46a; text-decoration: underline; text-decoration-color: rgba(233, 196, 106, .45); text-underline-offset: 2px }
+/* First-drop popups: one fact per line. */
+#firstDropText { white-space: pre-line }
+/* Windows fade out as they close (they already fade in): the [hidden] switch waits for the fade. */
+.modal { transition: opacity .12s ease-in, display .12s allow-discrete }
+.modal[hidden] { opacity: 0; pointer-events: none }
+.modal-card { transition: transform .12s ease-in }
+.modal[hidden] .modal-card { transform: translateY(4px) scale(.99) }
+/* The Hero Bar gold pulse (pulseHeroGold) scales from the figure's centre. */
+.hb-title .hero-gold { transform-origin: center }
+@media (prefers-reduced-motion: reduce) { .modal, .modal-card { transition: none } }
+/* Esc pause (setCombatPaused): the Battleground dims under one word, the hint beneath it. */
+.bg-stage.paused::before, .bg-stage.paused::after { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; pointer-events: none; text-align: center }
+.bg-stage.paused::before { content: "Press Esc to resume"; padding-top: 4.4rem; background: rgba(10, 8, 7, 0.62); color: #a39684; font: .95rem var(--s-body) }
+.bg-stage.paused::after { content: "Paused"; color: #e8c98a; font: 2.2rem var(--s-head); letter-spacing: .06em; text-shadow: 0 2px 6px #000 }
+/* Return to Town and the stage menu stay bright and clickable above the pause veil. */
+.bg-stage.paused > .gl-top, .bg-stage.paused > .bg-controls { z-index: 7 }
+/* The confirm popup (confirmPopup in core.js): a header band over a line or two, Cancel and the action. Above every window. */
+.modal.confirm-popup { z-index: 70 }
+.confirm-card { width: min(440px, calc(100% - 32px)); border: 1px solid #6b5333; background: #13110f; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75); animation: window-pop .18s ease-out; transition: transform .12s ease-in }
+.modal[hidden] .confirm-card { transform: translateY(4px) scale(.99) }
+.confirm-head { padding: 9px 14px; border-bottom: 1px solid rgba(201, 148, 66, 0.55); background: #1f1c19; color: #f1d18a; font: 1.3rem var(--s-head); text-align: center }
+.confirm-head::before, .confirm-head::after { content: ""; display: inline-block; width: 42px; height: 1px; margin: 0 12px; vertical-align: middle; background: rgba(201, 148, 66, 0.6) }
+.confirm-body { padding: 14px 20px 16px; text-align: center }
+.confirm-body p { margin: 0; color: #d6ccc0; font: .98rem/1.5 Georgia, serif; white-space: pre-line }
+.confirm-input { display: block; width: 100%; box-sizing: border-box; margin: 12px 0 0; padding: 7px 10px; border: 1px solid #5a4a3a; border-radius: 3px; background: #0d0c0a; color: #f1d18a; font: 1.05rem Georgia, serif; letter-spacing: .12em; text-align: center }
+.confirm-input:focus { outline: none; border-color: #c99442 }
+.confirm-row { display: flex; justify-content: center; gap: 10px; margin-top: 14px }
+.confirm-row button { min-width: 96px }
+@media (prefers-reduced-motion: reduce) { .confirm-card { animation: none; transition: none } }
+/* Currency Hoard rows: Mote icon, short name, count. */
+.cur-item { align-items: center }
+.cur-item .cur-name { display: inline-flex; align-items: center; gap: 6px }
+.cur-group .cur-ico { width: 20px; height: 20px; object-fit: contain; flex: none; filter: drop-shadow(0 1px 2px #000) }
+/* First-time hints (hints.js): a callout under the button, which glows until the hint is done or dismissed. */
+.hint-callout { position: fixed; z-index: 60; width: 300px; padding: 10px 30px 10px 12px; border: 1px solid #c99442; border-radius: 4px; background: #1a1614; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7); color: #d6ccc0; font: .92rem/1.4 Georgia, serif; animation: window-pop .18s ease-out }
+.hint-callout.in-modal { z-index: 75 }
+.hint-callout::before { content: ""; position: absolute; top: -7px; left: var(--arrow, 40px); width: 12px; height: 12px; background: #1a1614; border-left: 1px solid #c99442; border-top: 1px solid #c99442; transform: rotate(45deg) }
+.hint-callout b { display: block; margin-bottom: 2px; color: #f1d18a; font: 400 1.02rem var(--s-head) }
+.hint-callout .hint-x, .hint-callout .hint-x:hover:not(:disabled) { position: absolute; top: 5px; right: 6px; padding: 0 4px; border: 0; background: none; box-shadow: none; color: #a39684; font: 1rem Georgia, serif }
+.hint-callout .hint-x:hover:not(:disabled) { color: #f1d18a }
+@keyframes hint-glow { 0%, 100% { box-shadow: 0 0 0 1px rgba(241, 209, 138, 0.6), 0 0 8px rgba(226, 173, 71, 0.35) } 50% { box-shadow: 0 0 0 2px rgba(241, 209, 138, 0.95), 0 0 18px rgba(226, 173, 71, 0.7) } }
+.hint-glow { animation: hint-glow 2.4s ease-in-out infinite !important; border-radius: 4px }
+g.hint-glow { animation: none !important; filter: drop-shadow(0 0 6px rgba(241, 209, 138, 0.9)) }
+@media (prefers-reduced-motion: reduce) { .hint-glow { animation: none !important; box-shadow: 0 0 0 2px rgba(241, 209, 138, 0.9), 0 0 14px rgba(226, 173, 71, 0.6) } .hint-callout { animation: none } }
+/* Pressed (2026-11-26): every click answers. Plates (small and big stone, Hero Bar included) dip 1px, go a shade
+   darker and take an inner shadow. Objects flash their gold rim and their icon dips. Window controls, tabs and
+   toggles keep their own looks. */
+:is(button:where(:not([class]), .primary), .codex-button, .hoard-guide, .rune-collection, .custom-filter-button, .sell-button, .identify-button,
+  .bg-controls button, .bg-more button, .lab-world-button, .top-button, .title-screen button, .ng button:not(.ng-mode, .ng-class, .ng-skill, .tut-topic),
+  .tut-head button, .begin-button, .return-button, .map-open-button, .vendor-offer > button, .vendor-refresh, .welcome-actions button, .zone-strip-begin,
+  #skillModal .town-upgrade > button, .town-bar button, .bag-actions > button, .filter-drop, .kb-dismiss, .speed-button, .confirm-row button):where(:not(.modal-top button, .town-upgrades-hide, .world-map-zoom button, #webControls button, .options-list button, .sell-menu button)):active:not(:disabled) {
+  transform: translateY(1px); filter: brightness(0.86); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55); transition-duration: 0.05s
+}
+:is(.mote-cell, .map-chip, .tome-slot, .depths-slot, .depths-tile, .chest-tier, .chest-slot, .rune-row[data-rune-slot], .rune-row[data-rune-pick]):active:not(:disabled) {
+  box-shadow: 0 0 0 2px rgba(241, 209, 138, 0.95), 0 0 14px rgba(226, 173, 71, 0.75); transition-duration: 0.05s
+}
+:is(.mote-cell, .map-chip, .tome-slot, .depths-slot, .chest-tier, .chest-slot):active:not(:disabled) :is(.mote-icon, svg, img) { transform: scale(0.92) }
+@media (prefers-reduced-motion: reduce) { :is(button, .map-chip, .tome-slot):active { transform: none !important } }
+
+/* Items on the cursor (js/held-item.js). Gear travels as its paperdoll card, a map or Tome as the row it came from,
+   held where it was grabbed; its home fades to an empty socket. Slots it fits glow gold, paperdoll slots it can't are dimmed. */
+.held-item { position: fixed; left: 0; top: 0; z-index: 10001; pointer-events: none; will-change: transform; filter: drop-shadow(0 16px 22px rgba(0, 0, 0, .78)) }
+.held-item > * { margin: 0 !important; opacity: 1 !important; pointer-events: none }
+.held-gear { display: block }
+.held-gear > .doll-slot { position: absolute; inset: 0; padding: 0; border: 0; background: none; box-shadow: none }
+.held-gear .item-tile { position: absolute; inset: 0; width: auto; height: auto; min-height: 0; background: rgba(27, 24, 21, .97); box-shadow: inset 0 0 24px rgba(0, 0, 0, .8), 0 0 0 1px rgba(224, 186, 68, .7) }
+.held-gear .item-tile.magic { box-shadow: inset 0 0 24px rgba(0, 0, 0, .8), 0 0 0 1px rgba(79, 131, 229, .75) }
+.held-gear .item-tile.unique { box-shadow: inset 0 0 24px rgba(0, 0, 0, .8), 0 0 0 1px rgba(239, 145, 46, .8) }
+.held-gear .item-tile.corrupted { box-shadow: inset 0 0 24px rgba(0, 0, 0, .8), 0 0 0 1px rgba(181, 131, 230, .8) }
+.held-gear .item-tile.normal { box-shadow: inset 0 0 24px rgba(0, 0, 0, .8), 0 0 0 1px rgba(150, 140, 130, .55) }
+.held-gear .tile-lock, .held-gear .tile-upgrade { display: none }
+.held-map > *, .held-tome > * { width: 100% !important; height: 100% !important; background-color: #1b1815 }
+.held-origin { opacity: .22; filter: grayscale(1); transition: opacity .12s }
+body.item-held, body.item-held * { cursor: var(--cur-grab) !important }
+body.item-held #itemTooltip, body.item-held #itemCompare { display: none !important }
+#paperdoll [data-doll-slot].held-ok { outline: 1px solid rgba(233, 196, 106, .85); outline-offset: -3px; box-shadow: inset 0 0 26px rgba(233, 196, 106, .2), 0 0 14px rgba(233, 196, 106, .32) }
+#paperdoll [data-doll-slot].held-no { filter: brightness(.55) saturate(.6) }
+.held-note { position: fixed; left: 0; top: 0; z-index: 10002; padding: 2px 8px; border: 1px solid #3a3226; border-radius: 2px; background: rgba(19, 17, 15, .94); color: #d7776a; font-size: .78rem; white-space: nowrap; pointer-events: none; will-change: transform }
+.held-note.flash { animation: mote-refuse .28s }
+/* Boss strip: Fight hangs below like Begin Combat, so the facts take the whole row, one line. */
+.zone-strip.gate-strip { grid-template-columns: auto minmax(0, 1fr) auto }
+.zone-strip.gate-strip .zone-facts { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)) }
+
+/* ---------- Gold icon (2026-11-27): the coin stack, everywhere gold shows ---------- */
+:root { --gold-icon: url("icons/gold.svg") }
+.gold-ico { display: inline-block; width: 1.2em; height: 1em; margin-right: .28em; vertical-align: -.16em; background: var(--gold-icon) center / contain no-repeat; filter: drop-shadow(0 1px 1px #000); font-style: normal }
+.gold-amt { color: #f2d48e; font-weight: 400; white-space: nowrap }
+.hb-title .hero-gold span::before { width: 1.15em; height: .95em; margin-right: 5px; border-radius: 0; background: var(--gold-icon) center / contain no-repeat; box-shadow: none; filter: drop-shadow(0 1px 1px #000); vertical-align: -.14em }
+.tu-cost i { width: 1.1em; height: .92em; border-radius: 0; background: var(--gold-icon) center / contain no-repeat; box-shadow: none }
+.town-bar-upgrade:disabled:not(.maxed) .tu-cost i { background: var(--gold-icon) center / contain no-repeat; filter: grayscale(.8) brightness(.6) }
+
+/* ---------- Vendor + Break Down + Mote Merchant (2026-11-27): the Crafting Bench frame ---------- */
+/* Results show inside the windows, so other system messages stay hidden while either is open. */
+body:has(:is(#vendorModal, #merchantModal):not([hidden])) #systemToastStack .toast:not(.critical) { display: none }
+:is(#vendorModal, #merchantModal) { place-items: start center; padding-top: max(18px, calc(11 * var(--vh, 1vh))) }
+:is(#vendorModal, #merchantModal) .modal-card {
+  --rule: rgba(201, 160, 110, 0.24); --ink: #d8cfc2; --dim: #968c80;
+  position: relative; width: auto; max-height: none; padding: 0; display: flex; flex-direction: column; overflow: visible; border-radius: 0;
+  background: #16130f; border: 1px solid #3a332b; box-shadow: 0 0 0 1px #000, 0 24px 60px rgba(0, 0, 0, .8); font-family: Georgia, serif; color: var(--ink)
+}
+:is(#vendorModal, #merchantModal) .vd-head { display: grid; grid-template-columns: 1fr auto; align-items: end; margin: 0; padding: 12px 18px 0; border-bottom: 1px solid var(--rule) }
+:is(#vendorModal, #merchantModal) .vd-head h2 { margin: 0 0 8px; font: 400 1.7rem/1 var(--s-head); color: #e3c88f; letter-spacing: .02em }
+:is(#vendorModal, #merchantModal) .vd-head h2 small { margin-left: 12px; font: italic .95rem Georgia, serif; color: var(--dim); letter-spacing: 0 }
+:is(#vendorModal, #merchantModal) .vd-head button { align-self: center; margin-bottom: 6px }
+/* Stone plates, the Bench's buttons */
+:is(#vendorModal, #merchantModal) :is(.vd-plate, .vd-buy, .vd-dealbuy, .bd-bulk button, .bd-go, .mm-cell button) {
+  border: 1px solid var(--plate-edge); border-radius: 5px; background: var(--plate-bg); box-shadow: var(--plate-shadow); color: var(--plate-ink);
+  font: 400 .95rem var(--s-head); letter-spacing: .03em; padding: 6px 16px }
+:is(#vendorModal, #merchantModal) :is(.vd-plate, .vd-buy, .vd-dealbuy, .bd-bulk button, .bd-go, .mm-cell button):hover:not(:disabled) { border-color: var(--gold); color: #ffe7b0; box-shadow: var(--plate-glow) }
+:is(#vendorModal, #merchantModal) :is(.vd-plate, .vd-buy, .vd-dealbuy, .bd-bulk button, .bd-go, .mm-cell button):disabled { opacity: .45; filter: grayscale(.6); cursor: var(--cur-refuse) }
+:is(#vendorModal, #merchantModal) :is(.vd-plate, .vd-buy, .vd-dealbuy, .bd-go).confirming { border-color: #c4453a; color: #ffd2c4; box-shadow: 0 0 0 1px rgba(196, 69, 58, .5), 0 0 12px rgba(196, 69, 58, .35) }
+
+/* ----- Vendor ----- */
+.vd-pair { display: flex; align-items: stretch }
+/* Slots shrink on short screens so the whole window fits under the Hero Bar (268px is everything but the four slot rows). */
+#vendorModal .vd-card { --vd-slot: clamp(118px, calc((100 * var(--vh, 1vh) - max(18px, calc(11 * var(--vh, 1vh))) - 16px - 268px) / 4), 166px); width: 900px; background: #14110e; box-shadow: 0 0 0 1px #000, inset 0 0 80px rgba(0, 0, 0, .55), 0 24px 60px rgba(0, 0, 0, .8) }
+.vd-info { display: flex; align-items: center; gap: 14px; padding: 8px 24px; font-size: 1rem; color: #b3a795 }
+.vd-line { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(201, 160, 110, .45)) }
+.vd-line:last-child { background: linear-gradient(90deg, rgba(201, 160, 110, .45), transparent) }
+.vd-dot { font-style: normal; font-size: .6rem; color: #8a6d3e }
+/* The Unique on a lit plinth, its price and Purchase fused below it */
+.vd-show { display: flex; flex-direction: column; align-items: center; padding: 6px 0 14px; background: radial-gradient(ellipse 50% 70% at 50% 45%, rgba(239, 145, 46, .10), transparent 70%); border-bottom: 1px solid rgba(201, 160, 110, .18) }
+.vd-show.hug { padding-bottom: 4px; border-bottom: 0 }
+.vd-uslot { position: relative; width: 460px; height: var(--vd-slot); padding: 3px; border: 1px solid #5a3d1c; background: #0c0a08; box-shadow: 0 0 0 1px #000, 0 0 22px rgba(239, 145, 46, .22), inset 0 0 0 1px rgba(255, 177, 94, .12) }
+.vd-deal { display: flex; align-items: stretch; margin-top: -1px; border: 1px solid #5a3d1c; border-top: 0; background: #0c0a08; box-shadow: 0 6px 14px rgba(0, 0, 0, .6) }
+.vd-dealprice { display: flex; align-items: center; padding: 0 16px; font-size: 1.08rem; color: #f2d48e; border-right: 1px solid #3a2a18 }
+.vd-deal.poor .vd-dealprice { color: #e06a5c }
+#vendorModal .vd-dealbuy { min-width: 150px; padding: 7px 18px; border: 0; border-radius: 0; font-size: 1rem }
+.vd-body { padding: 14px 30px 4px }
+.vd-body.hug { padding-top: 4px }
+.vd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+.vd-rule { position: relative; height: 1px; margin: 12px 60px; background: linear-gradient(90deg, transparent, rgba(201, 160, 110, .35), transparent) }
+.vd-rule i { position: absolute; left: 50%; top: -4px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: #14110e; border: 1px solid #8a6d3e }
+/* A slot: a socket frame around the worn paperdoll tile, one size for all */
+.vd-slot { position: relative; height: var(--vd-slot); padding: 3px; border: 1px solid #2c2620; background: #0a0907; box-shadow: 0 0 0 1px #000, inset 0 0 0 1px rgba(255, 255, 255, .02) }
+:is(.vd-slot, .vd-uslot) > .item-tile { position: relative; height: 100%; min-height: 0; margin: 0; border-radius: 2px }
+.vd-slot > .item-tile { background: #13100d !important }
+.vd-uslot > .item-tile { border-color: rgba(239, 145, 46, .75) }
+.vd-slot.rare > .item-tile { border-color: rgba(224, 186, 68, .55) }
+.vd-slot.magic > .item-tile { border-color: rgba(79, 131, 229, .6) }
+:is(.vd-slot, .vd-uslot) .tile-name { font-size: 1.02rem }
+.vd-uslot .tile-name { font-size: 1.12rem }
+.vd-slot .tile-name { padding-right: 110px !important }
+:is(.vd-slot, .vd-uslot) .tile-type { font-size: .82rem; padding-bottom: 4px; margin-bottom: 3px; border-bottom: 1px solid rgba(201, 160, 110, .14) }
+:is(.vd-slot, .vd-uslot) :is(.tile-mods, .tile-mods span) { font-size: .84rem; line-height: 1.22 }
+:is(.vd-slot, .vd-uslot) .tile-mods span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.vd-slot .tile-icon { top: 34px }
+.vd-slot:hover { border-color: #6d5631 }
+.vd-slot:hover > .item-tile { box-shadow: 0 0 12px rgba(226, 173, 71, .2) }
+/* The price: a coin stack and engraved numerals in the top right */
+.vd-price { position: absolute; top: 8px; right: 10px; z-index: 3; display: flex; align-items: center; gap: 2px }
+.vd-price .gold-ico { width: 26px; height: 22px; margin: 0 }
+.vd-price b { font: 400 1.22rem/1 var(--s-head); color: #f4d27e; letter-spacing: .02em; text-shadow: 0 1px 0 #000, 0 0 8px rgba(226, 173, 71, .35) }
+.vd-price.poor b { color: #e06a5c; text-shadow: 0 1px 0 #000, 0 0 8px rgba(224, 106, 92, .3) }
+/* Purchase: an Identify-like plate along the bottom, on hover only */
+.vd-shade { position: absolute; inset: 0; z-index: 2; opacity: 0; background: linear-gradient(transparent 50%, rgba(8, 7, 6, .94) 85%); pointer-events: none; transition: opacity .12s }
+#vendorModal .vd-buy { position: absolute; left: 50%; bottom: 12px; z-index: 3; min-width: 160px; transform: translateX(-50%); opacity: 0; pointer-events: none; transition: opacity .12s }
+#vendorModal .vd-slot:hover .vd-shade { opacity: 1 }
+#vendorModal .vd-slot:hover .vd-buy, #vendorModal .vd-buy.confirming { opacity: 1; pointer-events: auto }
+#vendorModal .vd-slot:not(:hover) .vd-buy:not(.confirming) { opacity: 0 }
+:is(.vd-slot, .vd-uslot).sold { display: grid; place-items: center; border-style: dashed; background: #0c0a08 }
+:is(.vd-slot, .vd-uslot).sold span { font: 1.25rem var(--s-head); color: #4f473f; letter-spacing: .1em }
+.vd-foot { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 22px 12px; border-top: 1px solid rgba(201, 160, 110, .22); background: rgba(0, 0, 0, .25) }
+.vd-note { min-width: 0; color: var(--dim); font-size: .95rem }
+.vd-note b { font-weight: 400 }
+.vd-cost { margin-left: 8px; color: #c9b27e; font-family: Georgia, serif }
+#vendorModal #vendorBreakToggle.on { border-color: var(--gold); color: #ffe7b0; box-shadow: var(--plate-glow) }
+
+/* ----- Break Down: docks to the Vendor's right ----- */
+#vendorModal .bd-card { width: 430px; border-left: 0 }
+#vendorModal .bd-card[hidden] { display: none }
+#vendorModal .bd-card .vd-head h2 { font-size: 1.45rem }
+.bd-body { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+.bd-shards { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--rule); font-size: .95rem; color: var(--dim) }
+.bd-shards .shard-pips { display: flex; flex: 1; gap: 3px }
+.bd-shards .shard-pips i { flex: 1; height: 8px; border: 1px solid #4a3f33; background: #0d0b09; transform: skewX(-18deg) }
+.bd-shards .shard-pips i.on { background: #ef912e; border-color: #ffb45a; box-shadow: 0 0 6px rgba(239, 145, 46, .5) }
+.bd-shards b { color: #ef912e; font-weight: 400 }
+.bd-bulk { display: flex; gap: 6px; padding: 10px 16px 8px }
+#vendorModal .bd-bulk button { flex: 1; padding: 5px 6px; font-size: .88rem }
+.bd-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 74px; gap: 4px; padding: 0 16px; user-select: none }
+.bd-grid .item-tile { position: relative; height: 100%; min-height: 0; margin: 0 }
+.bd-grid :is(.tile-mods, .tile-type) { display: none }
+.bd-grid .tile-name { display: -webkit-box; overflow: hidden; padding-right: 0; font-size: .8rem; line-height: 1.15; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.bd-grid .tile-icon { top: auto; right: auto; bottom: 3px; left: 3px; width: 20px; height: 20px; opacity: .35; object-fit: contain }
+.bd-cell { border: 1px solid #221d18; background: #0d0b09 }
+.bd-pick { position: relative; cursor: pointer }
+.bd-pick.sel .item-tile { border-color: #e2ad47 !important; box-shadow: inset 0 0 0 1px #e2ad47, 0 0 10px rgba(226, 173, 71, .35) }
+.bd-pick.sel::after { content: "✓"; position: absolute; right: 4px; bottom: 2px; z-index: 2; color: #f2d48e; font: 1rem Georgia, serif; text-shadow: 0 1px 2px #000; pointer-events: none }
+.bd-pick.locked { cursor: var(--cur-refuse) }
+.bd-pick.locked .item-tile { opacity: .42; filter: grayscale(.7) }
+.bd-pick.locked::before { content: ""; position: absolute; right: 5px; bottom: 5px; z-index: 2; width: 10px; height: 8px; border: 1px solid #a07c45; border-radius: 1px; background: #1b1714; pointer-events: none }
+.bd-pick.locked::after { content: ""; position: absolute; right: 7px; bottom: 12px; z-index: 2; width: 6px; height: 6px; border: 1px solid #a07c45; border-bottom: 0; border-radius: 4px 4px 0 0; pointer-events: none }
+.bd-pick:hover:not(.sel) .item-tile { border-color: #c9a66a !important }
+.bd-foot { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 10px 16px 16px; border-top: 1px solid var(--rule) }
+.bd-yield { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 34px; font-size: 1rem }
+.bd-yield .lab { margin-right: -4px; color: var(--dim); font-size: .92rem }
+.bd-yi { display: inline-flex; align-items: center; gap: 3px }
+.bd-yi b { font-weight: 400 }
+.bd-mote { width: 28px; height: 28px; object-fit: contain }
+.bd-shard { display: inline-block; width: 14px; height: 18px; margin: 0 4px; transform: skewX(-18deg); background: #ef912e; border: 1px solid #ffb45a; box-shadow: 0 0 6px rgba(239, 145, 46, .5) }
+#vendorModal .bd-go { align-self: flex-end; min-width: 200px }
+#vendorModal .bd-go:not(:disabled):not(.confirming) { border-color: #b88a3e; background: #4f3a1a; color: #ffe7b0; box-shadow: 0 0 10px rgba(226, 173, 71, .25) }
+/* Cards opened from the Vendor are for reading: no Equip or other item actions while it is open. */
+body:has(#vendorModal:not([hidden])) #itemTooltip .item-actions { display: none }
+/* Its yield, on the hover card of an item in the Break Down grid */
+.bd-card-yield { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; padding: 6px 10px; border: 1px solid #3a332b; background: #0f0d0b; color: #e9dcc4; font: .9rem Georgia, serif }
+.bd-card-yield > span:first-child { color: #968c80 }
+.bd-card-yield .bd-mote { width: 24px; height: 24px }
+
+/* ----- Mote Merchant: one row per Mote, Buy and Mutate side by side ----- */
+#merchantModal .mm-card { width: 760px }
+.mm-bar { display: flex; align-items: center; justify-content: space-between; padding: 9px 18px; border-bottom: 1px solid var(--rule); font-size: 1rem; color: var(--dim) }
+.mm-qty { display: inline-flex; border: 1px solid #3a332b; background: #0d0b09 }
+#merchantModal .mm-qty button { padding: 4px 14px; border: 0; border-radius: 0; background: none; box-shadow: none; color: #8f8579; font: .95rem var(--s-head); letter-spacing: .03em }
+#merchantModal .mm-qty button + button { border-left: 1px solid #3a332b }
+#merchantModal .mm-qty button:hover { color: #ffe7b0 }
+#merchantModal .mm-qty button.on { background: #2a2218; color: #ffe7b0; box-shadow: inset 0 0 0 1px #8a6d3e }
+.mm-cols, .mm-row { display: grid; grid-template-columns: 44px 1fr 190px 230px; align-items: center; gap: 12px; padding: 0 18px }
+.mm-cols { padding-top: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font: .98rem var(--s-head); color: #cdb487 }
+.mm-cols span:nth-child(n + 3) { text-align: center }
+.mm-list { padding-bottom: 6px }
+.mm-row { height: 56px; border-bottom: 1px solid rgba(201, 160, 110, .1) }
+.mm-row:hover { background: rgba(226, 173, 71, .06) }
+.mm-ico { width: 40px; height: 40px; object-fit: contain; flex: none }
+.mm-ico.s { width: 26px; height: 26px }
+.mm-who { display: flex; flex-direction: column; min-width: 0 }
+.mm-name { font-size: 1.02rem }
+.mm-held { color: var(--dim); font-size: .9rem }
+.mm-cell { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 40px; padding: 0 4px 0 10px; border: 1px solid #2e2822; background: #0e0c0a }
+.mm-cell.none { justify-content: center; border-style: dashed; color: #4f473f }
+.mm-cell.off .mm-recipe { opacity: .42; filter: grayscale(.65) }
+#merchantModal .mm-cell button { padding: 4px 10px; font-size: .86rem; white-space: nowrap }
+.mm-price { display: inline-flex; align-items: center; color: #f2d48e; white-space: nowrap }
+.mm-up { margin-left: 4px; color: #d9875a; font-size: .8rem; font-style: normal }
+.mm-recipe { display: flex; align-items: center; gap: 3px; font-size: .92rem }
+.mm-recipe > span { display: inline-flex; align-items: center; gap: 1px }
+.mm-recipe > i { font-style: normal; color: var(--dim); margin: 0 2px }
+.mm-note { min-height: 36px; padding: 8px 18px 10px; border-top: 1px solid var(--rule); background: rgba(0, 0, 0, .25); color: var(--dim); font-size: .95rem }
+.mm-note b { color: #e9dcc4; font-weight: 400 }
+
+/* Mindscapes and Atan-touched items (2026-11-26) */
+.lab-tier-rail button.mindscape { border-color: rgba(176, 108, 255, 0.45); color: #c49bff; }
+.lab-tier-rail button.mindscape.active { border-color: #c49bff; background: #24163a; box-shadow: inset 0 0 0 1px #c49bff, 0 0 8px rgba(160, 90, 255, 0.35); color: #fff; }
+.map-chip.mindscape { border-color: rgba(176, 108, 255, 0.5); box-shadow: inset 3px 0 0 rgba(160, 90, 255, 0.7); }
+.map-chip.mindscape .map-chip-tier { color: #c49bff; }
+.item.map-item.mindscape { border-color: rgba(176, 108, 255, 0.6); box-shadow: inset 0 0 14px rgba(140, 70, 230, 0.28); }
+.mindscape-tag { color: #c49bff; }
+.chest-tier.mindscape { width: auto; padding: 0 14px; color: #c49bff; font-size: 1.05rem; }
+.atan-touched { width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; opacity: 0.95; filter: drop-shadow(0 0 2px rgba(176, 108, 255, 0.6)); }
+
+/* ----- Prestige (js/prestige.js): the endless seeded board fills the Labyrinth panel; Maximize lifts it over the
+   screen below the hero bar. Constellation look: dark sky, pale stars, lit paths glow. ----- */
+.service-link .prestige-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: #c58a2e; color: #140f08; font-size: .75rem; line-height: 18px; text-align: center; font-variant: normal }
+.service-link.prestige-link[aria-disabled="true"] { opacity: .5; cursor: default }
+.service-link.prestige-link.active { color: #ffe7b0 }
+#expeditionLabyrinth.prestige-shown { display: flex; flex-direction: column }
+#expeditionLabyrinth.prestige-shown > :not(#labServices, #seeWorldMapButton, #prestigeView) { display: none !important }
+.prestige-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 620px; border-top: 1px solid #3d362a }
+.prestige-view[hidden] { display: none }
+.prestige-view.pv-max { position: fixed; inset: var(--pv-top, 16px) max(16px, calc(2 * var(--vw, 1vw))) 16px; z-index: 3; min-height: 0; border: 1px solid #6b5a38; border-radius: 6px; background: #0b0a10 }
+.prestige-backdrop { z-index: 2 }
+.pv-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; padding: 8px 14px; border-bottom: 1px solid #3d362a; color: #bdb3a0; background: #14120f }
+.pv-bar strong { font-family: "IM Fell English SC", "IM Fell English", Georgia, serif; font-weight: 400; color: #e0c88a; font-size: 1.1rem; letter-spacing: .04em }
+.pv-bar b { color: #f2e3b8; font-weight: 400 }
+.pv-bar .unspent { color: #ffc061 }
+.pv-bar .sp { flex: 1 }
+.pv-bar .pv-note { color: #8d8370 }
+.pv-bar button b { color: #ffc061 }
+.pv-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 100%, #1a1630, #08070d); cursor: var(--cur-grab, grab); touch-action: none }
+.pv-stage.dragging { cursor: grabbing }
+.pv-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none }
+.pv-search { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 8px }
+.pv-search input { width: 240px; padding: 5px 9px; background: rgba(12, 10, 8, .78); border: 1px solid #4a4030; color: #e8d8ba; font: inherit }
+.pv-search span { color: #9c927e; font-size: .85rem; text-shadow: 0 1px 2px #000 }
+.pv-zoom { top: 10px; right: 10px }
+.pv-back { position: absolute; right: 12px; bottom: 12px }
+.pboard .pl { stroke: #3a3a5a; stroke-width: 1.5 }
+.pboard .pl.lit { stroke: #d9e2ff; stroke-width: 2.5; filter: drop-shadow(0 0 4px #9fb4ff) }
+.pboard .pl.ksl { stroke: #5d4a6e; stroke-dasharray: 6 6 }
+.pboard .pn circle { fill: #5a5f80; stroke: none }
+.pboard .pn .hitbox, .pboard .pk .hitbox, .pboard .pstart .hitbox { fill: transparent; stroke: none; cursor: pointer }
+.pboard .pn.n circle:not(.hitbox, .ring, .pring) { fill: #2a2d48; stroke: #8f9ad0; stroke-width: 2 }
+.pboard .pn.j circle:not(.hitbox, .ring, .jglow, .pring) { fill: #3b2410; stroke: #ffb347; stroke-width: 3 }
+.pboard .pn.j .jglow { fill: rgba(255, 170, 60, .16) }
+.pboard .pn.j .star { fill: #ffcf6b }
+.pboard .pn.alloc circle:not(.hitbox, .ring, .jglow, .pring) { fill: #eef2ff; stroke: #fff; filter: drop-shadow(0 0 6px #b8c8ff) }
+.pboard .pn.j.alloc circle:not(.hitbox, .ring, .jglow, .pring) { fill: #ffd27a }
+.pboard .pn.j.alloc .star { fill: #5a3410 }
+.pboard .pn.can circle:not(.hitbox, .ring, .jglow, .pring) { stroke: #d9e2ff; stroke-width: 2; stroke-dasharray: 3 3 }
+.pboard .pn .ring { fill: none; stroke: #ffc061; stroke-width: 2 }
+.pboard .pn.hover circle:not(.hitbox, .ring, .jglow, .pring) { stroke: #ffe7b0; stroke-width: 2.5 }
+.pboard .pk rect:first-child { fill: #1e1a24; stroke: #6e5a86; stroke-width: 3 }
+.pboard .pk .lock { fill: none; stroke: #9c8ab5; stroke-width: 2 }
+.pboard .pk .lockb { fill: #9c8ab5 }
+.pboard .pk.awake rect:first-child { fill: #2a1a08; stroke: #ffc061 }
+.pboard .pk.awake .core { fill: #ffcf6b }
+.pboard .pstart circle:first-child { fill: #2a1f33; stroke: #b48ad6; stroke-width: 3 }
+.pboard .pstart .in { fill: #b48ad6 }
+.pboard .plab { font-family: "IM Fell English", Georgia, serif; font-size: 15px; fill: #c9cfe8; text-anchor: middle; paint-order: stroke; stroke: #08070d; stroke-width: 5px; stroke-linejoin: round; pointer-events: none }
+.pboard .plab.j { fill: #ffc061 }
+.pboard .plab.k { fill: #9c8ab5; font-size: 13px }
+.pboard .plab.st { fill: #b48ad6; font-size: 13px }
+.prestige-view .ptip { position: absolute; width: 300px; background: #0d0c0a; border: 1px solid #c58a2e; color: #cfc4ad; box-shadow: 0 6px 24px #000a; z-index: 5; pointer-events: none }
+.prestige-view .ptip h4 { margin: 0; padding: 6px 10px 2px; background: #2a1a08; color: #ffc061; font-weight: 400; font-family: "IM Fell English", Georgia, serif; font-size: 1.15rem; text-align: center }
+.prestige-view .ptip .tag { color: #c58a2e; font-size: .85rem; text-align: center; padding: 2px 0 5px; background: #2a1a08 }
+.prestige-view .ptip .tag.solo { padding-top: 6px }
+.prestige-view .ptip p { margin: 8px 10px; color: #8aa6e0; text-align: center }
+.prestige-view .ptip .f { color: #8d8370; font-size: .85rem; border-top: 1px solid #3a3226; padding: 6px 10px; text-align: center }
+/* Prestige draft (Apply / Respec mode, like the passive tree) and the star sky. */
+.pv-bar .pend { color: #e8c37a }
+.pv-bar .web-respec[aria-pressed="true"] { color: #ffe7b0; border-color: #c58a2e; box-shadow: inset 0 0 10px rgba(197, 138, 46, .45) }
+.pv-pending { position: absolute; bottom: 14px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; gap: 8px }
+.pv-pending[hidden] { display: none }
+.pv-pending button { padding: 3px 14px; font-size: .9rem }
+.pboard .psky { fill: rgba(255, 255, 255, .33); pointer-events: none }
+.pboard .psky.b { fill: rgba(220, 228, 255, .6) }
+.pboard .pl.lit.pend { stroke: #ffd98a; stroke-dasharray: 5 4; filter: drop-shadow(0 0 3px #c58a2e) }
+.pboard .pn .pring { fill: none; stroke: #ffc061; stroke-width: 2; stroke-dasharray: 16 9; stroke-linecap: round; animation: pv-turn 9s linear infinite; pointer-events: none }
+.pboard .pn.refund .pring { stroke: #e0604a }
+.pboard .pn.refund circle:not(.hitbox, .pring, .ring, .jglow) { fill: #3a1d1d; stroke: #e0604a; stroke-width: 2; filter: none }
+.pboard .pn.pend circle:not(.hitbox, .pring, .ring, .jglow) { animation: pv-pulse 3s ease-in-out infinite; animation-delay: var(--pd, 0s) }
+@keyframes pv-turn { to { transform: rotate(360deg) } }
+@keyframes pv-pulse { 50% { opacity: .55 } }
+@media (prefers-reduced-motion: reduce) { .pboard .pn .pring, .pboard .pn.pend circle { animation: none !important } }
+.pboard .pv-fade { pointer-events: none }
+.pv-stage > canvas.pv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
+.pv-fade-layer { position: absolute; inset: 0; pointer-events: none }
+/* Prestige Waymarks: Shrines, Vocation sockets, ring numerals, the Vocation chooser */
+.pboard .pn.m-shrine .shr { fill: #3b2410; stroke: #ffc061; stroke-width: 2.5 }
+.pboard .pn.m-shrine.alloc .shr { fill: #ffd27a }
+.pboard .pn.m-shrine.can .shr { stroke: #d9e2ff; stroke-dasharray: 3 3 }
+.pboard .pn .fl { fill: #ffcf6b; pointer-events: none }
+.pboard .pn.alloc .fl { fill: #5a3410 }
+.pboard .pn .vg path { fill: #ffcf6b; pointer-events: none }
+.pboard .pn .vg path.s { fill: none; stroke: #ffcf6b; stroke-width: 1.6; stroke-linecap: round }
+.pboard .pn.alloc .vg path { fill: #5a3410 }
+.pboard .pn.alloc .vg path.s { fill: none; stroke: #5a3410 }
+.pboard .pn.m-socket circle.voc { fill: #2a1a08; stroke: #ffc061; stroke-width: 3 }
+.pboard .pn.m-socket.alloc circle.voc { fill: #ffd27a }
+.pboard .pn.m-socket.can circle.voc { stroke: #d9e2ff; stroke-dasharray: 3 3 }
+.pboard .pn.m-socket circle.vring { fill: none; stroke: #c58a2e; stroke-width: 1.5 }
+.pboard .pn .pnum { font: 600 11px Georgia, serif; fill: #c9cfe8; text-anchor: middle; pointer-events: none }
+.pboard .pn.alloc .pnum { fill: #2a2d48 }
+.pboard .plab.gold { fill: #ffc061 }
+.prestige-view .ptip p.voc { margin: 6px 10px }
+.prestige-view .ptip p.voc b { color: #ffc061; font-weight: 400 }
+.prestige-view .ptip p.note { color: #8d8370; margin-top: -2px }
+.prestige-view .pv-voc { pointer-events: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 400px; z-index: 6 }
+/* Vocation chooser: socket plaques, no stone. */
+.prestige-view .pv-voc button.pv-plaque, .prestige-view .pv-voc button.pv-plain { background: none !important; border-image: none !important; box-shadow: none !important; text-shadow: none !important; filter: none !important; text-transform: none !important; font-variant: normal !important; letter-spacing: 0 !important; min-height: 0 !important; border-radius: 0 !important }
+.prestige-view .pv-voc button.pv-plaque::before, .prestige-view .pv-voc button.pv-plaque::after, .prestige-view .pv-voc button.pv-plain::before, .prestige-view .pv-voc button.pv-plain::after { display: none !important }
+.prestige-view .pv-voc button.pv-plaque { display: grid; grid-template-columns: 46px 1fr; column-gap: 12px; align-items: start; width: calc(100% - 20px); margin: 4px 10px; padding: 9px 10px; border: none !important; border-bottom: 1px solid #2a241c !important; text-align: left; cursor: pointer }
+.prestige-view .pv-voc button.pv-plaque .sock { grid-row: 1 / span 2; width: 40px; height: 40px; box-sizing: border-box; border-radius: 50%; border: 3px solid #ffc061; box-shadow: 0 0 0 1.5px #08070d, 0 0 0 3px #c58a2e; background: #2a1a08; display: flex; align-items: center; justify-content: center; transition: border-color .12s, box-shadow .12s }
+.prestige-view .pv-voc button.pv-plaque .sock path { fill: #ffcf6b }
+.prestige-view .pv-voc button.pv-plaque .sock path.s { fill: none; stroke: #ffcf6b; stroke-width: 1.6; stroke-linecap: round }
+.prestige-view .pv-voc button.pv-plaque b { font: 400 18px "IM Fell English SC", "IM Fell English", Georgia, serif; color: #ffc061 }
+.prestige-view .pv-voc button.pv-plaque small { display: block; color: #8aa6e0; font: 14px/1.35 Georgia, serif; margin-top: 3px }
+.prestige-view .pv-voc button.pv-plaque:hover:not(:disabled), .prestige-view .pv-voc button.pv-plaque:focus-visible { background-color: #1a140c !important; outline: none }
+.prestige-view .pv-voc button.pv-plaque:hover:not(:disabled) .sock, .prestige-view .pv-voc button.pv-plaque:focus-visible .sock { border-color: #ffe7b0; box-shadow: 0 0 0 1.5px #08070d, 0 0 0 3px #ffc061, 0 0 10px #c58a2e88 }
+.prestige-view .pv-voc button.pv-plaque:active:not(:disabled) .sock { transform: scale(.95) }
+.prestige-view .pv-voc button.pv-plaque:disabled { opacity: .45; cursor: default }
+.prestige-view .pv-voc .f button.pv-plain { display: inline-block; width: auto; margin: 0; border: none !important; color: #8d8370; font: 14px Georgia, serif; cursor: pointer }
+.prestige-view .pv-voc .f button.pv-plain:hover { color: #e8dcc0 }
+
+/* ----- Labyrinth Depths: the Temple window (Delver's Chart, 28 November 2026) ----- */
+.dw-scrim { position: fixed; left: 0; right: 0; bottom: 0; z-index: 29; background: radial-gradient(ellipse at 50% 55%, rgba(8, 6, 4, .54), rgba(5, 4, 3, .9) 70%) }
+.dw-scrim[hidden], .dw-win[hidden] { display: none }
+.dw-win { position: fixed; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; background: #13110f; border: 1px solid #6b5a38; box-shadow: 0 0 0 1px #000, 0 24px 70px rgba(0, 0, 0, .85); font-family: Georgia, serif; color: #e9e1d8; animation: window-pop .18s ease-out }
+.dw-win *, .dw-win *::before { box-sizing: border-box }
+.dw-win::before { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px rgba(0, 0, 0, .65) }
+.dw-top { display: flex; align-items: baseline; gap: 14px; padding: 12px 22px 9px; border-bottom: 1px solid rgba(201, 160, 110, .28) }
+.dw-top h3 { margin: 0; font: 400 28px "IM Fell English SC", Georgia, serif; color: #e8d9bd; letter-spacing: .3px }
+.dw-top .sub { font: italic 16px Georgia, serif; color: #a69b9e }
+.dw-top .strip { margin-left: auto; display: flex; gap: 12px; align-items: baseline; color: #a69b9e; font-size: 15px }
+.dw-top .strip b { color: #e9e1d8; font-weight: 400 }
+.dw-top .strip .dia { color: #8a6a35; font-size: 11px }
+.dw-x { margin-left: 18px; align-self: center; padding: 0 4px; border: 0; background: none; font: 400 24px/1 Georgia, serif; color: rgba(232, 216, 186, .82); cursor: pointer }
+.dw-x:hover { color: #ffe7b0 }
+.dw-body { display: grid; grid-template-columns: 280px 1fr 300px; flex: 1; min-height: 0 }
+.dw-side { padding: 16px 20px; display: flex; flex-direction: column; min-height: 0; overflow-y: auto }
+.dw-side.l { border-right: 1px solid rgba(201, 160, 110, .18) }
+.dw-side.r { border-left: 1px solid rgba(201, 160, 110, .18) }
+.dw-sec { padding: 0 0 14px; margin-bottom: 14px; border-bottom: 1px solid rgba(201, 160, 110, .18) }
+.dw-sec:last-child { border-bottom: 0; margin-bottom: 0 }
+.dw-sec h5 { margin: 0 0 8px; font: 400 19px "IM Fell English SC", Georgia, serif; color: #e2ad47 }
+.dw-big { font: 400 32px/1 Georgia, serif; color: #e0675f; margin: 2px 0 6px }
+.dw-note { color: #a69b9e; font-size: 14px; line-height: 1.45 }
+.dw-how { margin-top: auto; font-style: italic }
+.dw-rows { display: flex; flex-direction: column; margin-bottom: 6px }
+.dw-srow { display: flex; align-items: center; gap: 9px; padding: 3px 0; font-size: 15px; color: #d9c8ec }
+.dw-srow.frag { color: #f0c28a }
+.dw-srow em { color: #8d8478; font-size: 13px; font-style: normal }
+.dw-srow b { margin-left: auto; font-weight: 400; color: #e9e1d8 }
+.dw-g { flex: none; --gf: #14110e }
+.dw-loot { display: flex; flex-direction: column; gap: 4px; font-size: 14.5px; color: #c9c4b8 }
+.dw-loot .off { color: #6f6760; font-style: italic }
+.dw-brow { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(201, 160, 110, .14); cursor: default }
+.dw-brow[data-depths] { cursor: pointer }
+.dw-brow:last-child { border-bottom: 0 }
+.dw-brow.pick { margin: 0 -20px; padding: 11px 20px; background: linear-gradient(90deg, rgba(226, 173, 71, .08), rgba(226, 173, 71, 0)); box-shadow: inset 2px 0 0 #e2ad47 }
+.dw-bmed { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #3a332b var(--stone-speck); box-shadow: 0 0 0 1px #000, inset 0 0 0 4px #17130f, inset 0 0 0 5px #6b5a38 }
+.dw-btxt { min-width: 0; flex: 1 }
+.dw-btxt b { display: block; font-weight: 400; font-size: 16.5px; line-height: 1.2 }
+.dw-btxt b i { color: #a69b9e; font-size: 14.5px }
+.dw-btxt .pinw { display: block; font: 400 14px "IM Fell English SC", Georgia, serif; color: #b67cff; margin-top: 1px }
+.dw-btxt .pinw.uber { color: #ef912e }
+.dw-btxt small { display: block; font-size: 13.5px; font-style: italic; margin-top: 3px }
+.dw-btxt small.sl { color: #c99cf2; font-style: normal }
+.dw-btxt small.off { color: #6f6760; font-style: normal }
+.dw-pick { margin-top: 8px; display: flex; flex-direction: column; gap: 3px }
+.dw-opt { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; font: 14.5px Georgia, serif; color: #d9c8ec; text-align: left; background: #1a1612; box-shadow: inset 0 0 0 1px #2f2820; cursor: pointer }
+.dw-opt.frag { color: #f0c28a }
+.dw-opt em { margin-left: auto; color: #8d8478; font-size: 12.5px; font-style: normal }
+.dw-opt:hover:not(:disabled), .dw-opt.on { box-shadow: inset 0 0 0 1px #c27cff, 0 0 10px rgba(194, 124, 255, .2); background: #21182a }
+.dw-opt:disabled { opacity: .42; cursor: default }
+.dw-centre { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 48%, rgba(42, 32, 22, .13), transparent 70%) }
+.dw-board { --gf: #231c14; display: block }
+.dw-cell.legal, .dw-room, .dw-chamber { cursor: pointer }
+.dw-pulse { animation: dw-pulse 1.6s ease-in-out infinite }
+@keyframes dw-pulse { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
+.dw-cap { font: 10.5px Georgia, serif; text-anchor: middle; fill: #9c8f7b }
+.dw-label { font: 400 17px "IM Fell English SC", Georgia, serif; text-anchor: middle }
+.dw-sub { font: italic 13.5px Georgia, serif; text-anchor: middle }
+.dw-tier { font: 400 13px "IM Fell English SC", Georgia, serif; text-anchor: end; fill: #d9c39a; paint-order: stroke; stroke: #000; stroke-width: 2.5px }
+.dw-tip { width: 100%; margin-top: auto; background: #0d0c0a; border: 1px solid #c58a2e; color: #cfc4ad; box-shadow: 0 6px 24px rgba(0, 0, 0, .65) }
+.dw-tip h4 { margin: 0; padding: 7px 10px 2px; background: #2a1a08; font: 400 19px "IM Fell English", Georgia, serif; text-align: center }
+.dw-tip .tag { color: #c58a2e; font-size: 13px; text-align: center; padding: 1px 0 6px; background: #2a1a08 }
+.dw-tip p { margin: 8px 12px; color: #8aa6e0; text-align: center; font-size: 14px; line-height: 1.4 }
+.dw-tip p.lore { color: #a69b9e; font-style: italic }
+.dw-tip .f { color: #8d8370; font-size: 12.5px; border-top: 1px solid #3a3226; padding: 6px 10px; text-align: center }
+.dw-tray { flex: none; display: flex; align-items: center; gap: 22px; padding: 0 24px; border-top: 1px solid rgba(201, 160, 110, .28); background: linear-gradient(#0f0d0b, #13110f) }
+.dw-tray h5 { flex: none; width: 92px; margin: 0; font: 400 19px/1.1 "IM Fell English SC", Georgia, serif; color: #e2ad47 }
+.dw-tray h5 small { display: block; margin-top: 4px; font: italic 14px Georgia, serif; color: #8d8478 }
+.dw-hand { display: flex; align-items: flex-start; gap: 6px; min-width: 0; flex: 1; overflow-x: auto; padding: 4px 0 }
+.dw-htile { flex: none; display: flex; flex-direction: column; align-items: center; width: 96px; padding: 0; border: 0; background: none; text-align: center; cursor: pointer; --gf: #231c14 }
+.dw-htile { position: relative }
+.dw-count { position: absolute; top: 2px; right: 8px; padding: 0 5px; font: 400 14px Georgia, serif; color: #f2e3b8; background: #13110f; box-shadow: 0 0 0 1px #6b5a38 }
+.dw-htile b { margin-top: 4px; font: 400 13.5px/1.15 Georgia, serif }
+.dw-htile.sel b { text-shadow: 0 0 10px rgba(226, 173, 71, .55) }
+.dw-act { margin-left: auto; display: flex; gap: 14px; align-items: center; flex: none }
+.dw-plate { font: 400 18px "IM Fell English SC", Georgia, serif; letter-spacing: .03em; padding: 9px 18px; border: 1px solid var(--plate-edge); border-radius: 5px; background: var(--plate-bg); color: var(--plate-ink); box-shadow: var(--plate-shadow); cursor: pointer }
+.dw-plate b { font: 400 .82em Georgia, serif; letter-spacing: 0; color: #e2ad47; margin-left: 6px }
+.dw-plate.big { font-size: 22px; padding: 12px 42px; border-radius: 6px; color: #ffe7b0 }
+.dw-plate:hover:not(:disabled) { border-color: #e2ad47; box-shadow: var(--plate-glow) }
+.dw-plate:active:not(:disabled) { transform: translateY(1px) }
+.dw-plate:disabled { opacity: .5; cursor: default }
+.dw-plate.confirming { color: #ffd27a }
+.dw-run { flex: 1; display: flex; flex-direction: column; gap: 10px }
+.dw-rh { display: flex; align-items: baseline; gap: 16px }
+.dw-rh h5 { width: auto }
+.dw-rh b { font-weight: 400; font-size: 21px }
+.dw-rh em { color: #a69b9e; font-size: 15px }
+.dw-bar { height: 14px; background: #0c0b09; box-shadow: inset 0 1px 3px #000, 0 0 0 1px #3a3229 }
+.dw-bar i { display: block; height: 100%; background: linear-gradient(#e9b85a, #9c6a22); box-shadow: inset 0 1px 0 #ffe2a0 }
+.dw-rs { display: flex; gap: 30px; color: #a69b9e; font-size: 15px }
+.dw-rs span:last-child { margin-left: auto; font-style: italic; color: #8d8478 }

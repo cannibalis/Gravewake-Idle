@@ -3,18 +3,17 @@
 // Bench mods (`crafted`) are BENCH_CRAFT_SCALE of a dropped mod's strength. Fractured mods
 // (`fractured`) can't be changed or removed by anything, and mirrored copies keep them.
 // An enchantment (item.enchant) is a utility stat beside the mods that only another enchantment replaces.
-const BENCH_CRAFT_SCALE = [.90, .95],
-    BENCH_GOLD = { craft: { Lesser: 400, Greater: 1000, Exalted: 2500 }, remove: 5000, target: 1000, upgrade: 10000, fractureRandom: 5000, fractureChosen: 20000, enchant: 3000, augment: 5000 },
+const BENCH_CRAFT_SCALE = .925, // one fixed strength (was a hidden 90-95% roll), so the bench's ranges equal the Alt ranges
+    BENCH_GOLD = { craft: { Lesser: 400, Greater: 1000, Exalted: 2500 }, remove: 5000, target: 1000, fractureRandom: 5000, fractureChosen: 20000, enchant: 3000, augment: 10000 },
     // Currency for crafting a mod of each tier: { type: [cost for the cheapest mods, cost for the most sought-after] }.
     BENCH_TIER_CURRENCY = { Lesser: { transmute: [3, 6], alteration: [1, 2] }, Greater: { chaos: [2, 5] }, Exalted: { exalted: [4, 8] } },
     BENCH_COSTS = {
-        remove: { annulment: 2 },
+        remove: { annulment: 6 },
         target: { chaos: 2 },
-        upgrade: { divine: 2 },
         fractureRandom: { divine: 1, twisting: 1 },
         fractureChosen: { divine: 3, twisting: 10 },
         enchant: { transmute: 5, exalted: 1 },
-        augment: { exalted: 5 }
+        augment: { exalted: 8 }
     };
 // How sought-after each mod is, from 0 (resistances, armour, attributes) to 1 (attack speed,
 // physical and spell damage); sets where its price falls inside its tier's range.
@@ -27,7 +26,7 @@ const benchModDemand = {
 };
 // Targeted Reroll: one choice per mod tag (MOD_TAGS); the re-rolled item is guaranteed one affix carrying that tag.
 const benchTargets = Object.fromEntries(Object.entries(MOD_TAGS).map(([tag, name]) => [tag, { name, keys: Object.keys(affixDefs).filter(key => affixDefs[key].tags.includes(tag)) }]));
-const benchCurrencyLabels = { transmute: "Sublime", alteration: "Light", chaos: "Havoc", exalted: "Augmentation", twisting: "Twisted", annulment: "Void", divine: "Holy" };
+const benchCurrencyLabels = { transmute: "Sublime", alteration: "Light", chaos: "Havoc", exalted: "Augmentation", twisting: "Twisted", annulment: "Void", divine: "Holy", sacred: "Ascendant", dominance: "Transcendent" };
 let benchItemId = null, // the item on the bench
     benchTier = "Lesser"; // which tier the Craft a Modifier list shows
 
@@ -36,7 +35,7 @@ function benchBlockedReason(item) {
     if (!item || isMapItem(item) || !equipmentBases[item.slot]) return "Only equipment and accessories fit on the bench";
     if (item.slot === "heirloom") return "Heirlooms can only be modified with currency";
     if (!["Magic", "Rare", "Unique"].includes(item.rarity)) return "Only Magic, Rare and Unique items fit on the bench";
-    if (!canModify(item)) return item.unidentified ? "Identify it first" : item.mirrored ? "Mirrored items can't be modified" : "Corrupted items can't be modified";
+    if (!canModify(item)) return item.unidentified ? "Identify it first" : item.mirrored ? "Mirrored items can't be modified" : "Twisted items can't be modified";
     return ""
 }
 
@@ -56,7 +55,7 @@ function benchShortfall(cost) {
 }
 
 function benchCostText(cost) {
-    return Object.entries(cost).filter(([type]) => type !== "gold").map(([type, amount]) => `${amount} ${benchCurrencyLabels[type]}`).concat(`${cost.gold.toLocaleString()}g`).join(" + ")
+    return Object.entries(cost).filter(([type]) => type !== "gold").map(([type, amount]) => `${amount} ${benchCurrencyLabels[type]}`).concat(cost.gold ? [`${cost.gold.toLocaleString()}g`] : []).join(" + ")
 }
 
 // Checks the bench can be used on `id` and that `cost` is affordable, then pays it. Returns the item or null.
@@ -100,7 +99,7 @@ const craftedMods = item => item.mods.filter(mod => mod.crafted && mod.key !== "
     benchCraftFull = item => craftedMods(item).length >= craftedModLimit(item) && !benchReplacedMod(item);
 
 function makeCraftedMod(key, tier, level) {
-    const craftScale = Number((BENCH_CRAFT_SCALE[0] + Math.random() * (BENCH_CRAFT_SCALE[1] - BENCH_CRAFT_SCALE[0])).toFixed(3)),
+    const craftScale = BENCH_CRAFT_SCALE,
         quality = Math.random();
     return { key, value: affixValue(key, quality, level, tier, craftScale), tier, quality, level, craftScale, crafted: true }
 }
@@ -109,8 +108,8 @@ function makeCraftedMod(key, tier, level) {
 function benchModRange(key, tier, item) {
     const level = benchModLevel(),
         defence = localDefenceName(item),
-        low = formatModPlain({ key, value: affixValue(key, 0, level, tier, BENCH_CRAFT_SCALE[0]), tier, defence }),
-        high = formatModPlain({ key, value: affixValue(key, 1, level, tier, BENCH_CRAFT_SCALE[1]), tier, defence }),
+        low = formatModPlain({ key, value: affixValue(key, 0, level, tier, BENCH_CRAFT_SCALE), tier, defence }),
+        high = formatModPlain({ key, value: affixValue(key, 1, level, tier, BENCH_CRAFT_SCALE), tier, defence }),
         lowNumber = low.match(/\d+(\.\d+)?/)?.[0],
         highNumber = high.match(/\d+(\.\d+)?/)?.[0];
     return lowNumber && highNumber && lowNumber !== highNumber ? high.replace(highNumber, `${lowNumber}–${highNumber}`) : high
@@ -131,6 +130,88 @@ function benchCraftMod(id, key, tier) {
     const old = item.mods[index];
     item.mods[index] = mod;
     finishBenchCraft(`Crafting Bench replaces ${formatModPlain(old)} with ${formatModPlain(mod)} (${tierName(tier)}) on ${item.name}.`)
+}
+
+// ----- Atan's Slot at the bench (2026-11-23; see modsWithAtan in items.js) -----
+// Every action here touches only item.atan, and pays like the bench's other crafts (benchPay, any bench rarity).
+const ATAN_ROLL_COST = { gold: 0, chaos: 1 },
+    ATAN_UNIQUE_CHASE = .1; // chase mods roll a tenth as often in a Unique's slot
+const atanBase = item => ({ ...item, atan: null }); // the item as if its slot were empty, for the duplicate rules
+// The exact mods the slot can be crafted into: its side, fits the item, never a stat (or group) the item already has.
+const atanCraftKeys = item => item?.atan ? Object.keys(affixDefs).filter(key => affixDefs[key].side === item.atan.side && canRollAffix(key, atanBase(item)) && !item.mods.some(mod => mod.key === key)) : [];
+// What Havoc (tag "") or a Targeted Reroll on the slot can roll: [{ key, weight, chase }].
+function atanRollPool(item, tag = "") {
+    if (!item?.atan) return [];
+    const level = itemModLevel(item);
+    return modRollEntries(atanBase(item), level, { profile: tierForLevel.profile(level), chase: true, chaseWeight: item.rarity === "Unique" ? ATAN_UNIQUE_CHASE : 1, bannedTags: [], tag }).filter(entry => entry.side === item.atan.side)
+}
+
+function atanPay(id, cost) {
+    const item = getItem(id);
+    return item?.atan ? benchPay(id, cost, item.rarity) : null
+}
+
+function setAtanSide(id, side) {
+    const item = getItem(id);
+    if (!item?.atan || item.atan.mod || !["prefix", "suffix"].includes(side) || benchBlockedReason(item)) return;
+    item.atan.side = side;
+    renderBench()
+}
+
+function atanCraft(id, key, tier) {
+    const target = getItem(id);
+    if (!target?.atan || target.atan.origin === "rolled" || !BENCH_TIER_CURRENCY[tier] || !atanCraftKeys(target).includes(key)) return;
+    const item = atanPay(id, benchCraftCost(key, tier));
+    if (!item) return;
+    const [mod] = nameLocalDefence([makeCraftedMod(key, tier, benchModLevel())], item);
+    item.atan.mod = mod;
+    item.atan.origin = "crafted";
+    finishBenchCraft(`Atan's Slot on ${item.name} now holds ${formatModPlain(mod)} (${tierName(tier)}).`)
+}
+
+function atanRoll(id, tag = "") {
+    const target = getItem(id);
+    if (!target?.atan || (tag && !MOD_TAGS[tag]) || !atanRollPool(target, tag).length) return;
+    const item = atanPay(id, tag ? benchCost("target") : ATAN_ROLL_COST);
+    if (!item) return;
+    const [pick] = weightedPicks(atanRollPool(item, tag), 1),
+        mod = pick.chase ? makeChaseMod(pick.key) : nameLocalDefence([affixAt(pick.key, itemModLevel(item), pickTier(pick.odds))], item)[0];
+    item.atan.mod = mod;
+    item.atan.origin = "rolled";
+    finishBenchCraft(`Atan's Slot on ${item.name} rolls ${isChaseMod(mod) ? `${chaseModDefs[mod.key].name} ` : ""}${formatModPlain(mod)} (${tierName(mod.tier)}).`)
+}
+
+// Ascendant (up to Augmented), Transcendent (up to Holy) and Holy work on a Crafted slot only. "" = it can.
+function atanMoteReason(item, type) {
+    const mod = item?.atan?.mod;
+    if (!mod || item.atan.origin !== "crafted") return "Only on a Crafted slot";
+    if (type === "divine") return "";
+    const at = tierOrder.indexOf(mod.tier), next = tierOrder[at + 1];
+    if (type === "sacred" && at >= ASCEND_TOP_TIER) return `Already ${tierName("Exalted")} or higher`;
+    if (!next) return `Already ${tierName(mod.tier)}`;
+    return tierFitsItem(next, item) ? "" : `Item level ${item.itemLevel || 1} is too low for ${tierName(next)}`
+}
+
+function atanMote(id, type) {
+    const target = getItem(id);
+    if (!["sacred", "dominance", "divine"].includes(type) || atanMoteReason(target, type)) return;
+    const item = atanPay(id, { gold: 0, [type]: 1 });
+    if (!item) return;
+    const mod = item.atan.mod, before = formatModPlain(mod);
+    if (type === "divine") rerollModValue(mod);
+    else setModTier(mod, tierOrder[tierOrder.indexOf(mod.tier) + 1]);
+    finishBenchCraft(`${currencyNames[type]} on Atan's Slot: ${before} → ${formatModPlain(mod)}${type === "divine" ? "" : ` (${tierName(mod.tier)})`}.`)
+}
+
+function atanVoid(id) {
+    const target = getItem(id);
+    if (!target?.atan?.mod) return;
+    const item = atanPay(id, { gold: 0, annulment: 1 });
+    if (!item) return;
+    const old = item.atan.mod;
+    item.atan.mod = null;
+    item.atan.origin = null;
+    finishBenchCraft(`A Void Mote empties Atan's Slot on ${item.name} (${formatModPlain(old)}).`)
 }
 
 function benchRemoveMod(id, index) {
@@ -163,25 +244,12 @@ function benchTargetReroll(id, target) {
         bannedTags = bannedModTags(item),
         level = itemModLevel(item);
     item.mods = lockedMods(item);
-    item.mods.push(...nameLocalDefence([scaledAffix(keys[roll(0, keys.length - 1)], level)], item));
+    // The guaranteed mod is weighted like any roll (spawn, then its tier at Mote odds and its tier set).
+    const [pick] = weightedPicks(modRollEntries(item, level, { profile: tierForLevel.profile(level), keys, bannedTags }), 1);
+    item.mods.push(...nameLocalDefence([affixAt(pick.key, level, pickTier(pick.odds))], item));
     item.mods.push(...rollAffixes(item, Math.max(0, rareModCount(item) - item.mods.length), level, { chase: false, bannedTags }));
     item.name = buildItemName(item);
     finishBenchCraft(`Crafting Bench re-rolls the item around a ${benchTargets[target].name} mod: ${item.name}.`)
-}
-
-const benchUpgradableMods = item => unfracturedMods(item).filter(mod => !isChaseMod(mod) && tierOrder.includes(mod.tier) && tierOrder.indexOf(mod.tier) < ASCEND_TOP_TIER && canRaiseTierOn(mod, item));
-
-function benchUpgradeTiers(id) {
-    const before = getItem(id);
-    if (!before || !benchUpgradableMods(before).length) return;
-    const item = benchPay(id, benchCost("upgrade"));
-    if (!item) return;
-    const changes = benchUpgradableMods(item).map(mod => {
-        const from = mod.tier;
-        setModTier(mod, tierOrder[tierOrder.indexOf(from) + 1]);
-        return `${formatModPlain(mod)} (${tierName(from)} → ${tierName(mod.tier)})`
-    });
-    finishBenchCraft(`Crafting Bench raises every tier on ${item.name}: ${changes.join("; ")}.`)
 }
 
 // An item can have only one fractured mod.
@@ -203,11 +271,9 @@ function benchFracture(id, index = null) {
 const specialCraftsOpen = () => player.labyrinth.bossesDefeated.includes(1),
     specialCraftUnlocked = key => specialCraftsOpen() && uniqueMapsCompleted().includes(SPECIAL_CRAFTS[key].unlock);
 
-// The choices a Special Craft offers on `item`: for a lock, the first and second prefix (or suffix) it could
-// lock, by key; for a ban, every mod tag; otherwise one plain choice.
+// The choices a Special Craft offers on `item`: for a ban, every mod tag; otherwise one plain choice
+// (a lock keeps the whole side).
 function specialCraftChoices(item, key) {
-    const def = SPECIAL_CRAFTS[key], replaced = benchReplacedMod(item);
-    if (def.locks) return modsBySide(item.mods).map(({ mod }) => mod).filter(mod => modSide(mod) === def.locks && !mod.special && !mod.fractured && mod !== replaced).map(mod => mod.key);
     if (key === "banTag") return Object.keys(MOD_TAGS);
     return [""]
 }
@@ -221,7 +287,6 @@ function specialCraftBlocked(item, key) {
     if (item.mods.some(mod => mod.key === key && mod.special && mod !== replaced)) return "This item already has it";
     if (counts && benchCraftFull(item)) return `This item already has ${craftedMods(item).length} crafted mods. Remove one first`;
     if (!sideHasRoom(item, def.side, replaced)) return `Needs an open ${def.side} slot`;
-    if (!specialCraftChoices(item, key).length) return `No ${def.locks} to lock`;
     return ""
 }
 
@@ -230,7 +295,7 @@ function benchCraftSpecial(id, key, choice = "") {
     if (!before || !def || specialCraftBlocked(before, key) || !specialCraftChoices(before, key).includes(choice)) return;
     const item = benchPay(id, def.cost);
     if (!item) return;
-    const mod = { key, value: 0, tier: "Special", crafted: true, special: true, ...(def.locks ? { lock: choice } : key === "banTag" ? { tag: choice } : {}) },
+    const mod = { key, value: 0, tier: "Special", crafted: true, special: true, ...(key === "banTag" ? { tag: choice } : {}) },
         replaced = key === "extraCraft" ? null : benchReplacedMod(item),
         index = item.mods.indexOf(replaced);
     if (index < 0) item.mods.push(mod);
@@ -255,7 +320,7 @@ function benchEnchant(id) {
 //   Predictable: re-rolls its random mods from its pool, drawn first from the chosen tag (like Targeted Reroll).
 //   Destructive Refusion: turns it into a random different Unique of the same slot (and hands, for weapons)
 //     its item level allows (any class, any tier, all equally likely), and corrupts it. Each Legendary
-//     Unique of that slot is instead REFUSION_LEGENDARY_CHANCE per Refusion (map drops: 1 in 4,000 uniques).
+//     Unique of that slot is instead REFUSION_LEGENDARY_CHANCE per Refusion (map drops: 1 in 3,636 uniques).
 const INFUSION_COSTS = {
     borrowed: { gold: 0 },
     unpredictable: { gold: 50000, exalted: 50, twisting: 50 },
@@ -294,49 +359,50 @@ function benchInfuse(id, kind, choice = "") {
         return finishBenchCraft(`Borrowed Infusion consumes a duplicate ${item.name} and re-rolls its unique effects.`)
     }
     if (kind === "unpredictable") {
-        item.mods = shuffle(pool).slice(0, infusionModCount(item)).map(key => scaledAffix(key, level, () => "Divine"));
+        item.mods = uniqueModPicks(item, pool, infusionModCount(item), level, forcedTier("Divine"));
         item.corrupted = true;
-        return finishBenchCraft(`Unpredictable Infusion floods ${item.name} with Holy mods and corrupts it.`)
+        return finishBenchCraft(`Unpredictable Infusion floods ${item.name} with Holy mods and twists it.`)
     }
     if (kind === "predictable") {
-        const tagged = shuffle(infusionTagKeys(item, choice));
-        item.mods = [...tagged, ...shuffle(pool.filter(key => !tagged.includes(key)))].slice(0, infusionModCount(item)).map(key => scaledAffix(key, level));
+        // Tagged mods first (weighted among themselves), then the rest of the pool fills any room left.
+        const tagged = infusionTagKeys(item, choice),
+            first = uniqueModPicks(item, tagged, infusionModCount(item), level);
+        item.mods = [...first, ...uniqueModPicks(item, pool.filter(key => !tagged.includes(key)), infusionModCount(item) - first.length, level)];
         return finishBenchCraft(`Predictable Infusion re-rolls ${item.name} around ${MOD_TAGS[choice]} mods.`)
     }
     const legendaries = refusionKeys(item, true),
         keys = legendaries.length && Math.random() < REFUSION_LEGENDARY_CHANCE * legendaries.length ? legendaries : refusionKeys(item),
         old = item.name,
         fresh = buildUnique(keys[roll(0, keys.length - 1)], level),
-        { id: keep, enchant } = item;
+        { id: keep, enchant, atan } = item;
     Object.keys(item).forEach(key => delete item[key]);
-    Object.assign(item, fresh, { id: keep, corrupted: true }, enchant ? { enchant } : {});
+    Object.assign(item, fresh, { id: keep, corrupted: true }, enchant ? { enchant } : {}, atan ? { atan } : {});
     noteUniqueSeen(item.uniqueKey);
-    finishBenchCraft(`Destructive Refusion turns ${old} into ${item.name}, and corrupts it.`)
+    finishBenchCraft(`Destructive Refusion turns ${old} into ${item.name}, and twists it.`)
 }
 
-// Targeted Augmentation: adds one chosen mod to a Magic item (which becomes Rare, like an Augmentation Mote)
-// or to a Rare with an open slot. The mod rolls like a dropped mod of the item's level, capped at
-// Exalted, and isn't crafted, so it can sit beside a crafted mod. On Rares the roll quietly favours
-// the high end, and the player isn't told: the tier roll is scaled by AUGMENT_LUCK.tier (more
-// Greater/Exalted) and the value leans toward the top of its range. Magic items get plain drop odds.
-const AUGMENT_LUCK = { tier: .85, quality: .8 };
+// Targeted Augmentation: adds one random mod from a chosen tag pool to a Magic item (which becomes Rare, like an
+// Augmentation Mote) or to a Rare with an open slot. The mod rolls at Mote odds for the item's level, capped at
+// Exalted, and isn't crafted, so it can sit beside a crafted mod. An item holds one at a time.
 
-const canAugment = item => item.rarity === "Magic" ? item.mods.length === 1 : openSides(item).length > 0;
-const augmentKeys = item => Object.keys(affixDefs).filter(key => canRollAffix(key, item) && !item.mods.some(mod => mod.key === key) && sideHasRoom(item, affixDefs[key].side));
+// An item holds one Targeted Augmentation mod (`augmented`); re-rolling or removing it frees the slot again.
+const hasAugmentedMod = item => item.mods.some(mod => mod.augmented);
+const canAugment = item => !hasAugmentedMod(item) && (item.rarity === "Magic" ? item.mods.length === 1 : openSides(item).length > 0);
+const augmentKeys = item => Object.keys(affixDefs).filter(key => canRollAffix(key, item) && !item.mods.some(mod => mod.key === key || sameAffixGroup(mod.key, key)) && sideHasRoom(item, affixDefs[key].side) && !hasBannedTag(affixDefs[key].tags, bannedModTags(item)));
+// The mods a tag pool can add to `item` (MOD_TAGS, as Targeted Reroll). A pool needs AUGMENT_MIN_POOL mods (1 = any tag with a fitting mod works, his call 2026-11-25).
+const AUGMENT_MIN_POOL = 1;
+const augmentPool = (item, tag) => { const keys = augmentKeys(item).filter(key => affixDefs[key].tags.includes(tag)); return keys.length >= AUGMENT_MIN_POOL ? keys : [] };
 
-function augmentedAffix(key, level, lucky) {
-    const rolled = tierForLevel(level, Math.random() * (lucky ? AUGMENT_LUCK.tier : 1)),
-        tier = rolled === "Divine" ? "Exalted" : rolled,
-        quality = Math.random() ** (lucky ? AUGMENT_LUCK.quality : 1);
-    return { key, value: affixValue(key, quality, level, tier), tier, quality, level }
-}
 
-function benchAugment(id, key) {
+function benchAugment(id, tag) {
     const before = getItem(id);
-    if (!before || !canAugment(before) || !augmentKeys(before).includes(key)) return;
+    if (!before || !canAugment(before) || !augmentPool(before, tag).length) return;
     const item = benchPay(id, benchCost("augment"), "Magic");
     if (!item) return;
-    const [mod] = nameLocalDefence([augmentedAffix(key, item.itemLevel || 1, craftsAsRare(item))], item);
+    // Mote odds for the item's level, capped at Augmented (the Holy weight folds into Augmented).
+    const level = item.itemLevel || 1,
+        [picked] = weightedPicks(modRollEntries(item, level, { profile: { ...tierForLevel.profile(level), cap: "Exalted" }, keys: augmentPool(item, tag) }), 1),
+        [mod] = nameLocalDefence([{ ...affixAt(picked.key, level, pickTier(picked.odds)), augmented: true }], item);
     item.mods.push(mod);
     if (item.rarity === "Magic") { item.rarity = "Rare"; item.name = buildItemName(item) }
     finishBenchCraft(`Targeted Augmentation adds ${formatModPlain(mod)} (${tierName(mod.tier)}) to ${item.name}.`)
@@ -364,7 +430,8 @@ const interweaveClass = item => ["weapon", "offhand"].includes(item.slot) ? `${i
 const interweaveMods = item => item.mods.filter(mod => !mod.crafted && modSide(mod));
 
 // Items the Interweaver takes: bench items, but never a Unique (craftable Depths Uniques can't be interwoven).
-const weaveable = item => !benchBlockedReason(item) && item.rarity !== "Unique";
+// An item whose Atan's Slot holds a mod never goes in (an empty slot carries over to the result).
+const weaveable = item => !benchBlockedReason(item) && item.rarity !== "Unique" && !item.atan?.mod;
 
 // Other items that could go into the crucible with `item`.
 const interweavePartners = item => benchCandidates().filter(other => other.id !== item.id && weaveable(other) && interweaveClass(other) === interweaveClass(item));
@@ -460,11 +527,12 @@ function interweaveOdds(first, second, wanted) {
 function benchInterweave(id, partnerId) {
     const first = getItem(id),
         second = getItem(partnerId);
-    if (!interweaveUnlocked() || !first || !second || !interweavePartners(first).includes(second) || interweaveBlocked(first, second)) return;
+    if (!interweaveUnlocked() || !first || !second || !weaveable(first) || !interweavePartners(first).includes(second) || interweaveBlocked(first, second)) return;
     if (!benchPay(id, interweaveCost(first, second), "Magic")) return;
     const { base, other, mods } = interweaveRoll(first, second),
         consumed = [first.name, second.name];
-    base.mods = nameLocalDefence(mods.map(mod => ({ ...mod })), base);
+    if (!base.atan && (first.atan || second.atan)) base.atan = { side: (first.atan || second.atan).side, mod: null, origin: null };
+    base.mods = nameLocalDefence(mods.map(({ augmented, ...mod }) => mod), base);
     base.itemLevel = Math.min(Math.floor(((first.itemLevel || 1) + (second.itemLevel || 1)) / 2) + 2, Math.max(first.itemLevel || 1, second.itemLevel || 1));
     base.rarity = base.mods.length > 1 ? "Rare" : "Magic";
     base.name = buildItemName(base);
@@ -474,10 +542,10 @@ function benchInterweave(id, partnerId) {
     finishBenchCraft(`The Interweaver melts ${consumed.join(" and ")} together. ${base.name} (iLvl ${base.itemLevel}) rises from the crucible.`)
 }
 
-function sellValue(item) { const base = { Normal: 6, Magic: 18, Rare: 48, Unique: 130 } [item.rarity]; const tierValue = { Lesser: 2, Greater: 5, Exalted: 10, Divine: 18, Base: 0 }; const affixValue = item.mods.reduce((sum, mod) => sum + (tierValue[mod.tier] || 0) + (isChaseMod(mod) ? 250 : 0), 0); return Math.floor((base + affixValue) * (item.rarity === "Unique" ? 2.5 : 1) * GOLD_GAIN_RATE) }
+function sellValue(item) { const base = { Normal: 6, Magic: 18, Rare: 48, Unique: 130 } [item.rarity]; const tierValue = { Lesser: 2, Greater: 5, Exalted: 10, Divine: 18, Base: 0 }; const affixValue = item.mods.reduce((sum, mod) => sum + (tierValue[mod.tier] || 0) + (isChaseMod(mod) ? 250 : 0), 0); return Math.floor((base + affixValue) * (item.rarity === "Unique" ? 2.5 : 1) * ({ 5: 2, 6: 4 }[item.modCap] || 1) * GOLD_GAIN_RATE) }
 
 // Returns the gold it sold for (0 if it wasn't sold). render: false for bulk sells, which render once.
-function sellItem(id, render = true) {
+function sellItem(id, render = true, equippedOk = false) {
     const item = getItem(id);
     if (!item) return 0;
     if (item.locked) {
@@ -485,7 +553,10 @@ function sellItem(id, render = true) {
         if (render) renderAll();
         return 0
     }
-    if (equippedSlotForItem(item) && !window.confirm(`${item.name} is equipped. Sell it anyway?`)) return 0;
+    if (equippedSlotForItem(item) && !equippedOk) {
+        confirmPopup({ title: `Sell ${item.name}?`, text: "It is equipped.", ok: "Sell", danger: true }).then(yes => { if (yes && getItem(id)) sellItem(id, render, true) });
+        return 0
+    }
     const value = sellValue(item);
     Object.keys(player.equipped).forEach(slot => { if (player.equipped[slot] === id) player.equipped[slot] = null });
     player.inventory = player.inventory.filter(entry => entry.id !== id);
@@ -510,7 +581,7 @@ function sellItem(id, render = true) {
 // Unidentified items count as if they had no mods, like selling.
 const BREAKDOWN_MOTE_VALUE = { exalted: 150, chaos: 30, binding: 6, alteration: 2, transmute: 1 },
     BREAKDOWN_TIER_POINTS = { Lesser: 9, Greater: 41, Exalted: 115, Divine: 400 },
-    BREAKDOWN_CHASE_POINTS = { Lesser: 150, Greater: 300, Exalted: 600 },
+    BREAKDOWN_CHASE_POINTS = { Lesser: 150, Greater: 300, Exalted: 600, Divine: 1200 },
     BREAKDOWN_BASE_POINTS = { Normal: 2, Magic: 2, Rare: 6 },
     BREAKDOWN_RARITY_SCALE = { Normal: 1, Magic: .5, Rare: 1 },
     BREAKDOWN_CRAFTED = .2,
@@ -518,12 +589,14 @@ const BREAKDOWN_MOTE_VALUE = { exalted: 150, chaos: 30, binding: 6, alteration: 
 // Display order of a breakdown's results, best first.
 const BREAKDOWN_ORDER = ["relicShard", "twisting", "exalted", "chaos", "binding", "alteration", "transmute"];
 
+// A mod's Break Down points (Rajan also prices his Rares by them, see vendorRarePrice).
+const breakdownModPoints = (mod, item) => isChaseMod(mod) ? BREAKDOWN_CHASE_POINTS[mod.tier] || 0 :
+    (BREAKDOWN_TIER_POINTS[mod.tier] || 0) * (1.5 - Math.min(1, affixSpawnWeight(mod.key, item)) / 2) * (mod.crafted ? BREAKDOWN_CRAFTED : 1) * (mod.fractured ? BREAKDOWN_FRACTURED : 1);
+
 // What breaking `item` down gives: { moteKey: count, relicShard: count }.
 function breakdownYield(item) {
     if (item.rarity === "Unique") return { relicShard: 1 };
-    const modPoints = mod => isChaseMod(mod) ? BREAKDOWN_CHASE_POINTS[mod.tier] || 0 :
-        (BREAKDOWN_TIER_POINTS[mod.tier] || 0) * (1.5 - Math.min(1, affixDefs[mod.key]?.weight ?? 1) / 2) * (mod.crafted ? BREAKDOWN_CRAFTED : 1) * (mod.fractured ? BREAKDOWN_FRACTURED : 1);
-    let points = Math.max(1, item.mods.reduce((sum, mod) => sum + modPoints(mod), BREAKDOWN_BASE_POINTS[item.rarity] || 0) * BREAKDOWN_RARITY_SCALE[item.rarity] * (.5 + (item.itemLevel || 1) / 100));
+    let points = Math.max(1, item.mods.reduce((sum, mod) => sum + breakdownModPoints(mod, item), BREAKDOWN_BASE_POINTS[item.rarity] || 0) * BREAKDOWN_RARITY_SCALE[item.rarity] * (.5 + (item.itemLevel || 1) / 100));
     const result = {};
     for (let step = 0; step < 2; step++) {
         const type = Object.keys(BREAKDOWN_MOTE_VALUE).find(key => BREAKDOWN_MOTE_VALUE[key] <= points);
@@ -564,7 +637,7 @@ function breakDownItems(items) {
 }
 
 // ----- Rajan's stock -----
-// One Unique, VENDOR_RARES identified Rares (one always a weapon) and, from VENDOR_CHASE_LEVEL, Magic items
+// One Unique, VENDOR_RARES identified 4-mod Rares (one always a weapon) and, from VENDOR_CHASE_LEVEL, Magic items
 // with a chase mod. The stock refreshes every VENDOR_REFRESH_LEVELS levels; at level 50, each time a map
 // tier's boss falls for the first time. Once every tier is cleared it only refreshes for VENDOR_GOLD_REFRESH gold.
 const VENDOR_REFRESH_LEVELS = 5,
@@ -573,28 +646,86 @@ const VENDOR_REFRESH_LEVELS = 5,
     VENDOR_CHASE_LEVEL = 41,
     VENDOR_CHASE_PRICE = 1500000,
     VENDOR_GOLD_REFRESH = 2000000,
-    // By character level: [below this level, lowest Unique tier, highest Unique tier, Rare price].
-    vendorBands = [[20, 6, 9, 1800], [40, 3, 5, 9000], [Infinity, 1, 3, 45000]],
+    // By character level: [below this level, lowest Unique tier, highest Unique tier].
+    vendorBands = [[20, 6, 9], [40, 3, 5], [Infinity, 1, 3]],
     // A Unique's tier premium: the rarer the tier, the more it costs (relative to the lowest tier he stocks at your level).
     vendorUniquePrices = { 9: 37500, 8: 56000, 7: 82500, 6: 120000, 5: 225000, 4: 412500, 3: 750000, 2: 2250000, 1: 3750000 },
-    // What the lowest tier he stocks costs, by [level, gold] (rising smoothly between them): flat until level 20, then about
-    // 65% of the Gold a character has earned by that level in the sim (31k by 20, 135k by 30, 590k by 40, 3.1m by 50; 2026-11-11).
-    VENDOR_UNIQUE_GOLD = [[1, 25000], [20, 25000], [25, 40000], [30, 90000], [35, 175000], [40, 400000], [45, 850000], [50, 2000000]],
-    // Saved stock older than this is repriced on load (v2 2026-11-08 Rares 10% cheaper; v3 2026-11-11 level-scaled Uniques).
-    VENDOR_PRICE_VERSION = 3;
+    // Gold earned per hour of play by item level, [item level, gold] (R4 baseline sim 2026-11-26, rising geometrically
+    // between them): Zone 1 15k, Zone 2 36k, Zone 3 117k, Zone 4 370k, Zone 5 1.55m, maps 4.4m (not yet split by tier).
+    VENDOR_GOLD_PER_HOUR = [[1, 15000], [5, 15000], [15, 36000], [25, 117000], [35, 370000], [45, 1550000], [52, 4400000], [70, 4400000]],
+    // What an offer costs, in minutes of that income, by [item level, minutes] (rising evenly between them):
+    // steady through Zone 3, then harsher, harshest at Tier 10. Rares: a typical one for its item level; Uniques: the lowest tier he stocks.
+    VENDOR_PRICE_MINUTES = {
+        rare: [[1, 3], [30, 3], [50, 6], [52, 6], [70, 20]],
+        unique: [[1, 20], [30, 20], [50, 40], [52, 40], [70, 60]]
+    },
+    // A Rare's price follows its worth (its mods' Break Down points) next to a typical Vendor Rare's, within these bounds,
+    // and is never under VENDOR_BREAKDOWN_MARGIN times what its Break Down would cost at the Mote Merchant.
+    VENDOR_WORTH_RANGE = [.5, 3],
+    VENDOR_BREAKDOWN_MARGIN = 2,
+    // The rarity curve: the higher his stock's item level (0 at 1, 1 at Tier 10), the more his mods lean toward
+    // higher tiers (each tier up weighs (1 + VENDOR_TIER_LEAN) times more) and lower-weight mods (VENDOR_RARER flattens weights).
+    VENDOR_TIER_LEAN = .2,
+    VENDOR_RARER = .15,
+    // Saved stock older than this is repriced on load (v2 2026-11-08 Rares 10% cheaper; v3 2026-11-11 level-scaled Uniques;
+    // v4 2026-11-27 income-tied prices, Rares by worth).
+    VENDOR_PRICE_VERSION = 4;
 
-function vendorUniquePrice(tier, level = player.level) {
-    const [, , lowest] = vendorBands.find(([below]) => level < below),
-        at = clamp(level, 1, MAX_LEVEL),
-        i = VENDOR_UNIQUE_GOLD.findIndex(([from]) => from >= at),
-        [[a, low], [b, high]] = [VENDOR_UNIQUE_GOLD[Math.max(0, i - 1)], VENDOR_UNIQUE_GOLD[i]],
-        gold = b === a ? high : low * (high / low) ** ((at - a) / (b - a));
-    return Math.round(gold * vendorUniquePrices[tier] / vendorUniquePrices[lowest] / 500) * 500
+// A value from [x, y] points at x: geometric between points, or linear with `linear`.
+function curveAt(points, x, linear = false) {
+    const i = points.findIndex(([at]) => at >= x);
+    if (i <= 0) return points[i === 0 ? 0 : points.length - 1][1];
+    const [[a, low], [b, high]] = [points[i - 1], points[i]], t = (x - a) / (b - a);
+    return linear ? low + (high - low) * t : low * (high / low) ** t
 }
 
-// An old saved offer's price today: Uniques take the current price, pre-v2 Rares lose 10%, the rest keep theirs.
-function vendorRepriced(item, price, version, level) {
-    return item.rarity === "Unique" ? vendorUniquePrice(uniqueDefs[item.uniqueKey]?.tier ?? 9, level) : version < 2 && !item.mods?.some(mod => mod.chase) ? price * .9 : price
+// Three significant figures, so prices read like a merchant's (1,240 / 58,300 / 1,470,000).
+const roundPrice = gold => { const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, gold))) - 2); return Math.round(gold / step) * step };
+
+// Gold for `kind` ("rare", "unique") at an item level, before worth or tier.
+const vendorBasePrice = (kind, itemLevel) => curveAt(VENDOR_GOLD_PER_HOUR, itemLevel) * curveAt(VENDOR_PRICE_MINUTES[kind], itemLevel, true) / 60;
+
+// How far along the rarity curve his stock is at this item level (0 at item level 1, 1 at Tier 10).
+const vendorLean = itemLevel => clamp((itemLevel - 1) / (mapItemLevel(MAX_MAP_TIER) - 1), 0, 1);
+
+// The drop tier table at this item level, each tier above Lesser weighted (1 + lean x VENDOR_TIER_LEAN) times more than the one below.
+function vendorTierProfile(itemLevel) {
+    const profile = dropTierProfile(itemLevel), step = 1 + VENDOR_TIER_LEAN * vendorLean(itemLevel),
+        leaned = Object.fromEntries(tierOrder.map((tier, rank) => [tier, (profile[tier] || 0) * step ** rank])),
+        total = tierOrder.reduce((sum, tier) => sum + leaned[tier], 0);
+    tierOrder.forEach(tier => leaned[tier] /= total);
+    return leaned
+}
+
+// The best tier a Vendor Rare's one guaranteed mod reaches at this item level.
+const vendorTopTier = itemLevel => tierOrder.indexOf(itemLevel >= 38 ? "Exalted" : itemLevel >= 16 ? "Greater" : "Lesser");
+
+// A typical Vendor Rare's worth at this item level: three mods off his tier table and one at least his top tier.
+function vendorTypicalWorth(itemLevel) {
+    const profile = vendorTierProfile(itemLevel), top = vendorTopTier(itemLevel),
+        points = rank => BREAKDOWN_TIER_POINTS[tierOrder[rank]];
+    return tierOrder.reduce((sum, tier, rank) => sum + profile[tier] * (3 * points(rank) + points(Math.max(top, rank))), BREAKDOWN_BASE_POINTS.Rare)
+}
+
+// What the Motes from breaking `item` down would cost at the Mote Merchant.
+const breakdownGold = item => Object.entries(breakdownYield(item)).reduce((sum, [key, count]) => sum + (orbShop[key]?.basePrice || 0) * count, 0);
+
+// A Rare: its item level's price times its worth next to a typical Vendor Rare's (rarer, higher-tier mods cost more).
+function vendorRarePrice(item) {
+    const level = item.itemLevel || 1,
+        worth = item.mods.reduce((sum, mod) => sum + breakdownModPoints(mod, item), BREAKDOWN_BASE_POINTS.Rare);
+    return roundPrice(Math.max(vendorBasePrice("rare", level) * clamp(worth / vendorTypicalWorth(level), ...VENDOR_WORTH_RANGE), VENDOR_BREAKDOWN_MARGIN * breakdownGold(item)))
+}
+
+// A Unique: the lowest tier he stocks at its item level, times its tier premium.
+function vendorUniquePrice(tier, itemLevel = vendorItemLevel()) {
+    const [, , lowest] = vendorBands.find(([below]) => Math.min(itemLevel, MAX_LEVEL) < below);
+    return roundPrice(vendorBasePrice("unique", itemLevel) * vendorUniquePrices[tier] / vendorUniquePrices[lowest])
+}
+
+// An old saved offer's price today: Uniques and Rares take the current price; chase Magics keep theirs.
+function vendorRepriced(item) {
+    return item.rarity === "Unique" ? vendorUniquePrice(uniqueDefs[item.uniqueKey]?.tier ?? 9, item.itemLevel || 1) : item.rarity === "Rare" ? vendorRarePrice(item) : null
 }
 
 const vendorStockKey = () => player.level < MAX_LEVEL ? Math.floor(player.level / VENDOR_REFRESH_LEVELS) : MAX_LEVEL / VENDOR_REFRESH_LEVELS + player.labyrinth.bossesDefeated.length;
@@ -615,18 +746,25 @@ function vendorBase(slot, itemLevel) {
     return best.length ? best[roll(0, best.length - 1)].name : null
 }
 
-// 1-2 mods are very good (the best tier the item level reaches, high in its range); the rest are OK (their normal tier, mid-range).
+// Always four mods, rolled on his rarity curve (vendorTierProfile, VENDOR_RARER). One is very good (at least the best tier
+// the item level reaches below Holy, high in its range); the rest are OK (as rolled, mid-range). No chase mods.
 function makeVendorRare(slot, itemLevel) {
-    const item = makeItem(slot, "Rare", itemLevel, vendorBase(slot, itemLevel), 0),
-        top = tierOrder.indexOf(itemLevel >= 38 ? "Exalted" : itemLevel >= 16 ? "Greater" : "Lesser"),
-        good = shuffle(item.mods.map((_, i) => i)).slice(0, roll(1, 2));
+    const item = makeItem(slot, "Normal", itemLevel, vendorBase(slot, itemLevel)),
+        profile = vendorTierProfile(itemLevel),
+        tierFor = Object.assign(() => "Lesser", { profile: () => profile }),
+        top = vendorTopTier(itemLevel);
+    item.rarity = "Rare";
+    // A jewel's narrow pool can run a side dry; roll the set again until it holds four (he only sells full Rares).
+    for (let tries = 0; tries < 20 && item.mods.length < maxMods(item); tries++)
+        item.mods = rollAffixes({ ...item, mods: [] }, maxMods(item), itemLevel, { chase: false, tierFor, rarer: VENDOR_RARER * vendorLean(itemLevel) });
+    const good = roll(0, item.mods.length - 1);
     item.mods.forEach((mod, i) => {
-        if (isChaseMod(mod)) return;
-        const veryGood = good.includes(i);
-        mod.tier = tierOrder[veryGood ? top : Math.min(top, tierOrder.indexOf(mod.tier))];
+        const veryGood = i === good;
+        if (veryGood) mod.tier = tierOrder[Math.max(top, tierOrder.indexOf(mod.tier))];
         mod.quality = veryGood ? .75 + .25 * Math.random() : .3 + .4 * Math.random();
         mod.value = affixValue(mod.key, mod.quality, mod.level, mod.tier)
     });
+    item.name = buildItemName(item);
     return item
 }
 
@@ -643,21 +781,22 @@ function makeVendorChaseMagic(itemLevel) {
 }
 
 // Higher chase tiers and rarer chase mods cost more.
-function vendorChasePrice(mod) { return VENDOR_CHASE_PRICE * ({ Greater: 1.5, Exalted: 2.5 }[mod.tier] || 1) * clamp(.01 / chaseModDefs[mod.key].weight, 1, 4) }
+function vendorChasePrice(mod) { return VENDOR_CHASE_PRICE * ({ Greater: 1.5, Exalted: 2.5, Divine: 4 }[mod.tier] || 1) * clamp(.01 / chaseModDefs[mod.key].weight, 1, 4) }
 
 function restockVendor() {
     const level = vendorItemLevel(),
-        [, minTier, maxTier, rarePrice] = vendorBand(),
+        [, minTier, maxTier] = vendorBand(),
         stock = [],
         offer = (item, price) => stock.push({ item, price: Math.round(price) });
     if (Object.values(uniqueDefs).some(def => def.classes.includes(player.classKey) && def.tier >= minTier && def.tier <= maxTier)) {
         const unique = makeUnique(level, false, { minTier, maxTier });
-        offer(unique, vendorUniquePrice(uniqueDefs[unique.uniqueKey].tier))
+        offer(unique, vendorUniquePrice(uniqueDefs[unique.uniqueKey].tier, unique.itemLevel))
     }
     for (let i = 0; i < VENDOR_RARES; i++) {
         const itemLevel = Math.max(1, roll(level - 5, level)),
             slot = i === 0 ? "weapon" : randomGearSlot(GEAR_SLOTS.filter(slot => vendorBase(slot, itemLevel)));
-        offer(makeVendorRare(slot, itemLevel), rarePrice)
+        const rare = makeVendorRare(slot, itemLevel);
+        offer(rare, vendorRarePrice(rare))
     }
     if (player.level >= VENDOR_CHASE_LEVEL) for (let i = 0; i < VENDOR_CHASE_MAGICS; i++) {
         const item = makeVendorChaseMagic(level);
@@ -687,13 +826,14 @@ function buyVendorRefresh() {
     renderAll()
 }
 
-// Life/mana stay at the same percentage of their maximum when passives change them.
+// Life and Mana keep their share of what you can fill (Life up to its cap after reservation) when a change moves it:
+// passives, Auras. Energy Shield only shrinks to fit.
 function keepVitalsProportional(change) {
-    const lifeShare = player.hp / getMaxHp(),
+    const lifeShare = player.hp / getLifeCap(),
         manaShare = getMaxMana() > 0 ? player.mana / getMaxMana() : 1;
     change();
     invalidateStats();
-    player.hp = Math.max(1, Math.min(getMaxHp(), Math.round(getMaxHp() * lifeShare)));
+    player.hp = Math.max(1, Math.min(getLifeCap(), Math.round(getLifeCap() * lifeShare)));
     player.mana = Math.min(getMaxMana(), Math.round(getMaxMana() * manaShare));
     player.es = Math.min(player.es, getMaxEs())
 }
@@ -863,12 +1003,13 @@ function chooseMastery(key, index) {
     })
 }
 
-function resetPassives() {
+function resetPassives(confirmed = false) {
     const spent = getPassivePointsSpent(),
         cost = spent * respecCostPerPoint();
     if (!spent) return;
     if (player.gold < cost) return showTreeNotice(`Resetting the passive tree costs ${cost} gold; you have ${player.gold}.`);
-    if (!window.confirm(`Refund all ${spent} passive points${cost ? ` for ${cost} gold` : ""}?`)) return;
+    if (!confirmed) return void confirmPopup({ title: "Reset the passive tree?", text: `Refunds all ${spent} passive points${cost ? ` for ${cost.toLocaleString()} gold` : ""}.`, ok: "Reset Tree", danger: true })
+        .then(yes => { if (yes && player) resetPassives(true) });
     spendGold(cost);
     keepVitalsProportional(() => { player.passives = {}; player.masteries = {} });
     validateEquipment().forEach(name => notice(`${name} was unequipped (dual wielding is no longer unlocked).`));
@@ -915,15 +1056,17 @@ function markBrillianceRefund(key) {
 const refundBrillianceFrom = key => editTreeDraft(() => brillianceRank(key) > 0 && markBrillianceRefund(key));
 
 // Picking your first Path is free; changing it costs BRILLIANCE_PATH_CHANGE_GOLD and refunds every Mote.
-function chooseBrilliancePath(pathKey) {
+function chooseBrilliancePath(pathKey, confirmed = false) {
     const path = getBrilliancePath(player.classKey, pathKey);
     if (!path || !brillianceOpen() || player.brilliancePath === pathKey) return;
     if (player.brilliancePath) {
         if (player.gold < BRILLIANCE_PATH_CHANGE_GOLD) return showTreeNotice(`Changing your Path costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold; you have ${formatBig(player.gold)}.`, "path");
-        if (!window.confirm(`Change to the Path of the ${path.title} for ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold? Every Brilliance Mote is refunded.`)) return;
+        if (!confirmed) return void confirmPopup({ title: `Change to the Path of the ${path.title}?`, text: `Costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold. Every Brilliance Mote is refunded.`, ok: "Change Path" })
+            .then(yes => { if (yes && player) chooseBrilliancePath(pathKey, true) });
         spendGold(BRILLIANCE_PATH_CHANGE_GOLD)
     }
-    else if (!window.confirm(`Walk the Path of the ${path.title}? Choosing is free, but changing it later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.`)) return;
+    else if (!confirmed) return void confirmPopup({ title: `Walk the Path of the ${path.title}?`, text: `Choosing is free. Changing it later costs ${formatBig(BRILLIANCE_PATH_CHANGE_GOLD)} gold.`, ok: "Walk the Path" })
+        .then(yes => { if (yes && player) chooseBrilliancePath(pathKey, true) });
     keepVitalsProportional(() => {
         player.brilliancePath = pathKey;
         player.brilliance = {}
@@ -974,8 +1117,22 @@ function buyUpgrade(type) {
     renderAll()
 }
 
-// Orb merchant: each purchase of an orb raises that orb's price by ORB_PRICE_GROWTH, forever.
-const ORB_PRICE_GROWTH = 1.06;
+// Orb merchant: each purchase of an orb raises that orb's price by ORB_PRICE_GROWTH. Prices ease back down (2026-11-23):
+// every hour a map runs, each Mote's purchase count (player.orbsBought, kept fractional) shrinks by its ORB_PRICE_DECAY
+// share, a little on every heartbeat (decayOrbPrices). Town, the campaign and time with the game closed don't count.
+const ORB_PRICE_GROWTH = 1.06,
+    ORB_PRICE_DECAY = { exalted: .1, twisting: .1 }, ORB_PRICE_DECAY_BASE = .25; // share of the count lost per map hour
+let orbDecayAt = 0;
+function decayOrbPrices() {
+    const now = Date.now(), running = Boolean(player?.orbsBought && player.combatActive && player.mapRun),
+        elapsed = running && orbDecayAt ? Math.min(2000, Math.max(0, now - orbDecayAt)) : 0;
+    orbDecayAt = running ? now : 0;
+    if (!elapsed) return;
+    Object.keys(player.orbsBought).forEach(key => {
+        const left = player.orbsBought[key] * (1 - (ORB_PRICE_DECAY[key] ?? ORB_PRICE_DECAY_BASE)) ** (elapsed / 3600000);
+        player.orbsBought[key] = left < .01 ? 0 : left
+    })
+}
 const orbShop = {
     transmute: { name: "Sublime Mote", basePrice: 36 },
     alteration: { name: "Light Mote", basePrice: 54 },
@@ -1008,7 +1165,7 @@ const moteMutations = {
     binding: { alteration: 3 },
     chaos: { binding: 5 },
     scouring: { chaos: 3 },
-    exalted: { chaos: 5 },
+    exalted: { chaos: 10 },
     twisting: { exalted: 3 },
     annulment: { twisting: 30 },
     divine: { exalted: 80 },

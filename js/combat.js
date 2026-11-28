@@ -92,7 +92,12 @@ function showCritical(key, label, text) {
 function clearCritical(key) { document.querySelector(`#systemToastStack .toast.critical[data-key="${key}"]`)?.remove() }
 
 // Messages worth reading (errors, crafting results, deaths, lost portals) pop up as a toast.
-function notice(text) { showToast(`<small>${escapeHtml(text)}</small>`, "notice") }
+function notice(text) {
+    if (hasRealPage() && !el("benchModal").hidden) { benchResult = text; return } // shown under the Bench's item card
+    if (hasRealPage() && !el("vendorModal").hidden) { vendorNote = escapeHtml(text); return } // the Vendor's footer
+    if (hasRealPage() && !el("merchantModal").hidden) { merchantNote = escapeHtml(text); return } // the Merchant's footer
+    showToast(`<small>${escapeHtml(text)}</small>`, "notice")
+}
 
 // Large glowing "Level Up!" banner at the bottom of the screen.
 let levelUpTimer = null;
@@ -113,14 +118,31 @@ function showLevelUpBanner(level) {
     levelUpTimer = setTimeout(() => { banner.hidden = true; banner.classList.remove("showing") }, 3800)
 }
 
-// A Reflected Mote gets a big banner at the top of the screen instead of a toast: it pulses slowly, then fades away.
-function showMirrorBanner() {
-    if (!hasRealPage()) return;
-    const banner = document.createElement("div");
-    banner.className = "mirror-banner";
+// Grand drops: chase Uniques (Tier 0 and chase Heirlooms), Legendaries, Reflected Motes and drops a custom Loot Filter
+// "Announce" rule marks (drop.alert, from lootFilterAlert; coloured by rarity) get no toast. A drop the
+// Battleground shows lands under a pillar of light while the stage darkens round it (bgAddDrop, bgArt.drop); anywhere
+// else a big banner at the top of the screen pulses slowly, then fades away. `edge`: the stage's edge glows too.
+const GRAND_DROPS = {
+    chase: { top: "The Atanhoa bless you...", label: "Chase Unique" },
+    legendary: { top: "The Labyrinth yields a Legendary...", label: "Legendary Unique", edge: true },
+    mirror: { top: "The Atanhoa bless you...", label: "Absurdly Rare", edge: true },
+    filter: { top: "Hunted Loot Drops!", label: "Hunted Loot" }
+};
+// Which grand drop a drop ({ item } or { currency }) is, or "".
+const grandDropKind = drop => drop.currency === "mirror" ? "mirror" : isLegendary(drop.item) ? "legendary"
+    : drop.item?.rarity === "Unique" && (uniqueDefs[drop.item.uniqueKey]?.tier === 0 || isChaseHeirloom(drop.item)) ? "chase"
+    : drop.item && drop.alert ? "filter" : "";
+// What a grand drop says it is: a Loot Filter drop names the rule it matched.
+const grandDropLabel = drop => drop.grand === "filter" ? `${GRAND_DROPS.filter.label} · ${drop.alert}` : GRAND_DROPS[drop.grand].label;
+
+// Off the Battleground a Loot Filter banner reads "Hunted Loot Drops!" over its name, then the rule it matched.
+function showGrandDrop(kind, name, drop = {}) {
+    if (!hasRealPage() || (bg.collecting && !el("combatView").hidden)) return; // the Battleground shows it in the world
+    const def = GRAND_DROPS[kind], banner = document.createElement("div");
+    banner.className = `grand-banner grand-${kind}${drop.item ? ` grand-${drop.item.rarity.toLowerCase()}` : ""}`;
     banner.setAttribute("aria-live", "polite");
-    banner.innerHTML = `<span>The Atanhoa bless you...</span><b>A Reflected Mote has been found.</b><small>Absurdly Rare</small>`;
-    banner.addEventListener("animationend", event => { if (event.animationName === "mirror-banner-out") banner.remove() });
+    banner.innerHTML = `<span>${def.top}</span><b>${escapeHtml(name)}</b><small>${escapeHtml(kind === "filter" ? `Loot Filter · ${drop.alert}` : def.label)}</small>`;
+    banner.addEventListener("animationend", event => { if (event.animationName === "grand-banner-out") banner.remove() });
     el("levelUpBanner").after(banner)
 }
 
@@ -131,7 +153,7 @@ function dropCurrency(type) {
     bgDrop({ currency: type });
     const name = currencyNames[type],
         label = type === "mirror" ? "Extremely rare drop" : ["divine", "sacred", "dominance"].includes(type) ? "Very rare drop" : "Currency drop";
-    if (type === "mirror") showMirrorBanner();
+    if (type === "mirror") showGrandDrop("mirror", `${withArticle(currencyNames.mirror)} has been found.`);
     // No toast while you watch the Battleground: the Mote's label on the ground already says it.
     else if (!["transmute", "alteration"].includes(type) && !(bgOn() && !el("combatView").hidden)) showToast(`<span class="toast-label">${label}</span><b>${name}</b><small>You have ${player.currencies[type].toLocaleString()}</small>`, type, true, `currency|${type}`);
     if (type === "mirror") heroBark("mirror")
@@ -148,10 +170,10 @@ function dropTreasure(key) {
 
 // One-time pop-ups for a character's first gear, Unique, Treasure and Map found in combat (saved per character).
 const FIRST_DROP_POPUPS = {
-    item: ["First item!", "You've dropped an equipment piece. View its base, identify it if necessary, assess its value to your character, and make your choice. You may craft on it, sell it, or break it down for Motes at the Vendor. Keep your eye out for more gear on your journey."],
-    unique: ["Unique Found!", "You've found a Unique. These are special items, and enable characters to do specific things or greatly amplify specific builds. Wear it if it suits you, or break it down with the Vendor."],
-    treasure: ["Treasure Found!", "You've found a Treasure. These are special drops, and grant characters rewards in quantities or types not usually found from monsters. These can be Gold, Motes, or even Uniques. Right click them at the bottom of the Loot side panel in your inventory to open."],
-    map: ["Map Found!", "You've found a map. Maps are special currency and act as their own items, can be crafted on, and are enterable in the Endless Labyrinth as their own zones with tiers 1 through 10. They grant items and currency just like any other zone, but in much higher quantities."]
+    item: ["First item!", "Identify it, then weigh it against what you wear.\nEquip it, craft on it, sell it, or break it down for Motes at the Vendor."],
+    unique: ["Unique Found!", "Uniques bend a build around them.\nWear it if it fits, or break it down at the Vendor."],
+    treasure: ["Treasure Found!", "Treasures hold Gold, Motes or even a Unique.\nRight-click it under Loot in your Inventory to open it."],
+    map: ["Map Found!", "Maps are zones of their own in the Endless Labyrinth, Tiers 1 to 10.\nCraft on them like gear. They hold far more loot than the open zones."]
 };
 let firstDropQueue = [];
 function noteFirstDrop(key) {
@@ -173,6 +195,18 @@ function normalizeVitals() {
     player.hp = Math.min(player.hp, getLifeCap());
     player.mana = Math.min(player.mana, getMaxMana());
     player.es = Math.min(player.es, getMaxEs())
+}
+
+// Opening a map, Boss Key or the Labyrinth Depths starts you fresh: full Life, Mana and Energy Shield, and no
+// damage still owed (Dran's Heartstone, Unflinching), and Leech Vessel's save ready. Returning through a portal
+// into the same run does not.
+function freshForRun() {
+    player.hp = getLifeCap();
+    player.mana = getMaxMana();
+    player.es = getMaxEs();
+    player.heartstone = [];
+    player.unflinchingDefer = [];
+    player.bloodSaveReadyAt = 0
 }
 
 // Every class starts with two Coral Rings whose regeneration carries a fresh character through
@@ -215,6 +249,7 @@ function startGame() {
     enemy = null;
     showStartPanel(null);
     el("game").hidden = false;
+    restoreUiMemory();
     showTab("town");
     resumeCompany();
     renderAll();
@@ -222,19 +257,13 @@ function startGame() {
     if (firstCharacter) el("welcomeModal").hidden = false
 }
 
-// Hardcore: one life. The dead character's save is deleted; if no other character is left in this
-// mode, the mode's War Chest is deleted too, so the whole save is gone. Back to the main menu.
+// Hardcore: one life. The dead character's save is deleted; the mode's War Chest and Expedition Company stay,
+// so the next character can pick up what this one stored. Back to the main menu.
 function hardcoreDeath() {
     const name = `${classTitle()} (Level ${player.level})`;
-    let wiped = false;
     pauseCompany();
     try {
         if (player.saveId) deleteSave(player.saveId);
-        if (!listSavedGames().length) {
-            ["", "-backup", "-unreadable"].forEach(suffix => localStorage.removeItem(warbandKey(suffix)));
-            localStorage.removeItem(companyKey());
-            wiped = true
-        }
     } catch (error) {
         console.warn("Unable to delete the Hardcore save.", error)
     }
@@ -245,14 +274,16 @@ function hardcoreDeath() {
     document.querySelectorAll(".modal").forEach(modal => modal.hidden = true);
     el("game").hidden = true;
     showStartPanel();
-    showCritical("hardcore", "Fallen for good", `Your ${name} has died. In ${modeInfo().name} you only get one life: this character is gone for good.${wiped ? " It was your last character in this mode, so its save, War Chest and Expedition Company have been deleted." : ""}`)
+    showCritical("hardcore", "Fallen for good", `Your ${name} has died. In ${modeInfo().name} you only get one life: this character is gone for good. Your War Chest remains.`)
 }
 
 // Options > Main Menu: saves this character and leaves it for the main menu.
 function returnToMainMenu() {
-    if (!window.confirm("Return to the main menu? Your character is saved first.")) return;
-    flushAutosave();
-    leaveGame()
+    confirmPopup({ title: "Return to the main menu?", text: "Your character is saved first.", ok: "Main Menu" }).then(yes => {
+        if (!yes || !player) return;
+        flushAutosave();
+        leaveGame()
+    })
 }
 
 // Closes the running game for the main menu without saving (callers save first when they should).
@@ -278,11 +309,13 @@ function leaveGame() {
 // tab back to the game's page, which also drops fullscreen and keeps the page's "Run game" button.
 // Played from a file it closes the tab. If the browser refuses either, it falls back to the main menu.
 function exitGame() {
-    if (!window.confirm("Exit Gravewake? Your character is saved first.")) return;
-    flushAutosave();
-    const embedded = window.top !== window, page = embedded && hostPageUrl();
-    try { page ? window.top.location.href = page : window.close() } catch (e) { /* blocked */ }
-    setTimeout(leaveGame, embedded ? 1500 : 300)
+    confirmPopup({ title: "Exit Gravewake?", text: "Your character is saved first.", ok: "Exit" }).then(yes => {
+        if (!yes || !player) return;
+        flushAutosave();
+        const embedded = window.top !== window, page = embedded && hostPageUrl();
+        try { page ? window.top.location.href = page : window.close() } catch (e) { /* blocked */ }
+        setTimeout(leaveGame, embedded ? 1500 : 300)
+    })
 }
 
 // The game's itch.io page. Browsers usually tell an embedded game only the host's site, not the page.
@@ -329,10 +362,12 @@ function beginCombat() {
 // The Labyrinth Depths has no portals: leaving keeps your place, but a boss fight starts over.
 function returnToTown() {
     const run = player.combatActive && player.mapRun;
-    if (run && !run.depths && run.portals <= 1 && !window.confirm("This is your last portal. Leaving now loses the map. Leave anyway?")) return;
-    leaveForTown()
+    if (!(run && !run.depths && run.portals <= 1)) return leaveForTown();
+    confirmPopup({ title: "Leave on your last portal?", text: "Leaving now loses the map.", ok: "Leave", danger: true })
+        .then(yes => { if (yes && player?.combatActive && player.mapRun === run) leaveForTown() })
 }
 function leaveForTown() {
+    setCombatPaused(false);
     const leavingMap = player.mapRun && player.combatActive,
         depths = Boolean(player.mapRun?.depths);
     player.combatActive = false;
@@ -494,14 +529,19 @@ function applyStatus(key, seconds, maxStacks = 1) {
 
 // How much more damage the current enemy takes from your hits and damage over time.
 function enemyDamageTakenMultiplier(element) {
-    return (1 + (statusStacks("shock") ? shockEffect() : 0) + (statusStacks("stance") ? STANCE_DAMAGE_TAKEN : 0) + .05 * statusStacks("wither") + (statusStacks("chill") ? brillianceValue("brl_frostborn", "taken") : 0))
+    return (1 + (statusStacks("shock") ? shockEffect() : 0) + (statusStacks("stance") ? STANCE_DAMAGE_TAKEN : 0) + .05 * statusStacks("wither"))
         * (element === "Physical" ? 1 + .06 * statusStacks("rend") : 1)
         * (enemyHasMod("armoured") ? .7 : 1)
+        * (uniqueStat("staggerTakenMore") && isStaggered() ? 1 + uniqueStat("staggerTakenMore") : 1)
 }
+const RIMEWAKE_CHILL_SECONDS = 2;
 
-// How much of its damage the current enemy still deals (Chill, broken stance).
+// How much of its damage the current enemy still deals (Chill, broken stance, Depths and Labyrinth boss enrage).
+// Windcleaver: Cleaved enemies deal less damage per stack.
+// A pack hits for its living share: each slain member takes its part of the pack's damage away (bosses and Echoes have no pack).
+const packLivingShare = foe => foe && !foe.boss && foe.packSize > 1 ? standingMembers(foe) / foe.packSize : 1;
 function enemyDamageDealtMultiplier() {
-    return (1 - (statusStacks("chill") ? CHILL_EFFECT : 0)) * (1 - (statusStacks("stance") ? STANCE_DAMAGE_DEALT : 0)) * depthsBossDamageMore()
+    return packLivingShare(enemy) * (1 - uniqueStat("cleaveWeaken") * (enemy?.cleaved || 0)) * (1 - (statusStacks("chill") ? CHILL_EFFECT : 0)) * (1 - (statusStacks("stance") ? STANCE_DAMAGE_DEALT : 0)) * depthsBossDamageMore() * labBossDamageMore() * mindscapeDamageMore()
 }
 
 // Brilliance "more" damage for your damage over time of one kind (Pyre Lord, Bloodletter, Plague Coil, Ancestral Ward).
@@ -518,6 +558,7 @@ const dotDurationMore = () => 1 + runeStat("dotDuration") + getPassiveStats().do
 
 // Ignite: only the strongest burn applies (Pyre Lord: stacks up to its max). Poison: stacks without limit.
 // Bleed: up to `max` stacks (Bloodletter raises it).
+let hitStruck = 1;
 function addDot(kind, perSecond, duration, max = Infinity) {
     perSecond *= dotMore(kind);
     if (perSecond <= 0) return;
@@ -529,13 +570,13 @@ function addDot(kind, perSecond, duration, max = Infinity) {
     if (kind === "ignite" && !brillianceRank("brl_pyreLord")) {
         const current = enemy.dots.find(dot => dot.kind === "ignite");
         if (current) {
-            if (perSecond >= current.perSecond) Object.assign(current, { perSecond, remaining: duration, duration });
+            if (perSecond >= current.perSecond) Object.assign(current, { perSecond, remaining: duration, duration, struck: hitStruck });
             return
         }
     }
     const same = enemy.dots.filter(dot => dot.kind === kind);
     if (same.length >= max) enemy.dots.splice(enemy.dots.indexOf(same.reduce((low, dot) => dot.perSecond < low.perSecond ? dot : low)), 1);
-    enemy.dots.push({ kind, perSecond, remaining: duration, duration })
+    enemy.dots.push({ kind, perSecond, remaining: duration, duration, struck: hitStruck })
 }
 
 // Taerkan's Undying Ember: when a pack dies (defeatEnemy), its ailments (damage over time, Shock, Chill and
@@ -559,12 +600,15 @@ function queueAilments(foe, kinds = null, reset = true) {
 // Blood Price stop you gaining Frenzy / Endurance Charges at all.
 const maxFrenzyCharges = () => CHARGE_MAX + brillianceValue("brl_frenzied", "max", false) + uniqueStat("maxFrenzy") + getGearStats().twistedCharges,
     maxEnduranceCharges = () => CHARGE_MAX + brillianceValue("brl_chargemaster", "max", false) + uniqueStat("maxEndurance") + getPassiveStats().maxEndurance + getGearStats().twistedCharges,
-    maxPowerCharges = () => CHARGE_MAX + brillianceValue("brl_inklingsOfPower", "max", false) + uniqueStat("maxPower") + getGearStats().twistedCharges,
+    // Jiiran Smoke-Censer: Maximum Power Charges is 1.
+    maxPowerCharges = () => uniqueStat("singlePowerCharge") ? 1 : CHARGE_MAX + brillianceValue("brl_inklingsOfPower", "max", false) + uniqueStat("maxPower") + getGearStats().twistedCharges,
     // Passives and uniques add increased Charge Duration.
     chargeDuration = () => CHARGE_DURATION * (1 + getPassiveStats().chargeDuration + getGearStats().chargeDuration + uniqueStat("chargeDuration"));
 
 // Charges you have now, or (sustained, for estimates) what you'd hold on average in a long fight (sustainedCharges).
+// Spent Fletching: no Frenzy Charges at all for a moment after one is spent (even with Frenzied Hunt).
 function frenzyCharges(skill = getSkillStats(player.skill), sustained = false) {
+    if (!sustained && buffStacks("fletchSpent")) return 0;
     if (brillianceRank("brl_frenzied")) return maxFrenzyCharges();
     return sustained ? sustainedCharges("frenzy", skill) : Math.min(buffStacks("frenzy"), maxFrenzyCharges())
 }
@@ -580,7 +624,7 @@ const chargeCount = (skill, sustained = false) => enduranceCharges(sustained) + 
 
 // Charges of one type refresh together.
 function gainCharge(key, max, duration) {
-    if (max < 1) return;
+    if (max < 1 || (key === "frenzy" && buffStacks("fletchSpent"))) return;
     const below = buffStacks(key) < max;
     if (below) player.buffs.push({ key, remaining: duration });
     player.buffs.forEach(buff => { if (buff.key === key) buff.remaining = duration });
@@ -601,11 +645,13 @@ function gainEnduranceCharge() { gainTypedCharge("endurance") }
 
 function gainPowerCharge() { gainTypedCharge("power") }
 
-const classChargeGain = { marauder: gainEnduranceCharge, witch: gainPowerCharge, ranger: gainFrenzyCharge };
+// Each class's own charge type (classes[key].charge, js/data.js).
+const classCharge = (classKey = player?.classKey) => classes[classKey]?.charge || null;
+function gainClassCharge() { if (classCharge()) gainTypedCharge(classCharge()) }
 
 // Your class's charge: a small chance on every kill, and a chance on its own trigger that rises with
 // the stat it scales from, up to CHARGE_TRIGGER_MAX at the cap (charges' own bonuses don't count).
-function rollClassCharge(chance) { if (Math.random() < chance) classChargeGain[player.classKey]?.() }
+function rollClassCharge(chance) { if (Math.random() < chance) gainClassCharge() }
 
 const blockChargeChance = () => CHARGE_TRIGGER_MAX * Math.min(1, getBlockChance() / getMaxBlock()),
     castChargeChance = () => CHARGE_TRIGGER_MAX * clamp(castSpeedIncrease(), 0, 1),
@@ -641,7 +687,7 @@ function tryPoisebreakerStun() {
     enemy.stunImmuneUntil = now + duration + (enemy.boss ? BOSS_STUN_IMMUNITY : STUN_IMMUNITY);
 }
 
-// Damage queued for the next monster (Arc's chain, Infernal Blow's explosion). burn: Burning damage per
+// Damage queued for the next monster (Infernal Blow's explosion). burn: Burning damage per
 // second it also starts on that monster for EXPLODE_BURN_SECONDS (Taerkan's Fall).
 const EXPLODE_BURN_SECONDS = 8;
 
@@ -678,8 +724,25 @@ function applyPendingCarry(foe) {
     const dealt = Math.min(Math.floor(carry.damage), foe.maxHp - 1);
     if (dealt <= 0) return;
     foe.hp -= dealt;
-    foe.carried = dealt; // Gravecaller's Talon ignores carried damage for its opening crit
+    foe.carried = dealt; // carried damage doesn't count against an enemy's Life share (enemyLifeShare)
 }
+
+// An enemy's Life as a share of its maximum, damage carried in from the last kill not counted (so an overkill never
+// spoils "full Life" effects). Full Life: the whole of it. Low Life: below LOW_LIFE, the player's own line.
+const enemyLifeShare = (foe = enemy) => foe ? Math.min(1, (foe.hp + (foe.carried || 0)) / foe.maxHp) : 0,
+    enemyAtFullLife = (foe = enemy) => enemyLifeShare(foe) >= 1,
+    enemyOnLowLife = (foe = enemy) => Boolean(foe) && foe.hp < foe.maxHp * LOW_LIFE;
+
+// Stagger: the monster loses its next attack. Afterwards it can't be Staggered for STAGGER_IMMUNITY seconds
+// (bosses BOSS_STAGGER_IMMUNITY); "Staggered" effects count from the Stagger until that window ends.
+function tryStagger(chance) {
+    const now = enemy.fightSeconds || 0;
+    if (enemy.staggered || now < (enemy.staggerImmuneUntil || 0) || Math.random() >= chance) return;
+    enemy.staggered = true
+}
+const staggerWindow = (foe = enemy) => Boolean(foe && (foe.staggered || (foe.fightSeconds || 0) < (foe.staggerImmuneUntil || 0)));
+// The one test for "Staggered" effects (runes, uniques): Staggered until the immunity ends, or Frozen or Stunned.
+const isStaggered = (foe = enemy) => Boolean(foe) && (staggerWindow(foe) || foe.status?.freeze?.remaining > 0 || foe.status?.stun?.remaining > 0);
 
 // A skill's on-hit mechanic, after the hit has landed.
 function applyOnHitEffects(skill, hitDamage, critical) {
@@ -687,11 +750,13 @@ function applyOnHitEffects(skill, hitDamage, critical) {
         split = damageSplit(skill),
         // Damage over time below starts from this (Perfect Agony makes it as strong as a crit's); the Aftershock from the hit.
         damage = perfectAgonyDot(hitDamage, critical, skill);
-    if ((fx.stagger && Math.random() < fx.stagger) || (fx.shieldStagger && hasShield() && Math.random() < fx.shieldStagger)) enemy.staggered = true;
+    tryStagger((fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (uniqueStat("slamStagger") && skill.tags?.includes("Slam") ? 1 : 0));
     if (uniqueStat("powerOnHit") && Math.random() < uniqueStat("powerOnHit")) gainPowerCharge();
     // A pending Aftershock keeps its timer, so fast hits add to it instead of putting it off forever.
-    if (fx.aftershock) enemy.aftershock = { damage: (enemy.aftershock?.damage || 0) + hitDamage * fx.aftershock.share, delay: enemy.aftershock?.delay ?? fx.aftershock.delay };
-    if (uniqueStat("staggerChance") && skill.type === "attack" && Math.random() < uniqueStat("staggerChance")) enemy.staggered = true;
+    if (fx.aftershock) enemy.aftershock = { damage: (enemy.aftershock?.damage || 0) + hitDamage * fx.aftershock.share, delay: enemy.aftershock?.delay ?? fx.aftershock.delay, struck: Math.max(enemy.aftershock?.struck || 1, hitStruck) };
+    if (uniqueStat("staggerChance") && skill.type === "attack") tryStagger(uniqueStat("staggerChance"));
+    // Rimewake Wand: Spell Hits Chill.
+    if (uniqueStat("spellChill") && skill.type === "spell" && !runeStat("noAilments")) applyStatus("chill", RIMEWAKE_CHILL_SECONDS);
     // Rune of Elemental Focus: no ailments or debuffs from any source.
     if (runeStat("noAilments")) return;
     // Rune of the Flensing: Physical hits Rend, and every Rend stacks higher.
@@ -740,7 +805,7 @@ function tryFreeze(chance, duration) {
 }
 
 // Frostborn doubles your Freeze chances; the Rune of Hypothermia raises them too.
-const freezeChanceMore = () => (brillianceRank("brl_frostborn") ? 2 : 1) * (1 + runeStat("freezeMore"));
+const freezeChanceMore = () => 1 + runeStat("freezeMore");
 const TRIBAL_FURY_IGNITE = .20, TRIBAL_FURY_SECONDS = 3, PATH_WITHER_SECONDS = 6;
 
 // Ailments from the Tribal Fury keystone and Brilliance end nodes, after a hit lands.
@@ -769,18 +834,27 @@ function tickEnemyEffects() {
     // Taerkan's Undying Ember: damage over time deals its damage faster (each second spends more of its duration).
     // Ancestral Rites: faster too, but less against bosses.
     const rate = 1 + uniqueStat("dotFaster") + brillianceValue("brl_ancestralRites", "faster"),
-        bossLess = enemy.boss ? 1 - brillianceValue("brl_ancestralRites", "boss") : 1;
+        bossLess = enemy.boss ? 1 - brillianceValue("brl_ancestralRites", "boss") : 1,
+        standing = standingMembers(enemy), spreads = [];
+    // An ailment from an Area hit burns every member that hit struck (still standing): the front one takes its
+    // full damage, the others AOE_SPLASH of it each, like the hit.
+    const areaPart = (element, main, struck) => {
+        const n = Math.min(struck || 1, standing);
+        if (n > 1) spreads.push([main, n]);
+        addPart(element, main * (1 + AOE_SPLASH * (n - 1)))
+    };
     enemy.dots = enemy.dots.filter(dot => {
         const seconds = Math.min(rate, dot.remaining);
-        addPart(uniqueStat("chaosOnly") ? "Chaos" : DOT_ELEMENTS[dot.kind] || "Physical", dot.perSecond * seconds * bossLess);
+        areaPart(uniqueStat("chaosOnly") ? "Chaos" : DOT_ELEMENTS[dot.kind] || "Physical", dot.perSecond * seconds * bossLess, dot.struck);
         return (dot.remaining -= seconds) > 0
     });
     if (enemy.aftershock && --enemy.aftershock.delay <= 0) {
         // An echo of the hit: Physical, or Chaos under Path of Corruption (chaosOnly), whose hits are all Chaos.
-        addPart(uniqueStat("chaosOnly") ? "Chaos" : "Physical", enemy.aftershock.damage);
+        areaPart(uniqueStat("chaosOnly") ? "Chaos" : "Physical", enemy.aftershock.damage, enemy.aftershock.struck);
         enemy.aftershock = null
     }
     if (total <= 0 || enemy.immune > 0) return;
+    if (spreads.length) enemy.packBars = spreads.reduce((bars, [main, n]) => spreadOnBars(bars, main, main * AOE_SPLASH, n), packBarLife(enemy));
     const dealt = Math.max(1, Math.floor(total));
     // Only the Ranger's own leech also counts damage over time; every other leech counts hits only.
     if (classes[player.classKey].leech) addLeech("life", Math.min(dealt, enemy.hp) * classes[player.classKey].leech);
@@ -857,7 +931,6 @@ function ailmentDps(sources, gap, max, faster, keepsNewest = max > 1) {
 
 // Your charges in that fight: every gain refreshes all charges of the type, and they expire together
 // chargeDuration() after the last one.
-const classChargeType = { marauder: "endurance", witch: "power", ranger: "frenzy" };
 let estimatingCharges = false;
 // Which bolt of the current cast is landing (0 = the first). Spark, Barrage and other multi-bolt skills
 // hit once per bolt; the Battleground swings the hero only on the first one (see bgStrike).
@@ -879,7 +952,7 @@ function sustainedCharges(type, skill = getSkillStats(player.skill)) {
 // Chances per second to gain a charge of this type: [tries per second, chance each].
 function chargeGains(type, skill) {
     const fx = skill.effects || {},
-        own = classChargeType[player.classKey] === type,
+        own = classCharge() === type,
         casts = estimateUsesPerSecond(skill) * (1 + extraHitChance(skill)),
         attacks = MONSTER_ATTACKS_PER_SECOND * (1 - getEvadeChance() / 100),
         block = getBlockChance() / 100,
@@ -918,7 +991,8 @@ function getDpsBreakdown() {
         gap = 1 / hitsPerSecond,
         // Crits: Snipe's crits hit harder, Windcleaver's grow to 10 Cleaved stacks, the Novastaff's repeat always
         // crits for triple. critShare/critHit: how many hits crit, and how hard they hit on average.
-        crit = getCritChance(skill, true) / 100,
+        // Silverbranch: its twin arrows (their share of hits) never crit.
+        crit = getCritChance(skill, true) / 100 * (!isSpell && uniqueStat("twinNoCrit") ? 1 - twinArrowChance() / (1 + repeats) : 1),
         multi = getCritMultiplier(true, skill),
         normal = (1 + repeats) / (1 + repeats + nova),
         critMulti = multi * (1 + (fx.critMore || 0)) * (!isSpell && uniqueStat("cleave") ? 1 + CLEAVE_PER_STACK * CLEAVE_MAX : 1),
@@ -940,9 +1014,8 @@ function getDpsBreakdown() {
         stance = ailing && fx.stance ? debuffStacks([[1, fx.stance.duration]], gap) : 0,
         freezeSources = [fx.freeze && [fx.freeze.chance * freezeChanceMore(), fx.freeze.duration], uniqueStat("coldFreeze") && split.Cold && [uniqueStat("coldFreeze") * freezeChanceMore(), 1], uniqueStat("petrifyChance") && [uniqueStat("petrifyChance"), 1]].filter(Boolean),
         frozen = ailing ? debuffStacks(freezeSources, gap) : 0,
-        chillSources = [fx.chill && [1, fx.chill.duration], uniqueStat("coldChill") && split.Cold && [1, 2], fury && [fury, 2]].filter(Boolean),
+        chillSources = [fx.chill && [1, fx.chill.duration], uniqueStat("coldChill") && split.Cold && [1, 2], fury && [fury, 2], uniqueStat("spellChill") && isSpell && [1, RIMEWAKE_CHILL_SECONDS]].filter(Boolean),
         chilled = ailing ? debuffStacks(chillSources, gap) : 0,
-        chill = brillianceRank("brl_frostborn") ? chilled : 0,
         witherSources = ailing ? [fx.wither && [1, fx.wither.duration, fx.wither.max], uniqueStat("chaosWither") && split.Chaos && [1, 6, 6],
             brillianceRank("brl_witheringPresence") && split.Chaos && [1, PATH_WITHER_SECONDS, 1], brillianceRank("brl_entropicBloom") && (fx.drain || fx.poison) && [1, PATH_WITHER_SECONDS, 6],
             runeStat("witherTouch") && [split.Chaos ? 1 : runeStat("witherTouch"), 6, RUNE_WITHER_MAX]].filter(Boolean) : [],
@@ -952,12 +1025,15 @@ function getDpsBreakdown() {
         // Runes against Ignited, Chilled or Frozen, and Staggered, Stunned or Frozen monsters (runeTargetMore):
         // each condition's share of the fight. A Stagger lasts until the monster's next attack (one a second).
         igniteSources = ailing ? [fx.ignite && [fx.ignite.chance, fx.ignite.duration * dotDurationMore()], uniqueStat("fireIgnite") && split.Fire && [1, 4 * dotDurationMore()], fury && [fury, TRIBAL_FURY_SECONDS * dotDurationMore()]].filter(Boolean) : [],
-        staggerChance = Math.min(1, (fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (skill.type === "attack" ? uniqueStat("staggerChance") : 0)),
-        staggered = 1 - (1 - cappedSuccesses(hitsPerSecond / MONSTER_ATTACKS_PER_SECOND / 2, staggerChance, 1)) * (1 - frozen),
+        staggerChance = Math.min(1, (fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (skill.type === "attack" ? uniqueStat("staggerChance") : 0) + (uniqueStat("slamStagger") && skill.tags?.includes("Slam") ? 1 : 0)),
+        // A Stagger costs the monster one attack, then STAGGER_IMMUNITY seconds of immunity: at most 1 in (1 + immunity) attacks.
+        staggerShare = Math.min(cappedSuccesses(hitsPerSecond / MONSTER_ATTACKS_PER_SECOND / 2, staggerChance, 1), 1 / (1 + STAGGER_IMMUNITY * MONSTER_ATTACKS_PER_SECOND)),
+        // Staggered (isStaggered): from the Stagger until its immunity ends, or Frozen.
+        staggered = 1 - (1 - (staggerChance > 0 ? Math.min(1, staggerShare * (1 + STAGGER_IMMUNITY * MONSTER_ATTACKS_PER_SECOND)) : 0)) * (1 - frozen),
         runeTaken = (1 + runeStat("vsIgnitedMore") * (igniteSources.length ? debuffStacks(igniteSources, gap) : 0)) * (1 + runeStat("vsChilledMore") * (1 - (1 - chilled) * (1 - frozen)))
             // The Kindled Beam is counted like Execute: packs die before a full beam, bosses and Rares don't.
             * (1 + runeStat("vsStaggeredMore") * staggered) * (1 + runeStat("beamMore") * KINDLED_BEAM_MAX * EXECUTE_SHARE),
-        taken = (1 + shock * shockEffect() + stance * STANCE_DAMAGE_TAKEN + .05 * wither + chill * brillianceValue("brl_frostborn", "taken")) * (1 + .06 * rend * (split.Physical || 0)) * runeTaken;
+        taken = (1 + shock * shockEffect() + stance * STANCE_DAMAGE_TAKEN + .05 * wither) * (1 + .06 * rend * (split.Physical || 0)) * runeTaken * (1 + uniqueStat("staggerTakenMore") * staggered);
     // Damage over time, as instances per hit (addDot, applyOnHitEffects, applyPathAilments). Where only the strongest
     // instances stay, crits' instances win, so each source is split into its crit and non-crit instances.
     const faster = 1 + uniqueStat("dotFaster") + brillianceValue("brl_ancestralRites", "faster"),
@@ -1028,7 +1104,7 @@ function performPlayerAttack() {
     const skill = getSkillStats(player.skill),
         isSpell = skill.type === "spell",
         fx = skill.effects || {};
-    let cost = getManaCost(skill), lifeCost = 0;
+    let cost = getManaCost(skill), lifeShare = 0;
     if (!skillWeaponReady()) {
         if (!player.weaponWarned) notice(`${skill.name} needs a ${skillWeaponLabel(skill)} in your main hand.`);
         player.weaponWarned = true;
@@ -1043,20 +1119,20 @@ function performPlayerAttack() {
     const bolts = skill.minion ? armyFighting() : (fx.bolts || 1);
     if (!bolts) return "empty";
     // Rune of Sacrifice: without the Mana for its share, pay that part with Life (never the last of it).
-    if (getSkillResource() < cost && runeStat("sacrificeCost") && getSkillResource() >= cost - sacrificeManaCost() && player.hp > sacrificeLifeCost()) {
+    if (getSkillResource() < cost && runeStat("sacrificeCost") && getSkillResource() >= cost - sacrificeManaCost() && canPayLifeCost(runeStat("sacrificeCost") * SACRIFICE_LIFE_SHARE)) {
         cost -= sacrificeManaCost();
-        lifeCost = sacrificeLifeCost()
+        lifeShare = runeStat("sacrificeCost") * SACRIFICE_LIFE_SHARE
     }
     if (getSkillResource() < cost) return "empty";
     paySkillCost(cost);
-    player.hp -= lifeCost;
+    if (lifeShare) payLifeCost(lifeShare);
     // Taerkan's Hunger burns part of the Mana left after each cast.
     if (uniqueStat("manaBurn")) player.mana -= player.mana * uniqueStat("manaBurn");
     // Bone Commander: the army's volley can strike twice.
     const extraChance = repeatChance(skill),
         casts = [{ repeat: false }];
     // Idol of the Fox: a spell's repeat targets a random monster of the pack.
-    if (Math.random() < extraChance) casts.push({ repeat: true, random: isSpell && uniqueStat("foxEcho") > 0 });
+    if (Math.random() < extraChance && payNovaRepeat(isSpell)) casts.push({ repeat: true, random: isSpell && uniqueStat("foxEcho") > 0 });
     // Twin Arrows: a bow attack can loose a free second arrow.
     if (!isSpell && Math.random() < twinArrowChance()) casts.push({ repeat: true, twin: true });
     // The Novastaff: a spell can be cast again; the repeat always crits, that crit is increased by 200%, and it costs double Mana.
@@ -1086,13 +1162,27 @@ function performPlayerAttack() {
     return "hit"
 }
 
+// The Novastaff: each spell repeat costs part of maximum Life (Energy Shield with Chaos Inoculation), never the last
+// point of it; without enough, the repeat doesn't happen. True if the repeat goes ahead.
+function payNovaRepeat(isSpell) {
+    const share = isSpell ? uniqueStat("novaLifeCost") : 0;
+    return !share || payLifeCost(share)
+}
+
 // Unstable Dynamo: every DYNAMO_EVERY hits Shock the enemy and add Lightning Damage equal to
 // uniqueStat("dynamo") × your weapon's Base Damage (Base Spell Damage for caster weapons).
 const DYNAMO_EVERY = 3,
     FELINE_COOLDOWN = 15, // Idol of the Feline
     FELINE_SECONDS = 3,
     BLOOD_RESERVE_MAX = .5, // Leech Vessel: the Blood Reserve holds up to 50% of maximum Life
-    BLOOD_IMMUNE_SECONDS = 2;
+    BLOOD_IMMUNE_SECONDS = 2,
+    BLOOD_SAVE_COOLDOWN = 60; // Leech Vessel: seconds of combat before the Blood Reserve can save you again
+
+// Leech Vessel: seconds of combat until the Blood Reserve can save you again (0 when ready).
+const bloodSaveCooldown = () => Math.max(0, (player.bloodSaveReadyAt || 0) - player.lifetime.combatSeconds);
+// The Blood Reserve's size, and whether it is full. A reserve under 1 Life (Chaos Inoculation) is never full.
+const bloodReserveMax = () => getMaxHp() * BLOOD_RESERVE_MAX,
+    bloodReserveFull = () => bloodReserveMax() >= 1 && (player.bloodReserve || 0) >= bloodReserveMax() - 1;
 
 function dynamoHit() {
     if (!uniqueStat("dynamo") || (player.dynamoHits = (player.dynamoHits || 0) + 1) % DYNAMO_EVERY) return;
@@ -1125,6 +1215,7 @@ const leechPoolMax = pool => pool === "es" ? getMaxEs() : getMaxHp();
 const leechPoolFull = pool => pool === "es" ? player.es >= getMaxEs() : player.hp >= getLifeCap();
 
 function recoverLeech(pool, amount) {
+    amount *= 1 - mapModTotal("playerLeech") / 100; // Mindscape "less Recovery"
     if (pool === "es") player.es = Math.min(getMaxEs(), player.es + amount);
     else player.hp = Math.min(getLifeCap(), player.hp + amount)
 }
@@ -1160,10 +1251,10 @@ function tickLeech() {
 
 // How many pack members a hit of this skill strikes, and the share of the hit each extra member takes.
 function packTargets(skill) {
-    const standing = packMemberLife(enemy).filter(life => life > 0).length;
-    return skill.target === "aoe" ? standing : skill.target === "chain" ? Math.min(standing, 1 + CHAIN_TARGETS) : 1
+    // Counted from the pack's bars: Area splash wounds every member it strikes, so they stay standing together.
+    return skill.target === "aoe" ? standingMembers(enemy) : 1
 }
-const packSplash = skill => skill.target === "aoe" ? AOE_SPLASH : skill.target === "chain" ? CHAIN_SPLASH : 0;
+const packSplash = skill => skill.target === "aoe" ? AOE_SPLASH : 0;
 
 // Raise Army: adds a minion's hit to its volley, and on the volley's last hit (or the kill) shows the whole volley.
 function showVolley(cast, split, total, critical) {
@@ -1181,6 +1272,17 @@ function showVolley(cast, split, total, critical) {
     row.classList.add("army-strike");
 }
 
+// Army Guard: one minion figure flinches as the army takes part of a hit for you (visual only; figures take turns).
+let armyFlinchIndex = 0;
+function armyGuardFlinch() {
+    const figures = el("armyRow")?.querySelectorAll?.(".army-figure");
+    if (!figures?.length) return;
+    const figure = figures[armyFlinchIndex++ % figures.length];
+    figure.classList.remove("army-flinch");
+    void figure.offsetWidth;
+    figure.classList.add("army-flinch")
+}
+
 // One hit (or one Spark bolt) of the current skill. Returns true if it killed the enemy.
 function landHit(skill, cast) {
     const passives = getPassiveStats(),
@@ -1188,7 +1290,8 @@ function landHit(skill, cast) {
         isSpell = skill.type === "spell";
     let damage = calculateHitDamage(skill) * (fx.bolts ? fx.boltDamage : 1) * (cast.retaliate || 1);
     // Gravecaller's Talon: hits on a (nearly) unhurt enemy always crit; damage carried in from the last kill doesn't count.
-    const critical = cast.nova || (uniqueStat("openingCrit") && !uniqueStat("noCrit") && enemy.hp + (enemy.carried || 0) >= enemy.maxHp * .9) || Math.random() * 100 < getCritChance(skill);
+    // Silverbranch: twin arrows can't crit.
+    const critical = !(cast.twin && uniqueStat("twinNoCrit")) && (cast.nova || (uniqueStat("openingCrit") && !uniqueStat("noCrit") && enemyLifeShare() >= .9) || Math.random() * 100 < getCritChance(skill));
     damage *= cast.nova ? getCritMultiplier(false, skill) * 3 : critical ? getCritMultiplier(false, skill) * (1 + (fx.critMore || 0)) : nonCritFactor(skill);
     // Windcleaver: crits hit harder per Cleaved stack (CLEAVE_PER_STACK, data.js), then add a stack.
     if (critical && !isSpell && uniqueStat("cleave")) {
@@ -1196,7 +1299,7 @@ function landHit(skill, cast) {
         enemy.cleaved = Math.min(CLEAVE_MAX, (enemy.cleaved || 0) + 1)
     }
     if (fx.ramp) damage *= 1 + fx.ramp * ((enemy.beam || 1) - 1);
-    if (fx.openingShot && enemy.hp >= enemy.maxHp) damage *= 1 + fx.openingShot;
+    if (fx.openingShot && enemyAtFullLife()) damage *= 1 + fx.openingShot;
     if (fx.execute) damage *= 1 + fx.execute * (1 - enemy.hp / enemy.maxHp);
     // Runes against an Ignited, Chilled or Staggered enemy; the Kindled Beam builds on the same pack.
     damage *= runeTargetMore(enemy);
@@ -1216,7 +1319,7 @@ function landHit(skill, cast) {
         showFloatText("enemyFloatText", "Immune", "miss");
         return false
     }
-    // Area and Chain skills also hit other pack members; on-hit effects and leech use the main hit only.
+    // Area skills also hit other pack members; on-hit effects and leech use the main hit only.
     const struck = packTargets(skill),
         total = Math.floor(damage * (1 + packSplash(skill) * (struck - 1))),
         lifeBefore = enemy.hp;
@@ -1229,7 +1332,7 @@ function landHit(skill, cast) {
         enemy.hp = 0;
     }
     // Leech Vessel: part of the damage dealt fills the Blood Reserve.
-    if (uniqueStat("bloodReserve")) player.bloodReserve = Math.min(getMaxHp() * BLOOD_RESERVE_MAX, (player.bloodReserve || 0) + Math.min(total, lifeBefore) * uniqueStat("bloodReserve"));
+    if (uniqueStat("bloodReserve")) player.bloodReserve = Math.min(bloodReserveMax(), (player.bloodReserve || 0) + Math.min(total, lifeBefore) * uniqueStat("bloodReserve"));
     if (critical) track("crits");
     // Hordethinner: Critical Strikes grant Adrenaline.
     if (critical && uniqueStat("adrenalineOnCrit")) addBuff("adrenaline", 5);
@@ -1242,7 +1345,7 @@ function landHit(skill, cast) {
     // Ranger: a Critical Strike can grant a Frenzy Charge.
     if (critical && player.classKey === "ranger") rollClassCharge(critChargeChance(skill));
     // Laak's Rune: every Critical Strike grants your class's charge.
-    if (critical && runeStat("critCharge")) classChargeGain[player.classKey]?.();
+    if (critical && runeStat("critCharge")) gainClassCharge();
     if (total > player.lifetime.highestHit) player.lifetime.highestHit = total;
     addLeech("life", damage * (getLifeLeech() + (split.Chaos || 0) * getChaosLeech()));
     addLeech("es", damage * getEsLeech());
@@ -1253,7 +1356,10 @@ function landHit(skill, cast) {
         const parts = Object.entries(split).map(([element, share]) => [element, formatBig(Math.max(1, Math.floor(total * share)))]);
         showFloatText("enemyFloatText", parts.map(([element, amount]) => dmgTag(amount, element)).join(" ") + (critical ? "!" : ""), critical ? "crit" : "");
     }
+    // Ailments from an Area hit afflict every member it struck (hitStruck, read by addDot and Aftershock).
+    hitStruck = struck;
     applyOnHitEffects(skill, damage, critical);
+    hitStruck = 1;
     dynamoHit();
     if (enemy.hp > 0) {
         tryPoisebreakerStun();
@@ -1305,18 +1411,26 @@ function performEnemyAttack(followUp = false) {
     if (enemy.staggered || statusStacks("freeze") || statusStacks("stun")) {
         const state = enemy.staggered ? "Staggered" : statusStacks("freeze") ? "Frozen" : "Stunned";
         showFloatText("playerFloatText", state === "Staggered" ? "Stagger" : state, "miss");
+        if (enemy.staggered) enemy.staggerImmuneUntil = (enemy.fightSeconds || 0) + (enemy.boss ? BOSS_STAGGER_IMMUNITY : STAGGER_IMMUNITY);
         enemy.staggered = false;
         return
     }
     // A Depths boss may be ready to slam (its kind says what the slam ignores), and Laak and Hank alternate damage types.
     const slam = depthsBossSlam();
     gateBossTurn(true);
+    // The hit's type is known before the evade roll (Laak's Ghoststeps: Lucky against Physical and Chaos hits).
+    const type = slam === "elemental" ? ["fire", "cold", "lightning"][roll(0, 2)] : enemy.damageType || "physical",
+        ghost = uniqueStat("ghostSteps") > 0,
+        elementalHit = ["fire", "cold", "lightning"].includes(type);
     // Order: evade → block → armour / resistance → damage reduction → Mind Over Matter → Energy Shield → life.
-    if (slam !== "evasion" && Math.random() * 100 < getEvadeChance(enemy.level)) {
+    if (slam !== "evasion" && Math.random() * 100 < getEvadeChance(enemy.level, ghost && !elementalHit)) {
         track("hitsEvaded");
         recordAvoidedHit("evade");
         showFloatText("playerFloatText", "Evade", "miss");
         runeAvoidHeal();
+        // Mistwalker's Hood and Hastened Gait: an Evade grants their buff.
+        if (uniqueStat("mistwalk")) addBuff("mistwalk", MISTWALK_SECONDS);
+        if (uniqueStat("evadeHaste")) addBuff("evadeHaste", EVADE_HASTE_SECONDS);
         return
     }
     if (Math.random() * 100 < getBlockChance()) {
@@ -1335,14 +1449,13 @@ function performEnemyAttack(followUp = false) {
         if (uniqueStat("blockEndurance")) gainEnduranceCharge();
         // Marauder: blocking can grant an Endurance Charge, and with a shield it Fortifies him.
         if (player.classKey === "marauder") rollClassCharge(blockChargeChance());
-        if (player.classKey === "marauder" && hasShield()) addBuff("fortify", FORTIFY_DURATION);
+        if (player.classKey === "marauder" && hasShield() && !uniqueStat("noFortify")) addBuff("fortify", FORTIFY_DURATION);
         retaliate();
         return
     }
-    const critical = Math.random() * 100 < enemy.crit,
-        type = slam === "elemental" ? ["fire", "cold", "lightning"][roll(0, 2)] : enemy.damageType || "physical";
+    const critical = Math.random() * 100 < enemy.crit;
     let raw = Math.max(1, Math.round(roll(Math.max(1, enemy.damage - 4), enemy.damage + 4) * enemyDamageDealtMultiplier() * (buffStacks("overloadShock") ? 1 + SHOCK_EFFECT : 1) * depthsSlamMore(slam)));
-    if (critical) raw = Math.floor(raw * 1.5);
+    if (critical) raw = Math.floor(raw * (1.5 + mapModTotal("monsterCritMulti") / 100));
     // Parts of the hit can be taken as other damage types (damageTakenAs); each part is mitigated as its own type.
     // Chaos Inoculation makes Chaos hits (and parts taken as Chaos) deal nothing at all.
     const takenAs = damageTakenAs(type, type === "chaos" ? ["fire", "cold", "lightning"][roll(0, 2)] : null);
@@ -1352,18 +1465,28 @@ function performEnemyAttack(followUp = false) {
     const recapParts = []; // each part of the hit for the Killing Blow Summary (js/death-recap.js)
     Object.entries(takenAs).forEach(([to, share]) => {
         if (!(share > 0)) return;
-        const partMultiplier = getHitMultiplier(to, raw * share, player.zone, slam === "armour", slam === "evasion");
-        recapParts.push({ type: to, pre: raw * share, mult: partMultiplier, ignoreArmour: slam === "armour", unevadable: slam === "evasion" });
+        // Laak's Ghoststeps: Elemental hits can't be Grazed.
+        const ungrazed = slam === "evasion" || (ghost && elementalHit),
+            partMultiplier = getHitMultiplier(to, raw * share, player.zone, slam === "armour", ungrazed);
+        recapParts.push({ type: to, pre: raw * share, mult: partMultiplier, ignoreArmour: slam === "armour", unevadable: ungrazed });
         if (partMultiplier > 0) harmed = true;
         hitDamage += raw * share * partMultiplier;
         if (to === "chaos") chaosDamage += raw * share * partMultiplier
     });
     const multiplier = harmed ? hitDamage / raw : 0;
     let damage = harmed ? Math.max(1, Math.round(hitDamage)) : 0;
+    if (damage > 0 && armyGuardTaken() < 1) armyGuardFlinch();
     const extra = mapExtraElementalDamage(raw, recapParts) + monsterExtraElementalDamage(raw, recapParts);
     damage += extra;
     // Laak's Logic: stolen Armoured stacks reduce damage taken.
     if (hhStacks("armoured") && damage > 0) damage = Math.max(1, Math.round(damage * .9 ** hhStacks("armoured")));
+    // Spent Fletching: a big hit spends a Frenzy Charge to deal less (at most once every FLETCH_SECONDS).
+    if (uniqueStat("spentFletching") && damage > getMaxHp() * FLETCH_HIT_SHARE && !buffStacks("fletchSpent") && frenzyCharges() > 0) {
+        const index = player.buffs.findIndex(buff => buff.key === "frenzy");
+        if (index >= 0) player.buffs.splice(index, 1);
+        addBuff("fletchSpent", FLETCH_SECONDS);
+        damage = Math.max(1, Math.round(damage * (1 - uniqueStat("spentFletching"))))
+    }
     const manaShield = getPassiveStats().manaShield;
     let drained = 0,
         shielded = 0;
@@ -1372,21 +1495,29 @@ function performEnemyAttack(followUp = false) {
         player.mana -= drained;
         damage -= drained
     }
-    // Most of a Chaos hit (CHAOS_ES_BYPASS) skips Energy Shield, but the extra elemental part of a hit and the parts taken as other types don't.
-    // Taerkan's Determination: only while on Low Life (below 50% of maximum Life).
-    const lowLife = player.hp < getMaxHp() * .5,
-        shieldable = slam === "es" ? 0 : !chaosDamage || uniqueStat("chaosNoBypass") || (uniqueStat("chaosNoBypassLow") && lowLife) ? damage : Math.min(damage, Math.max(0, Math.round(hitDamage - chaosDamage * CHAOS_ES_BYPASS)) + extra);
+    // Part of a Chaos hit (CHAOS_ES_BYPASS) skips Energy Shield, but the extra elemental part of a hit and the parts taken as other types don't.
+    // Taerkan's Determination: only while on Low Life.
+    const lowLife = onLowLife(),
+        // Circlet of the Quiet Grave: half the usual share bypasses it.
+        shieldable = slam === "es" ? 0 : !chaosDamage || uniqueStat("chaosNoBypass") || (uniqueStat("chaosNoBypassLow") && lowLife) ? damage : Math.min(damage, Math.max(0, Math.round(hitDamage - chaosDamage * CHAOS_ES_BYPASS * (uniqueStat("chaosBypassHalf") ? .5 : 1))) + extra);
     if (player.es > 0 && shieldable > 0) {
         shielded = Math.min(Math.floor(player.es), shieldable);
         player.es -= shielded;
         damage -= shielded
     }
     player.esHit = true;
-    // Unflinching: no hit takes more than its share of maximum Life.
+    // Unflinching: a hit takes at most its share of maximum Life now; the rest is taken over UNFLINCHING_SECONDS
+    // (tickUnflinching). Everything below (Recoup, Heartstone, on-hit-taken effects) sees only the part taken now.
+    const uncapped = damage;
     damage = unflinchingCap(damage);
-    recordLandedHit(recapParts, { landed: damage + shielded + drained, shielded, drained, critical, chaosSkipsEs: Boolean(chaosDamage) && !uniqueStat("chaosNoBypass") && !(uniqueStat("chaosNoBypassLow") && lowLife) });
+    const unflinchingLater = uncapped - damage;
+    if (unflinchingLater > 0) (player.unflinchingDefer ||= []).push({ perSecond: unflinchingLater / UNFLINCHING_SECONDS, seconds: UNFLINCHING_SECONDS });
+    recordLandedHit(recapParts, { landed: damage + shielded + drained, shielded, drained, critical, deferred: unflinchingLater, chaosSkipsEs: Boolean(chaosDamage) && !uniqueStat("chaosNoBypass") && !(uniqueStat("chaosNoBypassLow") && lowLife) });
     // Recoup: part of the Life a hit takes comes back over the next few seconds (tickRecoup).
     if (getPassiveStats().recoup > 0 && damage > 0) (player.recoup ||= []).push({ perSecond: damage * getPassiveStats().recoup / RECOUP_SECONDS, seconds: RECOUP_SECONDS });
+    // Bone-Lattice Wraps: part of all damage taken comes back as Energy Shield; all Recoup together is at most RECOUP_MAX.
+    const esRecoup = Math.min(uniqueStat("esRecoup"), Math.max(0, RECOUP_MAX - getPassiveStats().recoup));
+    if (esRecoup > 0 && damage + shielded > 0) (player.esRecoup ||= []).push({ perSecond: (damage + shielded) * esRecoup / RECOUP_SECONDS, seconds: RECOUP_SECONDS });
     // Splintered Longbow: enemy crits cost you extra Life.
     const recoil = critical && uniqueStat("critRecoil") ? Math.round(getMaxHp() * uniqueStat("critRecoil")) : 0;
     // Dran's Heartstone: the Life part of the hit is lost over HEARTSTONE_SECONDS instead (tickHeartstone).
@@ -1401,13 +1532,13 @@ function performEnemyAttack(followUp = false) {
     // Idol of the Feline: a Critical Hit taken grants your class's maximum Charges and Evasion, then cools down.
     if (critical && uniqueStat("felineCrit") && player.lifetime.combatSeconds >= (player.felineReadyAt || 0)) {
         player.felineReadyAt = player.lifetime.combatSeconds + FELINE_COOLDOWN;
-        const type = { marauder: "endurance", witch: "power", ranger: "frenzy" }[player.classKey];
+        const type = classCharge();
         for (let i = 0; i < chargeTypeMax[type](); i++) gainTypedCharge(type);
         addBuff("felineGrace", FELINE_SECONDS);
     }
     if (checkPlayerDeath()) return;
-    // The Broken Faith: dropping below 30% Life empowers Chaos damage.
-    if (uniqueStat("brokenFaith") && player.hp < getMaxHp() * .3) addBuff("brokenFaith", 4);
+    // The Broken Faith: being hit while on Low Life empowers Chaos damage.
+    if (uniqueStat("brokenFaith") && onLowLife()) addBuff("brokenFaith", 4);
     // The Founding Stone: being hit can grant an Endurance Charge.
     if (uniqueStat("enduranceWhenHit") && damage + shielded > 0 && Math.random() < uniqueStat("enduranceWhenHit")) gainEnduranceCharge();
     // Crown of Thorns: reflect part of the damage taken back at the attacker. Bramblewrap: a flat amount.
@@ -1418,7 +1549,7 @@ function performEnemyAttack(followUp = false) {
         if (enemy.hp <= 0) return defeatEnemy()
     }
     // Hasty monsters sometimes attack twice; Laak always does.
-    if (!followUp && ((enemyHasMod("hasty") && Math.random() < .4) || enemy.attacksTwice)) performEnemyAttack(true)
+    if (!followUp && ((enemyHasMod("hasty") && Math.random() < .4) || enemy.attacksTwice || Math.random() * 100 < mapModTotal("monsterSpeed"))) performEnemyAttack(true)
 }
 
 // Dran's Heartstone (gameTick): lose this second's share of every deferred hit. True if it killed you.
@@ -1430,8 +1561,26 @@ function tickHeartstone() {
     return checkPlayerDeath()
 }
 
-// Recoup (gameTick): this second's share of every hit's returning Life.
+// Unflinching (gameTick): lose this second's share of every hit's excess. It is not a Hit: it comes off Life only
+// (Energy Shield took its share at impact), is not mitigated again or Recouped, and kills never remove it.
+// True if it killed you.
+function tickUnflinching() {
+    if (!player.unflinchingDefer?.length) return false;
+    const lost = player.unflinchingDefer.reduce((sum, part) => sum + part.perSecond, 0);
+    player.unflinchingDefer = player.unflinchingDefer.filter(part => --part.seconds > 0);
+    player.hp = Math.max(0, player.hp - lost);
+    if (player.hp <= 0) recordDeferredLoss(lost);
+    return checkPlayerDeath()
+}
+
+// Recoup (gameTick): this second's share of every hit's returning Life (and Energy Shield, Bone-Lattice Wraps).
+const RECOUP_MAX = .5, MISTWALK_SECONDS = 4, FLETCH_HIT_SHARE = .2, FLETCH_SECONDS = 2;
 function tickRecoup() {
+    if (player.esRecoup?.length) {
+        const es = player.esRecoup.reduce((sum, part) => sum + part.perSecond, 0);
+        player.esRecoup = player.esRecoup.filter(part => --part.seconds > 0);
+        player.es = Math.min(getMaxEs(), player.es + es)
+    }
     if (!player.recoup?.length) return;
     const back = player.recoup.reduce((sum, part) => sum + part.perSecond, 0);
     player.recoup = player.recoup.filter(part => --part.seconds > 0);
@@ -1458,9 +1607,13 @@ function queueAutoResume() {
 
 // After Life is lost: Leech Vessel may save you, otherwise at 0 Life you die. True if you died.
 function checkPlayerDeath() {
-    // Leech Vessel: a full Blood Reserve is spent to survive a lethal hit.
-    if (player.hp <= 0 && uniqueStat("bloodReserve") && (player.bloodReserve || 0) >= getMaxHp() * BLOOD_RESERVE_MAX - 1) {
+    // Leech Vessel: a full Blood Reserve is spent to survive a lethal hit, once per BLOOD_SAVE_COOLDOWN.
+    if (player.hp <= 0 && uniqueStat("bloodReserve") && bloodReserveFull() && !bloodSaveCooldown()) {
         player.bloodReserve = 0;
+        player.bloodSaveReadyAt = player.lifetime.combatSeconds + BLOOD_SAVE_COOLDOWN;
+        // As death would: damage still to be taken (Dran's Heartstone, Unflinching) is cleared.
+        player.heartstone = [];
+        player.unflinchingDefer = [];
         player.hp = 1;
         addBuff("bloodImmune", BLOOD_IMMUNE_SECONDS);
     }
@@ -1471,6 +1624,7 @@ function checkPlayerDeath() {
         player.mana = getMaxMana();
         player.es = getMaxEs();
         player.heartstone = [];
+        player.unflinchingDefer = [];
         notice("You would have fallen. The trainers haul you up and the fight goes on.");
         return true
     }
@@ -1492,6 +1646,8 @@ function checkPlayerDeath() {
         player.es = getMaxEs();
         player.buffs = [];
         player.heartstone = [];
+        player.unflinchingDefer = [];
+        player.bloodSaveReadyAt = 0; // Leech Vessel's save is ready again
         player.attackMeter = 0;
         player.rout = 0;
         player.combatActive = false;
@@ -1519,22 +1675,22 @@ function makeClassRare(itemLevel) {
 }
 
 function applyLevelRewards() {
-    if (player.level >= 11 && !player.transitionRewards.caves) {
+    if (player.level >= zones.caves.min && !player.transitionRewards.caves) {
         player.transitionRewards.caves = true;
         const reward = makeClassRare(11);
         receiveItem(reward, true)
     }
-    if (player.level >= 21 && !player.transitionRewards.marsh) {
+    if (player.level >= zones.marsh.min && !player.transitionRewards.marsh) {
         player.transitionRewards.marsh = true;
         const reward = makeClassRare(21);
         receiveItem(reward, true)
     }
-    if (player.level >= 31 && !player.transitionRewards.keep) {
+    if (player.level >= zones.keep.min && !player.transitionRewards.keep) {
         player.transitionRewards.keep = true;
         const reward = makeUnique(31, false);
         receiveItem(reward, true)
     }
-    if (player.level >= 41 && !player.transitionRewards.wastes) {
+    if (player.level >= zones.wastes.min && !player.transitionRewards.wastes) {
         player.transitionRewards.wastes = true;
         const reward = makeUnique(41, false);
         receiveItem(reward, true)
@@ -1553,6 +1709,7 @@ function gainExperience(baseAmount) {
         player.level += 1;
         player.xpNext = getXpRequired(player.level);
         player.xpCurveVersion = XP_CURVE_VERSION;
+        invalidateStats(); // level-based stats (passive points, Milestones, Aura level) change before the refill
         player.hp = getLifeCap();
         player.mana = getMaxMana();
         player.es = getMaxEs();
@@ -1561,10 +1718,7 @@ function gainExperience(baseAmount) {
         showLevelUpBanner(player.level)
     }
     if (player.level === MAX_LEVEL) player.xp = Math.min(player.xp, player.xpNext);
-    if (player.level > levelBefore) {
-        invalidateStats(); // level-based stats (passive points, Milestones) change
-        offerNextZone(levelBefore)
-    }
+    if (player.level > levelBefore) offerNextZone(levelBefore)
 }
 
 // Reaching the next zone's level while in the zone before it asks whether to go back to Town;
@@ -1577,7 +1731,11 @@ function offerNextZone(levelBefore) {
         next = keys[keys.indexOf(player.zone) + 1];
     if (!next || zones[next].min <= levelBefore || zones[next].min > player.level) return;
     zoneUnlockKey = next;
-    el("zoneUnlockText").textContent = `${zones[next].name} is now open. Back to Town?`;
+    // Still guarded by its gate boss: say so, and Yes points the map at that boss instead of the shut zone.
+    const gate = gateGuarding(next), zoneNo = zones[next].name.split(": ")[0];
+    el("zoneUnlockText").textContent = gate ? `${zoneNo} has unlocked. Slay the Zone's boss to proceed onwards.` : `${zones[next].name} is now open. Back to Town?`;
+    el("zoneUnlockYes").textContent = gate ? "Back to Town" : "Yes";
+    el("zoneUnlockNo").textContent = gate ? "Keep Fighting" : "No";
     el("zoneUnlockModal").hidden = false
 }
 
@@ -1587,6 +1745,9 @@ function answerZoneUnlock(yes) {
     el("zoneUnlockModal").hidden = true;
     if (!yes || !key || player.mapRun) return;
     returnToTown();
-    selectZone(key)
+    const gate = gateGuarding(key);
+    if (!gate) return selectZone(key);
+    worldCard = gate;
+    renderAll()
 }
 

@@ -29,6 +29,9 @@
 //
 // `stats` use the stat names in passiveStatLabels (js/data.js).
 // ---------------------------------------------------------------------------------------------
+// MASTERY_SWAPS: Masteries whose type changed, by the save version that changed them; a save from before loses
+// those picks (choosing again is free). 1 (2026-11-26): Twin Fury's and Bloodlust's swapped (Leech / Attack).
+const MASTERY_VERSION = 1, MASTERY_SWAPS = { 1: ["pm_twinFury", "pm_bloodlust"] };
 const PASSIVE_TREE_VERSION = 2; // raised when the tree is rebuilt: saves from an older version get every point refunded once
 const PASSIVE_LAYOUT = {
     scale: 4.8, // web units per layout unit below (spacing between nodes)
@@ -74,15 +77,15 @@ const passiveStarts = {
 //     `keystone` (the attribute-stacking Keystone) sits one step further out.
 const passiveSectors = [
     { key: "int", angle: -90, attrs: ["int"], title: "Intelligence", text: "Spells, Energy Shield, Lightning and Cold", glow: ["es", "spell"],
-        travel: [{ energyShieldPct: .06 }, { lifePct: .06 }, { energyShield: 25 }, { lifePct: .05 }, { elementalRes: 6 }],
+        travel: [{ energyShieldPct: .06 }, { lifePct: .06 }, { energyShield: 25, physDr: .03 }, { lifePct: .05 }, { elementalRes: 6 }],
         early: [
             { key: "arcanePotency", title: "Arcane Potency", small: { spell: .04 }, stats: { spell: .16, spellDamage: 4 },
                 more: [{ key: "archmagesWill", title: "Archmage's Will", stats: { spell: .12, castSpeed: .04, manaOnKillPct: .02 } }, { key: "arcaneTorrent", title: "Blightweaver", stats: { chaos: .25 } }] },
             { key: "elementalAttunement", title: "Emberweaver", small: { elemental: .04 }, stats: { fire: .25 },
                 more: [{ key: "stormweaver", title: "Stormweaver", stats: { lightning: .25, shockEffect: .15 } }, { key: "frostweaver", title: "Frostweaver", stats: { cold: .25 } }] }],
         outer: [
-            { key: "archonsAegis", title: "Archon's Aegis", small: { energyShieldPct: .05 }, stats: { energyShieldPct: .16, energyShield: 40 }, mastery: "energyShield",
-                more: [{ key: "wardingSigils", title: "Warding Sigils", stats: { energyShield: 60, elementalRes: 8 } }, { key: "etherealBarrier", title: "Ethereal Barrier", stats: { energyShieldPct: .10, chaosRes: 10 } }] },
+            { key: "archonsAegis", title: "Archon's Aegis", small: { energyShieldPct: 0.1 }, stats: { energyShieldPct: 0.32, energyShield: 80, physDr: .12 }, mastery: "energyShield",
+                more: [{ key: "wardingSigils", title: "Warding Sigils", stats: { energyShield: 120, elementalRes: 8, physDr: .08 } }, { key: "etherealBarrier", title: "Ethereal Barrier", stats: { energyShieldPct: 0.2, chaosRes: 10, physDr: .08 } }] },
             { key: "resonance", title: "Resonance", small: { spellCrit: 1 }, stats: { spellCrit: 3, critMulti: .25 }, mastery: "spell",
                 more: [{ key: "searingInsight", title: "Searing Insight", stats: { spellCrit: 4, spell: .06 } }, { key: "channeling", title: "Channeling", stats: { castSpeed: .08, critMulti: .10 } }] }],
         keystones: [
@@ -137,9 +140,9 @@ const passiveSectors = [
             [{ armourPct: .12 }, { elementalRes: 8 }, { lifePct: .05 }], // the Dexterity side: Armour and Life for the Ranger
             [{ evasionPct: .12 }, { elementalRes: 8 }, { regenPct: .004 }]], // the Strength side: Evasion and Life Regeneration for the Marauder
         lattice: { small: { oneHandDamage: .05 }, clusters: [
-            { key: "twinFury", title: "Twin Fury", stats: { dualWieldSpeed: .10, oneHandDamage: .10 }, mastery: "attack",
+            { key: "twinFury", title: "Twin Fury", stats: { dualWieldSpeed: .10, oneHandDamage: .10 }, mastery: "leech",
                 more: [{ key: "afflictedBlade", title: "Afflicted Blade", stats: { dualWieldSpeed: .06, chaos: .12, chaosLeech: .01 } }, { key: "flurry", title: "Flurry", stats: { dualWieldSpeed: .10, oneHandDamage: .10, leech: .005 } }] },
-            { key: "bloodlust", title: "Bloodlust", stats: { leech: .006, oneHandDamage: .16, lifeOnKillPct: .01 }, mastery: "leech",
+            { key: "bloodlust", title: "Bloodlust", stats: { leech: .006, oneHandDamage: .16, lifeOnKillPct: .01 }, mastery: "attack",
                 more: [{ key: "adrenalineRush", title: "Adrenaline Rush", stats: { attackSpeed: .07, lifeOnKillPct: .01 } }, { key: "bladeDancer", title: "Blade Dancer", stats: { oneHandDamage: .14, attackSpeed: .03 } }] }],
             centre: { key: "dualWieldTraining", title: "Dual Wield Training", stats: { dualWield: 1, dualWieldSpeed: .05 } } },
         keystones: [
@@ -150,7 +153,7 @@ const passiveSectors = [
             { key: "fervour", title: "Fervour", stats: { attackSpeed: .08, dualWieldSpeed: .06 } },
             { key: "whirlingDeath", title: "Whirling Death", stats: { oneHandDamage: .25, dualWieldSpeed: .12 } }] },
     { key: "str", angle: 150, attrs: ["str"], title: "Strength", text: "Life, Armour, two-handed and Physical", glow: ["life", "fire"],
-        travel: [{ lifePct: .06 }, { armourPct: .10 }, { lifePct: .05 }, { life: 30 }, { lifePct: .06 }, { elementalRes: 6 }],
+        travel: [{ lifePct: .06 }, { armourPct: .10 }, { lifePct: .05 }, { chaosRes: 10 }, { lifePct: .06 }, { elementalRes: 6 }],
         early: [
             { key: "thickSkin", title: "Thick Skin", small: { lifePct: .06 }, stats: { lifePct: .15 },
                 more: [{ key: "warpaint", title: "Warpaint", stats: { lifePct: .08, maxEndurance: 1, fortifyEffect: .15 } }, { key: "vigour", title: "Vigour", stats: { lifePct: .06, regenPct: .004 } }] },
@@ -158,9 +161,9 @@ const passiveSectors = [
                 more: [{ key: "titansGrip", title: "Titan's Grip", stats: { twoHandMeleeDamage: .20, physical: .06, leech: .004 } }, { key: "hoarfrost", title: "Rimeblood", stats: { cold: .20 } }] }],
         outer: [
             { key: "graniteFlesh", title: "Granite Flesh", small: { armourPct: .08 }, stats: { armourPct: .25 }, mastery: "armour",
-                more: [{ key: "stoneSkin", title: "Stone Skin", stats: { damageReduction: .08 } }, { key: "bulwark", title: "Bulwark", stats: { armourPct: .12, regenPct: .003 } }] },
+                more: [{ key: "stoneSkin", title: "Stone Skin", stats: { damageReduction: .08, chaosRes: 20 } }, { key: "bulwark", title: "Bulwark", stats: { armourPct: .12, regenPct: .003 } }] },
             { key: "burningBlood", title: "Burning Blood", small: { fire: .05 }, stats: { fire: .22 }, mastery: "fire",
-                more: [{ key: "glacialCore", title: "Glacial Core", stats: { cold: .22 } }, { key: "executioner", title: "Executioner", stats: { executeDamage: .25, elemental: .06 } }] }],
+                more: [{ key: "glacialCore", title: "Glacial Core", stats: { cold: .22 } }, { key: "executioner", title: "Executioner", stats: { executeDamage: .18, elemental: .06 } }] }],
         keystones: [
             { key: "tribalFury", title: "Tribal Fury", stats: { tribalFury: .20, lifePct: -.10 } },
             { key: "brutesCovenant", title: "Brute's Covenant", stats: { brutesCovenant: .30 } }],
@@ -198,7 +201,7 @@ const passiveMasteries = {
     critical: { title: "Critical Mastery", effects: [{ critMulti: .25 }, { crit: 3 }, { attackSpeed: .05 }, { crit: 1, critMulti: .12 }] },
     bow: { title: "Bow Mastery", requires: "bow", effects: [{ bowDamage: .25 }, { attackSpeed: .06 }, { doubleStrike: .06 }, { bowDamage: .10, leech: .004 }] },
     armour: { title: "Armour Mastery", effects: [{ armourPct: .20 }, { damageReduction: .04 }, { lifePct: .06 }, { armourVsElemental: .10 }] },
-    fire: { title: "Fire Mastery", effects: [{ fire: .20 }, { elemental: .10 }, { dotDamage: .15 }, { executeDamage: .20 }] },
+    fire: { title: "Fire Mastery", effects: [{ fire: .20 }, { elemental: .10 }, { dotDamage: .15 }, { executeDamage: .14 }] },
     attack: { title: "Attack Mastery", requires: "oneHand", effects: [{ dualWieldSpeed: .08 }, { oneHandDamage: .20 }, { attackSpeed: .05 }, { doubleStrike: .06 }] },
     leech: { title: "Leech Mastery", effects: [{ leech: .006 }, { leechIncreased: .25 }, { lifeOnKillPct: .02 }, { regenPct: .004 }] },
     chaos: { title: "Chaos Mastery", effects: [{ chaos: .20 }, { dotDamage: .15 }, { dotDuration: .15 }, { esLeech: .004 }] },

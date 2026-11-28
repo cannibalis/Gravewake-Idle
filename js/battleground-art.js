@@ -281,7 +281,7 @@ const bgArt = (() => {
             // Lean body with a deep chest and a spiny ridge.
             ctx.beginPath(); ctx.moveTo(-16, -20 + b); ctx.quadraticCurveTo(-12, -27 + b, 0, -25 + b); ctx.quadraticCurveTo(9, -29 + b, 14, -25 + b); ctx.quadraticCurveTo(15, -14 + b, 8, -11 + b); ctx.quadraticCurveTo(-2, -16 + b, -12, -13 + b); ctx.closePath();
             ctx.fillStyle = vgrad(ctx, -29 + b, -11 + b, c.light, c.dark); ctx.fill();
-            for (let i = 0; i < 6; i++) { const x = -12 + i * 4.5, y = -25.5 + b - Math.sin(i / 5 * Math.PI) * 2; poly(ctx, [[x - 1.3, y + 1], [x + .5, y - 3], [x + 1.6, y + 1]], c.dark) }
+            for (let i = 0; i < 9; i++) { const x = -12 + i * 4.5, y = -25.5 + b - Math.sin(i / 5 * Math.PI) * 2; poly(ctx, [[x - 1.3, y + 1], [x + .5, y - 3], [x + 1.6, y + 1]], c.dark) }
             limb2(ctx, -9, -15 + b, -11, -8, -8 + run, -1, 3.4, c.body); limb2(ctx, 6, -14 + b, 6, -7, 5 - run, -1, 3.4, c.body);
             ctx.save(); ctx.translate(15, -24 + b); ctx.rotate(-.15 - a * .3);
             poly(ctx, [[-4, -5], [5, -5], [14, -2], [14, 1.5], [3, 4], [-4, 3]], vgrad(ctx, -5, 4, c.light, c.body));
@@ -313,7 +313,7 @@ const bgArt = (() => {
         "Bog Revenant": "ghoul", "Plague Toad": "toad", "Marsh Hag": "caster", "Fen Stalker": "ghoul", "Rotting Treant": "treant",
         "Blackguard Shade": "wraith", "Crypt Knight": "knight", "Cinder Warlock": "caster", "Iron Wraith": "wraith", "Hollow Captain": "knight",
         "Ashbound Revenant": "ghoul", "Cinder Hound": "hound", "Charred Knight": "knight", "Ember Wraith": "wraith", "Smouldering Colossus": "brute",
-        "Shade of Qualikan": "wraith"
+        "Shade of Qualikan": "wraith", "Shade of Eriadre": "wraith"
     };
 
     function forFoe(foe) {
@@ -324,7 +324,7 @@ const bgArt = (() => {
             zone = Object.keys(zones).find(key => zones[key].enemies?.some(entry => entry.name === base)) || "wastes",
             glow = GLOW[foe.damageType] || GLOW.physical,
             scale = (boss ? shape.scale || 1 : foe.boss ? 1.75 : 1) * (foe.rarity === "Rare" ? 1.12 : foe.rarity === "Magic" ? 1.05 : 1);
-        return { family, boss, pal: { ...PAL[zone], glow }, glow, dust: PAL[zone].dust, scale, h: shape.h * scale, w: shape.w * scale, ranged: Boolean(shape.ranged), rarity: foe.rarity || "Normal" }
+        return { family, boss, pal: { ...PAL[zone], glow }, glow, dust: PAL[zone].dust, scale, h: shape.h * scale, w: shape.w * scale, ranged: Boolean(shape.ranged), rarity: foe.rarity || "Normal", coveted: Boolean(foe.coveted), hunted: Boolean(foe.hunted) }
     }
 
     function monster(ctx, art, pose) {
@@ -332,7 +332,7 @@ const bgArt = (() => {
         FAMILIES[art.family].draw(ctx, art.pal, pose)
     }
 
-    // --- Your Exile ---
+    // --- Your Survivor ---
     const CLASS_LOOK = {
         marauder: { skin: "#946043", skinDark: "#6a432e", main: "#5a3f2a", mainLight: "#806043", trim: "#c9a45a", cloth: "#7a2a22", legs: "#3b2c22", dark: "#22170f", boot: "#2a1d14", fur: "#7d6a54", furDark: "#30261d", hair: "#140d0a", ink: "rgba(30,16,10,.62)", paint: "#e8dcc4" },
         witch: { skin: "#d2bfb2", skinDark: "#9a8577", main: "#2f2442", mainLight: "#4c3b68", trim: "#a77ee0", cloth: "#1a1426", legs: "#1a1426", dark: "#110c18", boot: "#16111c", hair: "#140f1c" },
@@ -1050,12 +1050,41 @@ const bgArt = (() => {
 
     // --- Effects ---
     function aura(ctx, x, y, art, now) {
+        // The Shade Covets (Prestige): a Coveted pack burns gold, with motes of gold rising off it.
+        if (art.coveted) {
+            const r = art.w * 1.4, pulse = .7 + .3 * Math.sin(now / 260), g = ctx.createRadialGradient(x, y - art.h * .4, 0, x, y - art.h * .4, r);
+            g.addColorStop(0, `rgba(255,205,90,${.6 * pulse})`); g.addColorStop(.6, `rgba(240,160,40,${.24 * pulse})`); g.addColorStop(1, "rgba(240,160,40,0)");
+            ctx.fillStyle = g; ctx.fillRect(x - r, y - art.h * .4 - r, r * 2, r * 2);
+            for (let i = 0; i < 9; i++) {
+                const t = (now / 1400 + i / 9) % 1, mx = x + Math.sin(i * 2.4 + now / 700) * art.w * .5, my = y - t * art.h * 1.2;
+                ctx.fillStyle = `rgba(255,214,110,${(1 - t) * .85})`; ctx.beginPath(); ctx.arc(mx, my, 2 + 1.4 * (1 - t), 0, TAU); ctx.fill()
+            }
+        }
         const color = art.rarity === "Rare" ? "240,181,58" : "74,125,255", r = art.w * .9, pulse = .55 + .15 * Math.sin(now / 300);
         const g = ctx.createRadialGradient(x, y, 0, x, y, r);
         g.addColorStop(0, `rgba(${color},${.45 * pulse})`);
         g.addColorStop(1, `rgba(${color},0)`);
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.ellipse(x, y, r, r * .3, 0, 0, TAU); ctx.fill()
+    }
+
+    // Laak's Obsession (Prestige): the Hunted boss wears the Tally Sigil, a gold ring scored with ten tallies, crossed in red.
+    function huntMark(ctx, x, y, now) {
+        const pulse = .8 + .2 * Math.sin(now / 320);
+        ctx.save(); ctx.translate(x, y); ctx.globalAlpha = pulse; ctx.lineCap = "butt";
+        ctx.shadowColor = "rgba(226,80,92,.7)"; ctx.shadowBlur = 6;
+        ctx.strokeStyle = "#e2505c"; ctx.lineWidth = 1.4; ctx.beginPath();
+        [[0, -20, 0, -10], [0, 20, 0, 10], [-20, 0, -10, 0], [20, 0, 10, 0]].forEach(([a, b, c, d]) => { ctx.moveTo(a, b); ctx.lineTo(c, d) }); ctx.stroke();
+        ctx.shadowColor = "rgba(255,192,97,.6)";
+        ctx.rotate(now / 4000);
+        ctx.strokeStyle = "#ffcf6b"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(0, 0, 15, 0, TAU); ctx.stroke();
+        ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(0, 0, 12.4, 0, TAU); ctx.stroke();
+        ctx.shadowBlur = 0; ctx.strokeStyle = "#2a1a08"; ctx.lineWidth = 1.1; ctx.beginPath();
+        for (let i = 0; i < 10; i++) { const a = i * TAU / 10; ctx.moveTo(Math.sin(a) * 11, -Math.cos(a) * 11); ctx.lineTo(Math.sin(a) * 13.8, -Math.cos(a) * 13.8) }
+        ctx.stroke(); ctx.rotate(-now / 4000);
+        ctx.strokeStyle = "#ffcf6b"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(5, 0); ctx.lineTo(0, 5); ctx.lineTo(-5, 0); ctx.closePath(); ctx.stroke();
+        ctx.fillStyle = "#e2505c"; ctx.beginPath(); ctx.arc(0, 0, 1.4, 0, TAU); ctx.fill();
+        ctx.restore()
     }
 
     function stars(ctx, x, y, now) {
@@ -1147,15 +1176,22 @@ const bgArt = (() => {
     }
 
     // --- Loot on the ground ---
-    const CUR = { transmute: "#6f9de0", alteration: "#c4e3ff", binding: "#7fd6b0", chaos: "#e0b84a", scouring: "#9a9aa6", exalted: "#f2e7c4", twisting: "#b583e6", annulment: "#c9d3e0", sacred: "#ffa45c", dominance: "#e2505c", divine: "#ffe14d", mirror: "#8fe3ff" },
+    const CUR = { transmute: "#6f9de0", alteration: "#c4e3ff", binding: "#7fd6b0", chaos: "#e0b84a", scouring: "#9a9aa6", exalted: "#f2e7c4", twisting: "#b583e6", annulment: "#c9d3e0", sacred: "#ffa45c", dominance: "#e2505c", divine: "#ffe14d", mirror: "#9147ff" },
         RARE_MOTES = ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"],
         RARITY = { Normal: "#e0dcd6", Magic: "#86b2ff", Rare: "#f0cc65", Unique: "#ef912e" };
+    // Grand drops (GRAND_DROPS, js/combat.js): their pillar and label colour, as r, g, b.
+    // A Loot Filter drop takes its rarity's colour.
+    const GRAND = { chase: [239, 145, 46], legendary: [182, 124, 255], mirror: [145, 71, 255] },
+        GRAND_RARITY = { Normal: [224, 220, 214], Magic: [134, 178, 255], Rare: [240, 204, 101], Unique: [239, 145, 46] },
+        grandRgb = d => d.grand === "filter" ? GRAND_RARITY[d.item.rarity] || GRAND_RARITY.Normal : GRAND[d.grand],
+        GRAND_BRIGHT_MS = 6000; // the pillar burns bright this long after landing, then settles to a third
     const dropColor = d => d.currency ? CUR[d.currency] : d.treasure ? "#f2c14e" : d.map ? (d.map.uniqueMapKey ? RARITY.Unique : d.map.bossKey ? "#e2505c" : RARITY[d.map.rarity] || "#e0dcd6") : RARITY[d.item.rarity] || "#e0dcd6";
     function drop(ctx, d, pos, now, alpha) {
         const color = dropColor(d), age = now - d.born;
         ctx.save();
         ctx.globalAlpha = alpha * pos.alpha;
-        if (pos.landed && (d.item?.rarity === "Unique" || d.map?.uniqueMapKey)) {
+        if (pos.landed && d.grand) grandPillar(ctx, d, pos, age - 450);
+        else if (pos.landed && (d.item?.rarity === "Unique" || d.map?.uniqueMapKey)) {
             const beam = Math.max(.18, 1 - age / 4000);
             const g = ctx.createLinearGradient(0, pos.y - 70, 0, pos.y);
             g.addColorStop(0, "rgba(239,145,46,0)"); g.addColorStop(1, `rgba(239,145,46,${.5 * beam})`);
@@ -1170,10 +1206,51 @@ const bgArt = (() => {
         else { poly(ctx, [[-5, -3.5], [5, -3.5], [5, 3.5], [-5, 3.5]], "#1a1614"); ctx.lineWidth = 1.2; ctx.strokeStyle = color; ctx.strokeRect(-5, -3.5, 10, 7); limb(ctx, -3, 1.5, 3, -1.5, 1, color) }
         ctx.restore()
     }
+    // A pillar of light from the top of the stage down onto a grand drop, with a pool of light at its foot.
+    function grandPillar(ctx, d, pos, age) {
+        const c = grandRgb(d), rgba = a => `rgba(${c},${a})`,
+            bright = (age < GRAND_BRIGHT_MS ? 1 : Math.max(.35, 1 - (age - GRAND_BRIGHT_MS) / 2000)) * (bg.prefs.motion ? 1 : .85 + .15 * Math.sin(age / 260)),
+            g = ctx.createLinearGradient(0, 0, 0, pos.y);
+        g.addColorStop(0, rgba(0)); g.addColorStop(.6, rgba(.16 * bright)); g.addColorStop(1, rgba(.5 * bright));
+        ctx.fillStyle = g; ctx.fillRect(pos.x - 11, 0, 22, pos.y);
+        const core = ctx.createLinearGradient(0, 0, 0, pos.y);
+        core.addColorStop(0, rgba(0)); core.addColorStop(1, `rgba(255,255,255,${.55 * bright})`);
+        ctx.fillStyle = core; ctx.fillRect(pos.x - 1.5, 0, 3, pos.y);
+        ctx.save();
+        ctx.translate(pos.x, pos.y + 1); ctx.scale(1, .3);
+        const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, 26);
+        pool.addColorStop(0, rgba(.6 * bright)); pool.addColorStop(1, rgba(0));
+        ctx.fillStyle = pool; ctx.beginPath(); ctx.arc(0, 0, 26, 0, TAU); ctx.fill();
+        ctx.restore()
+    }
+    // A grand drop's label: larger, never cut short, with what it is above its name.
+    function grandLabel(ctx, d, pos, now, placed, name) {
+        const color = `rgb(${grandRgb(d)})`, caption = grandDropLabel(d);
+        ctx.font = "7.5px 'IM Fell English SC', Georgia, serif";
+        const capW = ctx.measureText(caption).width;
+        ctx.font = "12px 'IM Fell English SC', Georgia, serif";
+        const w = Math.max(ctx.measureText(name).width, capW, 60) + 16, x = clamp(pos.x - w / 2, 4, bg.w - w - 4);
+        let y = Math.max(34, pos.y - 118); // high on the pillar, clear of the hero and the pack
+        for (let tries = 0; tries < 8 && placed.some(r => x < r.x + r.w && r.x < x + w && y < r.y + 26 && r.y < y + 26); tries++) y += 28;
+        placed.push({ x, y, w, h: 26 });
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (now - d.born - 450) / 300);
+        ctx.shadowColor = `rgba(${grandRgb(d)},.7)`; ctx.shadowBlur = 10;
+        ctx.fillStyle = "rgba(14,11,9,.92)"; ctx.fillRect(x, y, w, 26);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.strokeRect(x, y, w, 26);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#b6a68c"; ctx.font = "7.5px 'IM Fell English SC', Georgia, serif";
+        ctx.fillText(caption, x + w / 2, y + 9.5);
+        ctx.fillStyle = color; ctx.font = "12px 'IM Fell English SC', Georgia, serif";
+        ctx.fillText(name, x + w / 2, y + 21.5);
+        ctx.restore()
+    }
     // Labels stack upwards out of each other's way, like a loot filter's.
     function dropLabel(ctx, d, pos, now, placed) {
-        const name = d.currency ? (RARE_MOTES.includes(d.currency) ? currencyNames[d.currency] : "") : d.treasure ? treasureDefs[d.treasure].name : d.map ? d.map.name : ["Rare", "Unique"].includes(d.item.rarity) ? d.item.name : "";
+        const name = d.currency ? (RARE_MOTES.includes(d.currency) ? currencyNames[d.currency] : "") : d.treasure ? treasureDefs[d.treasure].name : d.map ? d.map.name : d.grand || ["Rare", "Unique"].includes(d.item.rarity) ? d.item.name : "";
         if (!name || !pos.landed || d.fadeAt) return;
+        if (d.grand) return grandLabel(ctx, d, pos, now, placed, name);
         const color = dropColor(d), text = name.length > 22 ? `${name.slice(0, 21)}…` : name;
         ctx.font = "8px Georgia, serif";
         const w = ctx.measureText(text).width + 6, x = pos.x - w / 2;
@@ -1280,7 +1357,7 @@ const bgArt = (() => {
             }
             floor("#3a2e22", "#17110c");
             for (let i = 0; i < 24; i++) ell(ctx, rnd() * w, rnd() * ground, 1.4, .7, "rgba(230,120,90,.45)", rnd() * 3);
-            for (let i = 0; i < 6; i++) { const x = rnd() * w, y = ground + 6 + rnd() * 30; poly(ctx, [[x, y], [x + 16, y - 2], [x + 18, y + 3], [x + 2, y + 4]], "#2a221a") }
+            for (let i = 0; i < 9; i++) { const x = rnd() * w, y = ground + 6 + rnd() * 30; poly(ctx, [[x, y], [x + 16, y - 2], [x + 18, y + 3], [x + 2, y + 4]], "#2a221a") }
             limb(ctx, 0, ground + 1, w, ground + 1, 1, "rgba(255,220,150,.2)")
         },
         // A windswept bone aerie on the mesas, where something hoards the trinkets of the fallen.
@@ -1382,7 +1459,7 @@ const bgArt = (() => {
                 ctx.restore()
             }
             for (let i = 0; i < 4; i++) { const x = w * (.3 + rnd() * .5); limb(ctx, x, 0, x, 30 + rnd() * 30, .8, "#0d0908"); ell(ctx, x, 40 + rnd() * 24, 4, 11, "#2e1a14") }
-            for (let i = 0; i < 6; i++) { const x = rnd() * w, y = ground - 60 - rnd() * 60; eyes(ctx, [[x, y], [x + 5, y]], "rgba(255,70,40,.9)", 1) }
+            for (let i = 0; i < 9; i++) { const x = rnd() * w, y = ground - 60 - rnd() * 60; eyes(ctx, [[x, y], [x + 5, y]], "rgba(255,70,40,.9)", 1) }
             for (let i = 0; i < 3; i++) { const x = w * (.2 + rnd() * .6), y = ground - 30 - rnd() * 40; for (let c = 0; c < 3; c++) limb(ctx, x + c * 5, y, x + c * 5 + 8, y + 22, 1, "rgba(150,40,30,.35)") }
             floor("#33200f", "#0d0907");
             for (let i = 0; i < 26; i++) { const x = rnd() * w, y = ground + 4 + rnd() * 36; rnd() < .3 ? circ(ctx, x, y, 2.4, "rgba(200,185,155,.4)") : limb(ctx, x, y, x + 5 + rnd() * 10, y + (rnd() - .5) * 5, 1.4, "rgba(200,185,155,.3)") }
@@ -1505,7 +1582,7 @@ const bgArt = (() => {
     }
 
     function backdrop(ctx, w, h, ground, area) {
-        const lab = area.startsWith("lab:"), gate = area === "gate:labyrinthSentinel", zone = lab ? area.slice(4) : gate ? "wastes" : area, rnd = seeded([...area].reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7) % 2147483646 + 1);
+        const mind = area.startsWith("ms:"), lab = area.startsWith("lab:") || mind, gate = area === "gate:labyrinthSentinel", zone = lab ? area.slice(area.indexOf(":") + 1) : gate ? "wastes" : area, rnd = seeded([...area].reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7) % 2147483646 + 1);
         const sky = (top, bottom) => { const g = ctx.createLinearGradient(0, 0, 0, ground); g.addColorStop(0, top); g.addColorStop(1, bottom); ctx.fillStyle = g; ctx.fillRect(0, 0, w, ground) };
         const floor = (top, bottom) => { const g = ctx.createLinearGradient(0, ground, 0, h); g.addColorStop(0, top); g.addColorStop(1, bottom); ctx.fillStyle = g; ctx.fillRect(0, ground - 1, w, h - ground + 1) };
         const ridge = (y, amp, step, color) => { ctx.beginPath(); ctx.moveTo(0, ground); for (let x = 0; x <= w + step; x += step) ctx.lineTo(x, y - rnd() * amp); ctx.lineTo(w, ground); ctx.closePath(); ctx.fillStyle = color; ctx.fill() };
@@ -1530,7 +1607,7 @@ const bgArt = (() => {
         } else if (zone === "marsh") {
             sky("#0f1610", "#2e3a28");
             ridge(ground - 24, 14, 22, "#1a2318");
-            for (let i = 0; i < 6; i++) {
+            for (let i = 0; i < 9; i++) {
                 const x = rnd() * w, tall = 50 + rnd() * 60;
                 limb(ctx, x, ground, x + 3, ground - tall, 3, "#121a10");
                 for (let j = 0; j < 3; j++) { const y = ground - tall * (.5 + j * .15); limb(ctx, x + 2, y, x + 2 + (rnd() - .5) * 34, y - 10 - rnd() * 14, 1.4, "#121a10") }
@@ -1574,6 +1651,24 @@ const bgArt = (() => {
             g.addColorStop(0, "rgba(90,30,140,0)"); g.addColorStop(1, "rgba(90,30,140,.45)");
             ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
             for (let i = 0; i < 5; i++) { let x = rnd() < .5 ? 0 : w, y = rnd() * h; ctx.beginPath(); ctx.moveTo(x, y); for (let j = 0; j < 6; j++) ctx.lineTo(x += (x < w / 2 ? 1 : -1) * (8 + rnd() * 14) * (j < 3 ? 1 : .6), y += (rnd() - .5) * 18); ctx.lineWidth = 1.2; ctx.strokeStyle = "rgba(170,90,255,.35)"; ctx.stroke() }
+        }
+        // Mindscapes: the biome darkened, grown through with violet crystal and wisps of Atan's dead mind.
+        if (mind) {
+            ctx.fillStyle = "rgba(10,3,20,.42)"; ctx.fillRect(0, 0, w, h);
+            for (let i = 0; i < 9; i++) {
+                let x = rnd() * w, y = ground * (.2 + rnd() * .65);
+                ctx.beginPath(); ctx.moveTo(x, y);
+                for (let j = 0; j < 7; j++) ctx.quadraticCurveTo(x + 9, y - 10 + rnd() * 20, x += 14 + rnd() * 16, y += (rnd() - .5) * 14);
+                ctx.strokeStyle = `rgba(196,150,255,${.12 + rnd() * .14})`; ctx.lineWidth = 1 + rnd() * 1.5; ctx.stroke()
+            }
+            for (let i = 0; i < 11; i++) {
+                const x = rnd() * w, base = ground + 1 + rnd() * 12, tall = 12 + rnd() * 38, lean = (rnd() - .5) * 12, wide = 2.5 + rnd() * 5;
+                poly(ctx, [[x - wide, base], [x + lean, base - tall], [x + wide, base]], `rgba(${130 + rnd() * 50 | 0},${60 + rnd() * 30 | 0},${200 + rnd() * 55 | 0},.6)`);
+                limb(ctx, x - wide * .3, base, x + lean, base - tall, .7, "rgba(238,214,255,.45)")
+            }
+            const g = ctx.createRadialGradient(w / 2, ground, 10, w / 2, ground, w * .6);
+            g.addColorStop(0, "rgba(150,80,240,.10)"); g.addColorStop(1, "rgba(150,80,240,0)");
+            ctx.fillStyle = g; ctx.fillRect(0, 0, w, h)
         }
         // Vignette.
         const v = ctx.createRadialGradient(w / 2, h * .55, h * .35, w / 2, h * .55, w * .72);
@@ -1703,7 +1798,7 @@ const bgArt = (() => {
         } },
         "Vorr, Eater of Paths": { h: 84, w: 96, draw(ctx, c, p) {
             const a = swing(p), t = p.t;
-            for (let i = 0; i < 6; i++) { const ang = Math.PI + i * .5 - .4, len = 34 + Math.sin(t * 2 + i) * 6; ctx.beginPath(); ctx.moveTo(0, -30); ctx.quadraticCurveTo(Math.cos(ang) * len * .6, -30 + Math.sin(ang) * len * .4 - 10, Math.cos(ang) * len, -6 + Math.sin(t * 3 + i) * 4); ctx.lineWidth = 5 - i * .4; ctx.lineCap = "round"; ctx.strokeStyle = "#2a1638"; ctx.stroke() }
+            for (let i = 0; i < 9; i++) { const ang = Math.PI + i * .5 - .4, len = 34 + Math.sin(t * 2 + i) * 6; ctx.beginPath(); ctx.moveTo(0, -30); ctx.quadraticCurveTo(Math.cos(ang) * len * .6, -30 + Math.sin(ang) * len * .4 - 10, Math.cos(ang) * len, -6 + Math.sin(t * 3 + i) * 4); ctx.lineWidth = 5 - i * .4; ctx.lineCap = "round"; ctx.strokeStyle = "#2a1638"; ctx.stroke() }
             ell(ctx, 0, -38, 34 + Math.sin(t * 2) * 2, 30, "#2e1840");
             ell(ctx, 4, -44, 24, 18, "#44225e");
             [[-14, -52, 6], [14, -30, 8 + a * 4], [-6, -24, 5], [8, -58, 4]].forEach(([x, y, r]) => { ell(ctx, x, y, r, r * .55, "#0a040e"); for (let k = 0; k < 5; k++) poly(ctx, [[x - r + k * r * .45, y - r * .4], [x - r + .3 * r + k * r * .45, y], [x - r + .6 * r + k * r * .45, y - r * .4]], "#d8c8e8") });
@@ -1888,7 +1983,7 @@ const bgArt = (() => {
             poly(ctx, [[-12, -86 + b], [-6, -86 + b], [-2, -62 + b], [-8, -60 + b]], "#4a3f22"); poly(ctx, [[12, -86 + b], [18, -84 + b], [20, -62 + b], [14, -62 + b]], "#4a3f22");
             ctx.beginPath(); ctx.moveTo(-6, -62 + b); ctx.quadraticCurveTo(14, -58 + b, 27, -40 + b); ctx.quadraticCurveTo(12, -48 + b, -6, -56 + b); ctx.closePath(); ctx.fillStyle = "#3a0806"; ctx.fill();
             ctx.beginPath(); ctx.moveTo(-3, -59 + b); ctx.quadraticCurveTo(13, -54 + b, 24, -42 + b); ctx.lineWidth = 1.6; ctx.strokeStyle = GORE; ctx.stroke();
-            for (let i = 0; i < 6; i++) { const x = -3 + i * 5, y = -59 + i * 3 + i * i * .1 + b; limb(ctx, x - 1.5, y - 3, x + 1.5, y + 3, .9, "#20140f") }
+            for (let i = 0; i < 9; i++) { const x = -3 + i * 5, y = -59 + i * 3 + i * i * .1 + b; limb(ctx, x - 1.5, y - 3, x + 1.5, y + 3, .9, "#20140f") }
             // Guts spill from the bottom of the split and sway; hooks and line still stuck in the gut.
             ctx.lineCap = "round";
             ctx.beginPath(); ctx.moveTo(22, -44 + b); ctx.bezierCurveTo(30 + sway * 2, -34 + b, 18 + sway * 3, -26, 24 + sway * 4, -16); ctx.lineWidth = 4; ctx.strokeStyle = "#a95c64"; ctx.stroke();
@@ -2013,7 +2108,7 @@ const bgArt = (() => {
             arm(14, -94 + b, 26, -84 + b + a * 2, 32 + a * 12, -90 + b - a * 10, 3.2, ECTO_L, .8);
             arm(14, -78 + b, 26, -70 + b, 30 + a * 8, -62 + b - a * 4, 3, ECTO_L, .8);
             // Violet motes rising off it.
-            for (let i = 0; i < 6; i++) { const q = (p.t * .4 + i / 6) % 1; ghost(() => circ(ctx, -20 + i * 8 + Math.sin(p.t + i) * 4, -14 - q * 100, 1.6, i % 2 ? c.glow : ECTO_L), .6 * (1 - q)) }
+            for (let i = 0; i < 9; i++) { const q = (p.t * .4 + i / 6) % 1; ghost(() => circ(ctx, -20 + i * 8 + Math.sin(p.t + i) * 4, -14 - q * 100, 1.6, i % 2 ? c.glow : ECTO_L), .6 * (1 - q)) }
         } },
         "Hank, the Prisoner": { h: 124, w: 92, draw(ctx, c, p) {
             const b = bob(p, 1.1), a = swing(p), breathe = Math.sin(p.t * 1.5) * 1.2,
@@ -2056,7 +2151,7 @@ const bgArt = (() => {
             eyes(ctx, [[hx + 6.5, hy - 3]], c.glow, 1);
             ell(ctx, hx - 2, hy - 3, 2.2, 2, "#2a0806"); limb(ctx, hx - 2, hy - 1, hx - 3, hy + 6, 1.2, BLOOD);
             poly(ctx, [[hx - 2, hy + 3], [hx + 10, hy + 2], [hx + 9, hy + 8 + a * 2], [hx - 1, hy + 8 + a * 2]], "#160808");
-            for (let i = 0; i < 6; i++) { poly(ctx, [[hx - 1 + i * 1.8, hy + 2.6], [hx + .3 + i * 1.8, hy + 2.6], [hx - .3 + i * 1.8, hy + 5]], "#d8ccb0"); poly(ctx, [[hx - 1 + i * 1.8, hy + 8 + a * 2], [hx + .3 + i * 1.8, hy + 8 + a * 2], [hx - .3 + i * 1.8, hy + 5.6 + a * 2]], "#c8bc9c") }
+            for (let i = 0; i < 9; i++) { poly(ctx, [[hx - 1 + i * 1.8, hy + 2.6], [hx + .3 + i * 1.8, hy + 2.6], [hx - .3 + i * 1.8, hy + 5]], "#d8ccb0"); poly(ctx, [[hx - 1 + i * 1.8, hy + 8 + a * 2], [hx + .3 + i * 1.8, hy + 8 + a * 2], [hx - .3 + i * 1.8, hy + 5.6 + a * 2]], "#c8bc9c") }
             limb(ctx, hx - 6, hy - 9, hx + 4, hy - 7, 1.4, IRON_L); circ(ctx, hx - 6, hy - 9, 1.6, IRON);
             ctx.save(); ctx.globalAlpha *= .8; limb(ctx, hx - 8, hy - 6, hx - 6, hy - 14, 1.6, "#2a1a14"); limb(ctx, hx - 4, hy - 8, hx - 2, hy - 15, 1.4, "#2a1a14"); ctx.restore();
             ctx.restore();
@@ -2132,6 +2227,76 @@ const bgArt = (() => {
         } },
         "Laak, the Lost One": { h: 64, w: 26, scale: 1.35, ranged: true, draw(ctx, c, p) {
             hero(ctx, { cls: "ranger", weapon: "Bow", off: "Quiver", style: "bow", atk: p.atk, t: p.t })
+        } },
+        // Eriadre, Master of the Depths: an undead queen, her beauty kept by the corruption that killed her. Floats; Atan's crown.
+        "Eriadre, Master of the Depths": { h: 124, w: 54, ranged: true, draw(ctx, c, p) {
+        const P = { skin: "#c6b6d8", skinLit: "#ddd0ea", skinDark: "#9580ad", hair: "#cbb8e0", hairLit: "#e6dcf2", hairShade: "#8f74ad",
+            gown: "#3a1f4e", gownLit: "#55306e", gownDeep: "#24122f", trim: "#a98f5c", trimDark: "#6e5a36", vein: "#d48cff", eye: "#e6a8ff" };
+        const curve = (ctx, pts, fill) => { ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) { const q = pts[i]; q.length === 4 ? ctx.quadraticCurveTo(q[0], q[1], q[2], q[3]) : ctx.lineTo(q[0], q[1]) } ctx.closePath(); ctx.fillStyle = fill; ctx.fill() };
+
+            const t = p.t, f = Math.sin(t * 1.1) * 2 - 6, a = swing(p), s = Math.sin(t * 1.4) * 1.6, s2 = Math.sin(t * 1.4 + 1) * 1.6;
+            // Violet haze about her.
+            const halo = ctx.createRadialGradient(2, -66 + f, 4, 2, -66 + f, 52);
+            halo.addColorStop(0, "rgba(170,90,220,.18)"); halo.addColorStop(1, "rgba(170,90,220,0)");
+            ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(2, -66 + f, 52, 0, TAU); ctx.fill();
+            // Hair: long, dark, lifting behind her as if in still water.
+            curve(ctx, [[-2, -104 + f], [-16 + s, -100 + f, -20 + s * 1.5, -82 + f], [-24 + s * 2, -66 + f, -18 + s * 2, -50 + f], [-12 + s, -60 + f], [-10, -78 + f, -6, -90 + f], [-1, -96 + f]], P.hair);
+            curve(ctx, [[-3, -102 + f], [-12 + s, -96 + f, -14 + s * 1.4, -80 + f], [-12 + s * 1.2, -70 + f], [-8, -84 + f, -2, -94 + f]], P.hairLit);
+            ctx.save(); ctx.globalAlpha *= .7; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-6 - i * 2.5, -92 + f); ctx.quadraticCurveTo(-14 - i * 2 + s, -78 + f, -16 - i * 1.5 + s * 1.8, -56 + f + i * 2); ctx.lineWidth = .5; ctx.strokeStyle = P.hairShade; ctx.stroke() } ctx.restore();
+            // Skirt: fitted at the waist, flaring, then dissolving into violet mist.
+            const sk = ctx.createLinearGradient(0, -62 + f, 0, -2);
+            sk.addColorStop(0, P.gown); sk.addColorStop(.55, "rgba(70,36,96,.8)"); sk.addColorStop(1, "rgba(120,60,170,0)");
+            curve(ctx, [[-6, -62 + f], [-14, -40 + f, -24 + s, -6], [-14 + s2, -12], [-8 + s, -2], [-2 + s2, -11], [4 + s, -1], [9 + s2, -10], [15 + s, -2], [20 + s2, -9], [26 + s, -5], [16, -38 + f, 8, -62 + f]], sk);
+            const sk2 = ctx.createLinearGradient(0, -62 + f, 0, -4);
+            sk2.addColorStop(0, P.gownLit); sk2.addColorStop(1, "rgba(150,80,200,0)");
+            curve(ctx, [[2, -62 + f], [10, -38 + f, 22 + s2, -8], [15 + s, -2], [9 + s2, -10], [6, -36 + f, 1, -60 + f]], sk2);
+            // Folds.
+            ctx.save(); ctx.globalAlpha *= .5;
+            [[-2, -58, -10 + s, -10], [3, -58, 4 + s2, -8], [6, -58, 16 + s, -8]].forEach(([x1, y1, x2, y2]) => { ctx.beginPath(); ctx.moveTo(x1, y1 + f); ctx.quadraticCurveTo((x1 + x2) / 2 - 2, (y1 + y2) / 2 + f, x2, y2); ctx.lineWidth = .7; ctx.strokeStyle = P.gownDeep; ctx.stroke() });
+            ctx.restore();
+            // Mist motes rising off the hem.
+            for (let i = 0; i < 8; i++) { const k = (t * .3 + i / 8) % 1; ctx.save(); ctx.globalAlpha *= .4 * (1 - k); circ(ctx, -18 + i * 5.5 + Math.sin(t * 1.3 + i) * 2.5, -4 - k * 26, .5 + (1 - k) * .4, i % 2 ? "#c890ff" : "#9a70c8"); ctx.restore() }
+            // Bodice: narrow waist, gold-trimmed, a deep neckline.
+            curve(ctx, [[-7, -84 + f], [9, -84 + f], [8, -74 + f, 7, -62 + f], [-5, -62 + f], [-7, -74 + f, -7, -84 + f]], P.gown);
+            curve(ctx, [[2, -84 + f], [9, -84 + f], [8, -74 + f, 7, -62 + f], [2, -62 + f]], P.gownLit);
+            limb(ctx, -5.5, -62 + f, 7, -62 + f, 1.1, P.trim);
+            curve(ctx, [[0, -84 + f], [6, -84 + f], [4, -78 + f]], P.skin);
+            // Neck, with corruption veins climbing it.
+            poly(ctx, [[0, -90 + f], [5, -90 + f], [5.5, -84 + f], [-.5, -84 + f]], P.skinDark);
+            ctx.save(); ctx.shadowColor = P.vein; ctx.shadowBlur = 4; ctx.strokeStyle = P.vein; ctx.lineWidth = .5;
+            ctx.beginPath(); ctx.moveTo(3, -79 + f); ctx.lineTo(2, -84 + f); ctx.lineTo(3.4, -88 + f); ctx.lineTo(2.2, -91 + f); ctx.moveTo(2, -84 + f); ctx.lineTo(.6, -87 + f); ctx.stroke(); ctx.restore();
+            // Face in profile: brow, nose, lips, chin; drawn, not skeletal.
+            curve(ctx, [[-4, -100 + f], [0, -104 + f, 5, -102 + f], [8, -99 + f, 8.6, -96.5 + f], [10, -94.2 + f], [8.6, -93.4 + f], [9.2, -91.8 + f], [8.4, -90.8 + f], [8.8, -89.6 + f], [7.2, -88 + f, 4, -88.6 + f], [0, -89 + f, -3, -93 + f]], P.skin);
+            curve(ctx, [[3, -101 + f], [6.5, -100 + f, 8, -97 + f], [7, -95 + f], [4.5, -98 + f]], P.skinLit);
+            // Hollow cheek, dark lips, a glowing eye under a heavy lid.
+            ell(ctx, 5.4, -92.6 + f, 1.8, 1.2, P.skinDark, -.3);
+            limb(ctx, 8.4, -91.2 + f, 9, -91 + f, .7, "#4a2050");
+            ell(ctx, 6, -96.4 + f, 1.5, .9, "#2a1236");
+            eyes(ctx, [[6.3, -96.4 + f]], P.eye, .75);
+            ctx.beginPath(); ctx.moveTo(4.6, -97.5 + f); ctx.quadraticCurveTo(6.2, -98.3 + f, 7.8, -97.8 + f); ctx.lineWidth = .35; ctx.strokeStyle = "#8a6aa4"; ctx.stroke();
+            // A tear-trail of corruption from the eye.
+            ctx.save(); ctx.shadowColor = P.vein; ctx.shadowBlur = 3; limb(ctx, 6.2, -95.6 + f, 5.6, -92 + f, .4, P.vein); ctx.restore();
+            // Hair over the crown of the head.
+            curve(ctx, [[-4, -100 + f], [0, -106 + f, 7, -102 + f], [3, -101 + f], [-1, -99 + f]], P.hair);
+            // Atan's crown: a slim antique circlet sitting on her brow and tilting back with her head, low spires, his one eye at the front.
+            const cy = y => y + f, top = x => cy(-103.4 - (x - 1.6) * .12), bot = x => cy(-100.4 - (x - 1.6) * .12 + Math.abs(x - 1.6) * .06);
+            ctx.beginPath(); ctx.moveTo(-4.4, top(-4.4)); ctx.quadraticCurveTo(1.6, top(1.6) - .7, 7.6, top(7.6));
+            ctx.lineTo(7.9, bot(7.9)); ctx.quadraticCurveTo(1.6, bot(1.6) - .5, -4.7, bot(-4.7)); ctx.closePath(); ctx.fillStyle = P.trim; ctx.fill();
+            ctx.beginPath(); ctx.moveTo(-4.6, bot(-4.6) - .7); ctx.quadraticCurveTo(1.6, bot(1.6) - 1.2, 7.8, bot(7.8) - .7); ctx.lineWidth = .45; ctx.strokeStyle = P.trimDark; ctx.stroke();
+            [[-3, 2.6], [-.4, 3.8], [3.6, 3.8], [6.2, 2.6]].forEach(([x, hgt]) => { const y0 = top(x) - .4; poly(ctx, [[x - 1, y0 + .6], [x + 1, y0 + .6], [x + .25, y0 - hgt]], P.trim) });
+            const ex = 1.6, ey = top(1.6) - 2.6;
+            poly(ctx, [[ex - 1.6, top(ex) - .2], [ex + 1.6, top(ex) - .2], [ex + .9, ey + 1], [ex - .9, ey + 1]], P.trim);
+            ctx.save(); ctx.strokeStyle = P.trim; ctx.lineWidth = .8; ctx.beginPath(); ctx.arc(ex, ey, 2, 0, TAU); ctx.stroke(); ctx.restore();
+            eyes(ctx, [[ex, ey]], "#d070ff", 1)
+            // Back arm: a long sleeve falling to a torn cuff, the hand loose.
+            curve(ctx, [[-6, -83 + f], [-11, -74 + f, -10 + s, -62 + f], [-15 + s, -54 + f], [-6 + s, -58 + f], [-5, -72 + f, -2, -82 + f]], P.gownDeep);
+            taper(ctx, -9 + s, -58 + f, -9.5 + s, -53 + f, 1.4, .8, P.skinDark);
+            // Casting arm: sleeve, slender forearm, fingers spread over frost and chaos.
+            const hx = 17 + a * 5, hy = -68 + f - a * 7;
+            curve(ctx, [[5, -84 + f], [10, -80 + f, 11, -74 + f], [7, -72 + f], [6, -78 + f]], P.gownLit);
+            taper(ctx, 9.5, -75 + f, hx, hy, 1.9, 1.2, P.skin);
+            [-1.2, 0, 1.2].forEach(d => limb(ctx, hx, hy, hx + 3.2, hy - 1.6 + d * 1.3, .45, P.skin));
+            glowBall(ctx, hx + 4.5, hy - 2, 4 + a * 5, "#8fd0ff", "#f0f8ff"); glowBall(ctx, hx + 5.5, hy + 1.5, 3.6 + a * 5, "#b060ff", "#f4e6ff")
         } }
     };
 
@@ -2532,5 +2697,5 @@ const bgArt = (() => {
         } }
     };
 
-    return { finish, forFoe, monster, hero, minion, aura, stars, charges, heroAura, levelUp, shot, FX, drop, dropLabel, bubble, backdrop, MAP_BACKDROPS, BOSSES, FAMILIES, PAL, GLOW, helpers: { poly, circ, ell, limb, limb2, taper, eyes, glowBall, bob, swing, path } }
+    return { finish, forFoe, monster, hero, minion, aura, huntMark, stars, charges, heroAura, levelUp, shot, FX, drop, dropLabel, bubble, backdrop, MAP_BACKDROPS, BOSSES, FAMILIES, PAL, GLOW, helpers: { poly, circ, ell, limb, limb2, taper, eyes, glowBall, bob, swing, path } }
 })();

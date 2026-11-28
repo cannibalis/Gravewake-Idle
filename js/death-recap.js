@@ -22,7 +22,9 @@ function recapMitigation(type, pre, mult, ignoreArmour = false, unevadable = fal
     if (type === "physical") {
         const hit = Math.max(Math.min(1, pre), pre + getGearStats().physTaken);
         take("Physical Damage taken from Hits", pre > 0 ? hit / pre : 1);
-        take("Armour", 1 - physicalArmourReduction(armour, hit));
+        const armourPart = armourAndItemPhysReduction(armour, hit);
+        take("Armour", 1 - armourPart);
+        take("Less Physical Damage taken", armourPart < 1 ? (1 - physicalArmourReduction(armour, hit)) / (1 - armourPart) : 1);
         take("Endurance Charges", 1 - ENDURANCE_PHYS_REDUCTION / 100 * enduranceCharges())
     } else {
         const res = getResistances(player.zone).effective[type];
@@ -32,6 +34,7 @@ function recapMitigation(type, pre, mult, ignoreArmour = false, unevadable = fal
         if (type === "chaos" && uniqueStat("chaosTaken")) take("Increased Chaos Damage taken", 1 + uniqueStat("chaosTaken"))
     }
     if (!unevadable) take("Graze", 1 - grazeLess());
+    if (usingArmy() && (1 - getDamageReduction()) * brillianceHitTaken() * fortifyTaken() * armyGuardTaken() > HIT_TAKEN_FLOOR) take("Army Guard", armyGuardTaken());
     const rest = left - pre * mult;
     if (Math.abs(rest) >= .5) out["Less Damage taken"] = (out["Less Damage taken"] || 0) + rest;
     return out
@@ -51,8 +54,9 @@ function recordAvoidedHit(kind) {
 }
 
 // parts: [{ type, pre, mult, ignoreArmour }], every part of the hit before ES; landed: what the hit took from
-// Mana, Energy Shield and Life together (after Laak's Armoured and Unflinching); chaosSkipsEs: Chaos went past ES.
-function recordLandedHit(parts, { landed, shielded, drained, critical, chaosSkipsEs }) {
+// Mana, Energy Shield and Life together (after Laak's Armoured and Unflinching); deferred: the part Unflinching
+// moved to later (shown as "Unflinching (deferred)", not as mitigation); chaosSkipsEs: Chaos went past ES.
+function recordLandedHit(parts, { landed, shielded, drained, critical, deferred = 0, chaosSkipsEs }) {
     if (!enemy || !parts.length) return;
     const types = {}, sum = parts.reduce((total, part) => total + part.pre * part.mult, 0),
         scale = sum > 0 ? landed / sum : 0;
@@ -63,7 +67,8 @@ function recordLandedHit(parts, { landed, shielded, drained, critical, chaosSkip
         entry.taken += taken;
         Object.entries(recapMitigation(part.type, part.pre, part.mult, part.ignoreArmour, part.unevadable)).forEach(([label, amount]) => entry.mit[label] = (entry.mit[label] || 0) + amount);
         // Laak's Armoured stacks and Unflinching cut the whole hit after the types were added up.
-        if (part.pre * part.mult - taken >= .5) entry.mit["Less Damage taken"] = (entry.mit["Less Damage taken"] || 0) + part.pre * part.mult - taken
+        const label = deferred > 0 ? "Unflinching (deferred)" : "Less Damage taken";
+        if (part.pre * part.mult - taken >= .5) entry.mit[label] = (entry.mit[label] || 0) + part.pre * part.mult - taken
     });
     // Mind over Matter and Energy Shield soak part of what got through: spread over the types they took it from.
     // With skip, Chaos only counts for the share of it that reaches Energy Shield (1 - CHAOS_ES_BYPASS).
@@ -75,6 +80,15 @@ function recordLandedHit(parts, { landed, shielded, drained, critical, chaosSkip
     share(drained, "mana", false);
     share(shielded, "es", chaosSkipsEs);
     pushRecapHit({ t: player.lifetime.combatSeconds, a: recapAttackerId(enemy), crit: critical || undefined, types })
+}
+
+// Unflinching's deferred damage that killed you: noted as its own attacker, "Unflinching (deferred)", so the summary
+// names it as the killing blow (no defence applies to it).
+const RECAP_UNFLINCHING_ID = "unflinching";
+function recordDeferredLoss(lost) {
+    recapAttackers.set(RECAP_UNFLINCHING_ID, { name: "Unflinching (deferred)", base: "", rarity: "normal", level: player.level,
+        buffs: [{ g: "power", name: "Deferred damage", text: `Damage from earlier Hits above ${Math.round(getPassiveStats().unflinching * 100)}% of your maximum Life, taken over ${UNFLINCHING_SECONDS} seconds. No defence applies to it.` }], debuffs: [] });
+    pushRecapHit({ t: player.lifetime.combatSeconds, a: RECAP_UNFLINCHING_ID, types: { physical: { pre: lost, taken: lost, es: 0, mana: 0, mit: {} } } })
 }
 
 function pushRecapHit(hit) {

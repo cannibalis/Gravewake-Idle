@@ -1,3 +1,6 @@
+wireConfirmPopup();
+// The Currency Hoard under the Hero Bar: each Mote's icon and the short name the Inventory's Mote grid uses, rarest first.
+el("curHoardGroup").innerHTML = [...CURRENCY_KEYS].reverse().map(type => `<span class="cur-item"><span class="cur-name">${moteIconHtml(type, "cur-ico")}<b class="cur-${type}">${MOTE_SHORT[type]}</b></span><b id="${type}Value">0</b></span>`).join("");
 // Change Skill window: clicking a skill marks it as the one to swap to.
 document.addEventListener("click", event => {
     const pick = event.target.closest("[data-pick-skill]");
@@ -8,7 +11,7 @@ document.addEventListener("click", event => {
 document.addEventListener("click", event => { const button = event.target.closest("#townSkillSwapButton"); if (!button) return; const select = el("townSkillSelect"); if (select) swapSkillInTown(select.value) });
 
 // Views: "town", "combat", "inventory" or "passive". The Inventory has its own page (Inventory (I) or the I key).
-// The Town can't be visited while combat is running: Return to Town / Pause (or dying) gets you back.
+// The Town can't be visited while combat is running: Return to Town (or dying) gets you back.
 function showTab(tab) {
     if (tab === "town" && player?.combatActive) tab = "combat";
     activeTab = tab;
@@ -52,12 +55,12 @@ if (hasRealPage()) addEventListener("resize", sizeBattleScreen);
 // Inventory (I): the same button (or I again) goes back to the Town, or to the fight while combat runs.
 const toggleInventory = () => showTab(activeTab === "inventory" ? (player.combatActive ? "combat" : "town") : "inventory");
 el("inventoryButton").addEventListener("click", toggleInventory);
-// Hotkeys, like their buttons: I Inventory, P Passives and ` Options anywhere; in Town also M Expedition Map,
+// Hotkeys, like their buttons: I Inventory, P Passives and ` Options anywhere; C the Character panel in combat; in Town also M Expedition Map,
 // H War Chest, V Vendor, G Crafting Bench and B Mote Merchant. Pressing a window's key again closes it.
 const HOTKEY_WINDOWS = { h: ["hoardModal", openHoard, closeHoard], g: ["benchModal", openBench, closeBench], v: ["vendorModal"], b: ["merchantModal"] };
 document.addEventListener("keydown", event => {
     const key = event.code === "Backquote" ? "`" : event.key.toLowerCase();
-    if (!["i", "p", "`", "m", "h", "v", "g", "b"].includes(key) || event.ctrlKey || event.metaKey || event.altKey || event.repeat || !player || el("game").hidden
+    if (!["i", "p", "`", "c", "m", "h", "v", "g", "b", "t"].includes(key) || event.ctrlKey || event.metaKey || event.altKey || event.repeat || !player || el("game").hidden
         || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
     const [id, open = () => openTownWindow(id), close = () => el(id).hidden = true] = HOTKEY_WINDOWS[key] || [];
     if (id && !el(id).hidden) return close();
@@ -65,17 +68,21 @@ document.addEventListener("keydown", event => {
     if (key === "i") return toggleInventory();
     if (key === "p") return el("passivesButton").click();
     if (key === "`") return setOptionsOpen(el("optionsList").hidden);
+    if (key === "c") return player.combatActive && activeTab === "combat" && globesTogglePanel();
     if (player.combatActive || (key === "m" && player.mapRun)) return;
     if (key === "h") return openHoard();
+    if (key === "t") return infiniteUnlocked() && setPrestigeOpen(!prestigeOpen);
     if (activeTab !== "town") showTab("town");
     if (key === "m") setWorldMapOpen(!worldMapOpen);
     else open()
 });
-// Esc in combat is Return to Town · Pause, once nothing is left open for it to close first.
+// Esc in combat pauses it, and Esc again resumes, once nothing is left open for it to close first (a window, a menu,
+// a popover, an item card). Leaving combat is only ever the Return to Town button.
 addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.repeat || !player?.combatActive || el("game").hidden || event.target.closest?.("input, textarea, select, [contenteditable]")
-        || document.querySelector(".modal:not([hidden])") || !el("optionsList").hidden || !el("tutorials").hidden || !el("passiveSearchList").hidden || webOpen || bg.prefs.max) return;
-    returnToTown()
+        || document.querySelector(".modal:not([hidden]), .gl-menu:not([hidden]), #bgMore:not([hidden]), #bgSettings:not([hidden]), #sellMenu:not([hidden]), #masteryPicker:not([hidden])")
+        || !el("itemTooltip").hidden || auraPickerOpen || !el("optionsList").hidden || !el("tutorials").hidden || !el("passiveSearchList").hidden || webOpen || bg.prefs.max) return;
+    setCombatPaused(!combatPaused)
 }, true);
 // Sell…: the bulk sells in one menu (the Map Stash tab shows its own); it stays open through their click-twice confirms.
 const setSellMenu = open => { el("sellMenu").hidden = !open; el("sellMenuButton").setAttribute("aria-expanded", open) };
@@ -219,7 +226,7 @@ el("passiveTree").addEventListener("click", event => {
     if (event.target.closest("[data-path-picker]")) return openPathPicker();
     if (event.target.closest("#passiveRespecButton")) return pressRespec();
     if (event.target.closest("#passiveApplyButton")) return applyTreeDraft();
-    if (event.target.closest("#passiveDiscardButton")) return discardTreeDraft(), renderPassiveTree();
+    if (event.target.closest("#passiveDiscardButton")) return confirmTwice("tree-discard") && (discardTreeDraft(), renderPassiveTree());
     const discButton = event.target.matches?.("canvas.web-svg") && heartBrillianceAt(event.clientX, event.clientY)?.button;
     if (discButton) return discButton === "paths" ? openPathPicker() : setBrillianceView(false);
     const hit = passiveNodeAt(event);
@@ -305,14 +312,14 @@ el("passiveSearchList").addEventListener("click", event => {
     jumpToPassiveNode(pick.dataset.searchNode)
 });
 document.addEventListener("click", event => { if (!event.target.closest(".tree-search")) el("passiveSearchList").hidden = true });
-el("resetPassivesButton").addEventListener("click", resetPassives);
-// In the tree, Enter applies its pending changes and Backspace discards them (not while typing, or with a window open).
+el("resetPassivesButton").addEventListener("click", () => resetPassives());
+// In the tree, Enter applies its pending changes and Backspace twice discards them (not while typing, or with a window open).
 document.addEventListener("keydown", event => {
     if (!["Enter", "Backspace"].includes(event.key) || activeTab !== "passive" || !player || event.repeat || event.ctrlKey || event.metaKey || event.altKey
         || event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector(".modal:not([hidden])") || !treeDraftChanges()) return;
     event.preventDefault();
     if (event.key === "Enter") applyTreeDraft();
-    else { discardTreeDraft(); renderPassiveTree() }
+    else if (confirmTwice("tree-discard")) { discardTreeDraft(); renderPassiveTree() }
 });
 el("returnTownButton").addEventListener("click", returnToTown);
 // The rune list under Equipped Skill folds away behind an arrow; open, the hero column scrolls to show it all.
@@ -348,7 +355,7 @@ function handleItemAction(event) {
     if (action === "annulment") annulItem(id);
     if (action === "sacred") sacredItem(id);
     if (action === "dominance") dominanceItem(id);
-    if (action === "mirror" && confirmTwice(`mirror:${id}`)) mirrorItem(id);
+    if (action === "mirror" && confirmTwice(`mirror:${id}`)) reflectItem(id);
     if (action === "withdraw") withdrawItem(id);
     if (action === "deposit") depositItem(id);
     if (action === "slot-map") slotMap(id, !event.currentTarget.closest("#townExpedition"));
@@ -489,45 +496,6 @@ window.addEventListener("blur", () => setAltHeld(false));
 // Shift over an item card opens its comparison at once (ui.js setShiftHeld).
 ["keydown", "keyup"].forEach(type => document.addEventListener(type, event => { if (event.key === "Shift" && !event.repeat) setShiftHeld(type === "keydown") }));
 window.addEventListener("blur", () => setShiftHeld(false));
-// Drag gear onto a paperdoll slot to equip it, or back into the grid to take it off.
-let draggedItemId = null;
-onInventory("dragstart", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    draggedItemId = Number(tile.dataset.itemTile);
-    event.dataTransfer.setData("text/plain", String(draggedItemId));
-    event.dataTransfer.effectAllowed = "move";
-    hideItemTooltip(true)
-});
-onInventory("dragend", () => {
-    draggedItemId = null;
-    document.querySelectorAll(".drop-ok").forEach(target => target.classList.remove("drop-ok"))
-});
-onInventory("dragover", event => {
-    const item = getItem(draggedItemId),
-        slot = event.target.closest("[data-doll-slot]"),
-        bag = event.target.closest("#inventoryGrid");
-    if (slot && canDropInSlot(item, slot.dataset.dollSlot)) { event.preventDefault(); slot.classList.add("drop-ok") }
-    else if (bag && item && equippedSlotForItem(item)) { event.preventDefault(); bag.classList.add("drop-ok") }
-});
-onInventory("dragleave", event => {
-    const target = event.target.closest(".drop-ok");
-    if (target && !target.contains(event.relatedTarget)) target.classList.remove("drop-ok")
-});
-onInventory("drop", event => {
-    const item = getItem(draggedItemId),
-        slot = event.target.closest("[data-doll-slot]"),
-        bag = event.target.closest("#inventoryGrid");
-    document.querySelectorAll(".drop-ok").forEach(target => target.classList.remove("drop-ok"));
-    draggedItemId = null; // the re-render can detach the dragged tile, so its dragend may never arrive
-    if (!item) return;
-    event.preventDefault();
-    const current = equippedSlotForItem(item);
-    if (slot && canDropInSlot(item, slot.dataset.dollSlot) && current !== slot.dataset.dollSlot) {
-        if (current) unequipSlot(current);
-        equipItem(item.id, slot.dataset.dollSlot)
-    } else if (bag && current) equipItem(item.id)
-});
 el("townExpedition").addEventListener("click", event => {
     const target = event.target, mapButton = target.closest("[data-world-map]"), zoom = target.closest("[data-world-zoom]"),
         begin = target.closest("[data-begin-zone]"), upgrade = target.closest("[data-upgrade]"), node = target.closest("[data-world-node]");
@@ -539,7 +507,8 @@ el("townExpedition").addEventListener("click", event => {
     if (target.closest("[data-town-upgrades-toggle]")) return toggleTownUpgrades();
     if (upgrade) return buyUpgrade(upgrade.dataset.upgrade);
     if (target.closest("[data-open-bench]")) return openBench();
-    if (target.closest("#seeWorldMapButton")) return seeWorldMap();
+    if ((target.closest("[data-prestige]") || target.closest("[data-prestige-zoom]") || target.closest("[data-prestige-voc]")) && handlePrestigeClick(target)) return;
+    if (target.closest("#seeWorldMapButton")) { prestigeOpen = false; return seeWorldMap() }
     if (target.closest("[data-world-card-close]")) { worldCard = null; return renderAll() }
     if (node && !worldDragged) {
         if (node.dataset.worldNode === "labyrinth") return pickExpeditionLabyrinth();
@@ -566,6 +535,14 @@ el("townExpedition").addEventListener("click", event => {
     if (event.target.closest("#autoRunToggle") || event.target.closest("#tomeAutoFillToggle") || event.target.closest("#labHideHoard")) return;
     handleItemAction(event)
 });
+// The Maps and Tomes search tabs re-draw their list as you type (Esc clears them, in core.js).
+el("townExpedition").addEventListener("input", event => {
+    const id = event.target.id;
+    if (id !== "labMapSearch" && id !== "labTomeSearch") return;
+    if (id === "labMapSearch") labMapSearch = event.target.value; else labTomeSearch = event.target.value;
+    event.target.closest(".lab-search").classList.toggle("has", Boolean(event.target.value.trim()));
+    renderLabyrinth()
+});
 el("townExpedition").addEventListener("change", event => {
     if (event.target.id === "labHideHoard") {
         labHideHoard = event.target.checked;
@@ -579,38 +556,6 @@ el("townExpedition").addEventListener("change", event => {
     if (autoRunLockedByBoss()) return renderAll();
     player.autoRunMaps = event.target.checked;
     renderAll()
-});
-// Drag a map (from Your Maps or the stash cards) onto the device slot, or a Labyrinth Tome onto a Tome slot.
-// Tomes travel as "tome:<key>"; the drag kind is remembered because dragover can't read the data.
-let dragKind = null;
-const dropSlot = event => event.target.closest(dragKind === "tome" ? "[data-tome-slot]" : "#mapDeviceSlot");
-el("townExpedition").addEventListener("dragstart", event => {
-    const card = event.target.closest("[data-map-drag]"), tome = event.target.closest("[data-tome-drag]");
-    if (!card && !tome) return;
-    dragKind = tome ? "tome" : "map";
-    event.dataTransfer.setData("text/plain", tome ? `tome:${tome.dataset.tomeDrag}` : card.dataset.mapDrag);
-    event.dataTransfer.effectAllowed = "move"
-});
-el("townExpedition").addEventListener("dragend", () => { dragKind = null });
-el("townExpedition").addEventListener("dragover", event => {
-    const slot = dropSlot(event);
-    if (!slot) return;
-    event.preventDefault();
-    slot.classList.add("drag-over")
-});
-el("townExpedition").addEventListener("dragleave", event => {
-    const slot = dropSlot(event);
-    if (slot && !slot.contains(event.relatedTarget)) slot.classList.remove("drag-over")
-});
-el("townExpedition").addEventListener("drop", event => {
-    const slot = dropSlot(event);
-    if (!slot) return;
-    event.preventDefault();
-    dragKind = null;
-    slot.classList.remove("drag-over");
-    const data = event.dataTransfer.getData("text/plain");
-    if (data.startsWith("tome:")) return slotTome(data.slice(5), Number(slot.dataset.tomeSlot));
-    if (Number(data)) pickLabMap(Number(data))
 });
 el("treasureList").addEventListener("contextmenu", event => {
     const tile = event.target.closest("[data-treasure]");
@@ -639,7 +584,7 @@ el("sellMagicButton").addEventListener("click", () => { if (confirmTwice("sellMa
 el("sellAllButton").addEventListener("click", () => { if (confirmTwice("sellAll")) sellItems(sellablePackItems()) });
 [["sellMapNormalButton", "sellMapNormal", "Normal"], ["sellMapMagicButton", "sellMapMagic", "Magic"], ["sellMapRareButton", "sellMapRare", "Rare"], ["sellMapKeysButton", "sellMapKeys", "key"]].forEach(([id, key, kind]) =>
     el(id).addEventListener("click", () => { if (confirmTwice(key)) sellItems(sellableMaps(kind)) }));
-el("closeFilterButton").addEventListener("click", closeCustomFilter);
+el("closeFilterButton").addEventListener("click", () => closeCustomFilter());
 el("saveFilterButton").addEventListener("click", saveCustomFilter);
 el("resetFilterButton").addEventListener("click", resetCustomFilter);
 el("exportFilterButton").addEventListener("click", exportCustomFilter);
@@ -669,14 +614,44 @@ el("closeBenchButton").addEventListener("click", closeBench);
 el("benchModal").addEventListener("click", event => {
     if (event.target === el("benchModal")) return closeBench();
     if (event.target.closest(".craft-rail [data-action]")) return handleItemAction(event); // the Mote rail beside the pinned item
+    if (event.target.closest(".bw-motes [data-action]")) return benchLocked() ? undefined : benchWatch(() => handleItemAction(event)); // the Worktable's Mote row
     const tab = event.target.closest("[data-bench-tab]");
     if (tab) { benchTab = tab.dataset.benchTab; return renderBench() }
     const pick = event.target.closest("[data-bench-pick]");
-    if (pick) { benchItemId = Number(pick.dataset.benchPick); benchFracturePick = false; return renderBench() }
-    if (event.target.closest("[data-bench-back]")) { benchItemId = null; return renderBench() }
+    if (pick) { hideItemTooltip(true); benchItemId = Number(pick.dataset.benchPick); benchFracturePick = benchRemoveMode = benchAtanFocus = false; benchResult = ""; benchChanged = null; benchSelect = ""; benchOpenGroups.clear(); return renderBench() }
+    if (event.target.closest("[data-bench-back]")) { if (benchAtanFocus) benchAtanFocus = false; else { benchItemId = null; benchFracturePick = benchRemoveMode = false } return renderBench() }
+    // Atan's Slot: click its line to work on it alone; its own sidebar (renderAtanBench).
+    if (event.target.closest("[data-atan-focus]")) { benchAtanFocus = true; benchFracturePick = benchRemoveMode = false; return renderBench() }
+    if (event.target.closest("[data-atan-back]")) { benchAtanFocus = false; return renderBench() }
+    const atanSide = event.target.closest("[data-atan-side]");
+    if (atanSide) return atanSide.disabled ? undefined : setAtanSide(benchItemId, atanSide.dataset.atanSide);
+    const atanTabButton = event.target.closest("[data-atan-tab]");
+    if (atanTabButton) { if (!atanTabButton.disabled) { atanTab = atanTabButton.dataset.atanTab; renderBench() } return }
+    const atanButton = event.target.closest("[data-atan]");
+    if (atanButton) {
+        if (atanButton.disabled || benchLocked() || (atanButton.dataset.benchConfirm && !confirmTwice(`bench:${benchItemId}:${atanButton.dataset.benchConfirm}`))) return;
+        const { atan: act, key } = atanButton.dataset;
+        return benchWatch(() => {
+            if (act === "craft") atanCraft(benchItemId, key, atanButton.dataset.tier || benchTier);
+            if (act === "roll") atanRoll(benchItemId, key);
+            if (act === "mote") atanMote(benchItemId, key);
+            if (act === "void") atanVoid(benchItemId)
+        })
+    }
     const drop = event.target.closest("[data-bench-drop]");
-    if (drop) { benchDrop = benchDrop === drop.dataset.benchDrop ? null : drop.dataset.benchDrop; return renderBench() }
-    if (event.target.closest("[data-bench-fracture-pick]")) { benchFracturePick = !benchFracturePick; return renderBench() }
+    if (drop) { if (!drop.disabled) { benchDrop = drop.dataset.benchDrop; benchSelect = "" } return renderBench() }
+    const group = event.target.closest("[data-bench-group]");
+    if (group) { const name = group.dataset.benchGroup; benchOpenGroups.has(name) ? benchOpenGroups.delete(name) : benchOpenGroups.add(name); return renderBench() }
+    const select = event.target.closest("[data-bench-select]");
+    if (select) {
+        if (select.disabled) return renderBench();
+        const pick = select.dataset.benchSelect, now = performance.now(), again = benchSelect === pick && now - benchLastPick < 450;
+        benchSelect = pick; benchLastPick = again ? 0 : now; renderBench();
+        if (again) document.querySelector("#benchModal .bw-apply-btn")?.click();
+        return
+    }
+    if (event.target.closest("[data-bench-fracture-pick]")) { benchFracturePick = !benchFracturePick; benchRemoveMode = false; return renderBench() }
+    if (event.target.closest("[data-bench-remove-mode]")) { benchRemoveMode = !benchRemoveMode; benchFracturePick = false; return renderBench() }
     const weavePick = event.target.closest("[data-weave-pick]");
     if (weavePick) { const [slot, id] = weavePick.dataset.weavePick.split(":").map(Number); weaveIds[slot] = id; weaveSim = weaveResult = null; return renderBench() }
     const weaveClear = event.target.closest("[data-weave-clear]");
@@ -688,21 +663,51 @@ el("benchModal").addEventListener("click", event => {
     const tier = event.target.closest("[data-bench-tier]");
     if (tier) { benchTier = tier.dataset.benchTier; return renderBench() }
     const button = event.target.closest("[data-bench]");
-    if (!button || button.disabled || (button.dataset.benchConfirm && !confirmTwice(`bench:${benchItemId}:${button.dataset.benchConfirm}`))) return;
+    if (!button || button.disabled || benchLocked() || (button.dataset.benchConfirm && !confirmTwice(`bench:${benchItemId}:${button.dataset.benchConfirm}`))) return;
     const { bench: action, key, index, target, partner } = button.dataset;
-    if (action === "craft") benchCraftMod(benchItemId, key, benchTier);
-    if (action === "remove") benchRemoveMod(benchItemId, Number(index));
-    if (action === "target") benchTargetReroll(benchItemId, target);
-    if (action === "upgrade") benchUpgradeTiers(benchItemId);
-    if (action === "fracture-random") benchFracture(benchItemId);
-    if (action === "fracture-chosen") { benchFracturePick = false; benchFracture(benchItemId, Number(index)) }
-    if (action === "enchant") benchEnchant(benchItemId);
-    if (action === "augment") benchAugment(benchItemId, key);
-    if (action === "infuse") benchInfuse(benchItemId, key, button.dataset.choice || "");
-    if (action === "special") benchCraftSpecial(benchItemId, key, button.dataset.choice || "");
-    if (action === "interweave") commitInterweave(Number(button.dataset.first), Number(partner))
+    if (action === "interweave") return commitInterweave(Number(button.dataset.first), Number(partner));
+    benchWatch(() => {
+        if (action === "craft") benchCraftMod(benchItemId, key, button.dataset.tier || benchTier);
+        if (action === "remove") { benchRemoveMode = false; benchRemoveMod(benchItemId, Number(index)) }
+        if (action === "target") benchTargetReroll(benchItemId, target);
+        if (action === "fracture-random") benchFracture(benchItemId);
+        if (action === "fracture-chosen") { benchFracturePick = false; benchFracture(benchItemId, Number(index)) }
+        if (action === "enchant") benchEnchant(benchItemId);
+        if (action === "augment") benchAugment(benchItemId, key);
+        if (action === "infuse") benchInfuse(benchItemId, key, button.dataset.choice || "");
+        if (action === "special") benchCraftSpecial(benchItemId, key, button.dataset.choice || "")
+    })
+});
+// The header's mod search re-draws the window as you type (a regex, or plain text when it doesn't parse).
+el("benchSearch").addEventListener("input", event => { benchSearch = event.target.value; renderBench() });
+// Prep: hovering an Inventory item shows its card, and its comparison as in the Inventory.
+el("benchWork").addEventListener("mouseover", event => {
+    const tile = event.target.closest(".bw-inv .bench-tile:not(.blocked) [data-item-tile]");
+    if (!tile) return;
+    const id = Number(tile.dataset.itemTile);
+    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
+    else clearTimeout(tooltipHideTimer)
+});
+el("benchWork").addEventListener("mouseout", event => {
+    const tile = event.target.closest(".bw-inv [data-item-tile]");
+    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
+    hideItemTooltip()
 });
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("benchModal").hidden) closeBench() });
+// Esc on the Prestige board: Minimize first if maximized, then back to the Map Device (not while a window is open).
+document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !prestigeOpen || document.querySelector(".modal:not([hidden])") || event.target.closest?.("input, textarea")) return;
+    if (prestigeMax) prestigeMax = false; else prestigeOpen = false;
+    renderAll()
+});
+// On the Prestige board, Enter applies its pending changes and Backspace twice discards them (not while typing).
+document.addEventListener("keydown", event => {
+    if (!["Enter", "Backspace"].includes(event.key) || !prestigeOpen || event.repeat || event.ctrlKey || event.metaKey || event.altKey
+        || event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector(".modal:not([hidden])") || !prestigeDraftChanges()) return;
+    event.preventDefault();
+    if (event.key === "Enter") prestigeApply();
+    else if (confirmTwice("prestige-discard")) prestigeDiscard()
+});
 el("closeHoardButton").addEventListener("click", closeHoard);
 el("hoardModal").addEventListener("click", event => {
     if (event.target === el("hoardModal")) return closeHoard();
@@ -711,7 +716,7 @@ el("hoardModal").addEventListener("click", event => {
     if (tabButton) {
         const { hoardTab, chestTier, chestSlot } = tabButton.dataset;
         if (hoardTab) chestTab = hoardTab;
-        if (chestTier) chestMapTier = chestTier === "unique" ? "unique" : Number(chestTier);
+        if (chestTier) chestMapTier = chestTier === "unique" || chestTier === "mindscape" ? chestTier : Number(chestTier);
         if (chestSlot) chestUniqueSlot = chestSlot;
         chestFoundId = null;
         refreshWarband();
@@ -721,22 +726,17 @@ el("hoardModal").addEventListener("click", event => {
     if (result) return chestJump(chestMatches(warbandState())[Number(result.dataset.chestResult)]);
     const buy = event.target.closest("[data-chest-buy]");
     if (buy) return buyChestTab(buy.dataset.chestBuy === "map");
-    // Tomes and Treasures: click moves all of a kind, Shift-click one.
+    // Tomes and Treasures: click moves one, Shift-click all of that kind.
     const count = event.target.closest("[data-chest-take], [data-chest-store]");
     if (count) {
         const [kind, key] = (count.dataset.chestTake || count.dataset.chestStore).split(":");
-        return moveChestCount(kind, key, Boolean(count.dataset.chestStore), event.shiftKey)
+        return moveChestCount(kind, key, Boolean(count.dataset.chestStore), !event.shiftKey)
     }
-    // Clicking an item moves it across: War Chest -> pack, pack -> War Chest.
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    hideItemTooltip(true);
-    if (tile.closest("#hoardGrid")) withdrawItem(Number(tile.dataset.itemTile));
-    else depositItem(Number(tile.dataset.itemTile))
+    // Items: a click picks one up, Ctrl-click moves it across (js/held-item.js).
 });
-// The Roamer: click a Unique twice to take it, or Ignore Selection. Only those two close the window.
+// The Roamer: click a Unique twice to take it, or Ignore Selection twice. Only those two close the window.
 el("roamerModal").addEventListener("click", event => {
-    if (event.target.closest("#ignoreRoamerButton")) return closeRoamer();
+    if (event.target.closest("#ignoreRoamerButton")) return roamerPick("ignore");
     const tile = event.target.closest("[data-roamer-pick]");
     if (tile) roamerPick(Number(tile.dataset.roamerPick))
 });
@@ -776,22 +776,6 @@ el("hoardModal").addEventListener("mouseout", event => {
     if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
     hideItemTooltip()
 });
-// Drag an item onto the other grid to move it.
-el("hoardModal").addEventListener("dragstart", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    event.dataTransfer.setData("text/plain", tile.dataset.itemTile);
-    hideItemTooltip(true)
-});
-el("hoardModal").addEventListener("dragover", event => { if (event.target.closest("#hoardGrid, #hoardPackGrid")) event.preventDefault() });
-el("hoardModal").addEventListener("drop", event => {
-    const target = event.target.closest("#hoardGrid, #hoardPackGrid"),
-        id = Number(event.dataTransfer.getData("text/plain"));
-    if (!target || !id) return;
-    event.preventDefault();
-    if (target.id === "hoardGrid") depositItem(id);
-    else withdrawItem(id)
-});
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("hoardModal").hidden) closeHoard() });
 // Search the whole War Chest: the list under the box jumps to a match (Enter takes the first).
 el("chestGoldButton").addEventListener("click", setChestGold);
@@ -803,35 +787,89 @@ el("chestSearch").addEventListener("keydown", event => {
     if (event.key === "Enter") { const first = chestMatches(warbandState())[0]; if (first) chestJump(first) }
     if (event.key === "Escape" && chestQuery) { event.stopPropagation(); event.target.value = chestQuery = ""; renderHoard() }
 });
-// Shift-click buys or mutates 10 at once.
-el("orbShopList").addEventListener("click", event => { const button = event.target.closest("[data-buy-orb]"), mutate = event.target.closest("[data-mutate-mote]"), times = event.shiftKey ? 10 : 1; if (button) buyOrb(button.dataset.buyOrb, times); else if (mutate) mutateMote(mutate.dataset.mutateMote, times) });
-el("vendorBreakToggle").addEventListener("click", () => { vendorBreaking = !vendorBreaking; hideItemTooltip(true); renderVendor() });
-el("vendorStock").addEventListener("click", event => {
-    const buy = event.target.closest("[data-vendor-buy]"), id = Number(buy?.dataset.vendorBuy);
-    if (buy && confirmTwice(`buy:${id}`)) buyVendorItem(id);
-    if (event.target.closest("#vendorRefreshButton") && confirmTwice("vendorRefresh")) buyVendorRefresh()
+// Mote Merchant: the ×1 / ×10 / ×100 toggle, then Buy or Mutate that many.
+el("merchantModal").addEventListener("click", event => {
+    const qty = event.target.closest("[data-merchant-qty]"), buy = event.target.closest("[data-buy-orb]"), mutate = event.target.closest("[data-mutate-mote]");
+    if (qty) { merchantQty = Number(qty.dataset.merchantQty); return renderMerchant() }
+    const type = buy?.dataset.buyOrb || mutate?.dataset.mutateMote;
+    if (!type) return;
+    const held = player.currencies[type], gold = player.gold;
+    merchantNote = "";
+    if (buy) buyOrb(type, merchantQty); else mutateMote(type, merchantQty);
+    const got = player.currencies[type] - held, name = `${got} ${currencyNames[type]}${got === 1 ? "" : "s"}`;
+    if (got) merchantNote = buy ? `Bought <b>${name}</b> for ${goldIcon()}${(gold - player.gold).toLocaleString()}.` : `Made <b>${name}</b>.`;
+    renderMerchant()
 });
-el("vendorList").addEventListener("click", event => {
-    const bulk = event.target.closest("[data-vendor-bulk]"), button = event.target.closest("[data-vendor-break]");
-    if (bulk && confirmTwice(bulk.dataset.vendorBulk)) breakDownItems(sellablePackItems({ breakNormal: "Normal", breakMagic: "Magic", breakAll: "all" }[bulk.dataset.vendorBulk]));
-    if (button && confirmTwice(`break:${button.dataset.vendorBreak}`)) { hideItemTooltip(true); breakDownItems([getItem(Number(button.dataset.vendorBreak))]) }
+// Vendor and Break Down: Purchase (two clicks for Uniques or over a tenth of your gold), Refresh Stock, the Break Down
+// toggle, picks, the bulk picks and the one Break Down button.
+el("vendorModal").addEventListener("click", event => {
+    const buy = event.target.closest("[data-vendor-buy]"), pick = event.target.closest("[data-breakdown-pick]"), bulk = event.target.closest("[data-breakdown-bulk]");
+    if (buy) {
+        const id = Number(buy.dataset.vendorBuy), offer = player.vendor.stock.find(entry => entry.item.id === id);
+        if (!offer || (vendorNeedsConfirm(offer) && !confirmTwice(`buy:${id}`))) return;
+        hideItemTooltip(true);
+        vendorNote = "";
+        buyVendorItem(id);
+        if (!player.vendor.stock.includes(offer)) vendorNote = `Bought <b class="rarity-${offer.item.rarity.toLowerCase()}">${escapeHtml(offer.item.name)}</b>. It is in your Inventory.`;
+        return renderVendor()
+    }
+    if (event.target.closest("#vendorRefreshButton")) {
+        if (!confirmTwice("vendorRefresh")) return;
+        hideItemTooltip(true);
+        buyVendorRefresh();
+        vendorNote = "Rajan restocks.";
+        return renderVendor()
+    }
+    if (event.target.closest("#vendorBreakToggle, #closeBreakdownButton")) {
+        breakdownOpen = !breakdownOpen && !event.target.closest("#closeBreakdownButton");
+        hideItemTooltip(true);
+        return renderVendor()
+    }
+    if (bulk) { breakdownBulk(bulk.dataset.breakdownBulk); return renderBreakdown() }
+    if (pick && !event.shiftKey) return breakdownMark(Number(pick.dataset.breakdownPick));
+    if (event.target.closest("#breakdownCommit")) commitBreakdown()
 });
-// Hovering a Break Down row shows the item's card.
-el("vendorList").addEventListener("mouseover", event => {
-    const row = event.target.closest("[data-item-tile]");
-    if (!row) return;
-    const id = Number(row.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, row);
+// Shift-drag across the Break Down grid picks (or, starting on a picked item, unpicks) every item it passes.
+el("vendorModal").addEventListener("pointerdown", event => {
+    const pick = event.target.closest("[data-breakdown-pick]");
+    if (!pick || !event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    const id = Number(pick.dataset.breakdownPick);
+    breakdownSweep = !breakdownPicks.has(id);
+    breakdownMark(id, breakdownSweep)
+});
+el("vendorModal").addEventListener("pointerover", event => {
+    if (breakdownSweep === null) return;
+    if (!(event.buttons & 1)) { breakdownSweep = null; return }
+    const pick = event.target.closest("[data-breakdown-pick]");
+    if (pick) breakdownMark(Number(pick.dataset.breakdownPick), breakdownSweep)
+});
+window.addEventListener("pointerup", () => { breakdownSweep = null });
+// Hovering a stock slot or a Break Down item shows its card (beside the window, see showItemTooltip).
+// The Purchase plate sits over the slot's tile, so the whole slot (and the Unique's plinth) counts as the tile.
+const vendorTileAt = node => node?.closest?.("[data-item-tile]") || node?.closest?.("#vendorModal :is(.vd-slot, .vd-show)")?.querySelector("[data-item-tile]");
+el("vendorModal").addEventListener("mouseover", event => {
+    const tile = vendorTileAt(event.target);
+    if (!tile) return;
+    const id = Number(tile.dataset.itemTile);
+    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
     else clearTimeout(tooltipHideTimer)
 });
-el("vendorList").addEventListener("mouseout", event => {
-    const row = event.target.closest("[data-item-tile]");
-    if (!row || row.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
+el("vendorModal").addEventListener("mouseout", event => {
+    const tile = vendorTileAt(event.target);
+    if (!tile || vendorTileAt(event.relatedTarget) === tile || event.relatedTarget?.closest?.("#itemTooltip")) return;
     hideItemTooltip()
 });
+// A Rare or better incoming item takes two clicks to throw away.
 el("discardIncomingButton").addEventListener("click", () => {
-    const incoming = lootQueue.shift();
+    const incoming = lootQueue[0];
     if (!incoming) return;
+    if (!["Normal", "Magic"].includes(incoming.rarity) && !confirmTwice("discard:incoming")) {
+        updateLootModal();
+        setTimeout(updateLootModal, 2600);
+        return
+    }
+    lootQueue.shift();
     updateLootModal();
     renderAll()
 });
@@ -901,10 +939,11 @@ el("saveLoadList").addEventListener("click", event => {
     const loadButton = event.target.closest("[data-save-load]"),
         deleteButton = event.target.closest("[data-save-delete]");
     if (loadButton) loadGameFromStorage(loadButton.dataset.saveLoad, loadButton.dataset.saveMode);
-    if (deleteButton && window.confirm("Delete this Gravewake save?")) {
-        deleteSave(deleteButton.dataset.saveDelete, deleteButton.dataset.saveMode);
-        renderSaveLoadList()
-    }
+    if (!deleteButton) return;
+    const { saveDelete: id, saveMode: mode } = deleteButton.dataset,
+        label = listSavedGames(mode).find(record => record.saveId === id)?.label || "this character";
+    confirmPopup({ title: `Delete ${label}?`, text: "This action is permanent, and will delete your inventory, and anything equipped.\nType DELETE to confirm.", ok: "Delete", danger: true, type: "DELETE" })
+        .then(yes => { if (yes) { deleteSave(id, mode); renderSaveLoadList() } })
 });
 el("gameVersion").textContent = GAME_VERSION;
 el("aboutVersion").textContent = GAME_VERSION;
@@ -915,9 +954,13 @@ wireCodexEvents();
 el("paperdoll").addEventListener("click", event => {
     // Aura socket: click to open the Auras window; pick an aura there to hold it (Release Aura holds none), ✕ or the veil closes it.
     const auraPick = event.target.closest("[data-aura-pick]");
-    if (auraPick) { if (!auraPick.classList.contains("blocked") && !auraPick.disabled) { auraPickerOpen = false; setAura(auraPick.dataset.auraPick || null) } return }
+    if (auraPick) { if (!auraPick.classList.contains("blocked") && !auraPick.disabled) { auraPickerOpen = false; setAura(auraPick.dataset.auraPick || null, auraPickerSlot) } return }
     if (event.target.closest("[data-aura-close]")) return setAuraPickerOpen(false);
-    if (event.target.closest("[data-aura-slot]")) return setAuraPickerOpen(!auraPickerOpen);
+    const auraSocket = event.target.closest("[data-aura-slot]");
+    if (auraSocket) {
+        const slot = Number(auraSocket.dataset.auraSlot) || 0;
+        return setAuraPickerOpen(!(auraPickerOpen && auraPickerSlot === slot), slot)
+    }
     if (event.target.closest(".aura-window")) return;
     const respec = event.target.closest("[data-rune-respec-slot]"), row = event.target.closest("[data-rune-slot]");
     if (respec) { if (!respec.disabled && confirmTwice(`rune:${respec.dataset.runeRespecSlot}`)) respecRune(Number(respec.dataset.runeRespecSlot)); return }

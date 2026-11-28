@@ -1021,7 +1021,8 @@ function finishMapperRun() {
         currencyScale = lootScale / MAP_LOOT_MORE * MAP_CURRENCY_MORE,
         itemLevel = mapItemLevel(tier),
         loot = { name: map.name, failed, items: [], motes: {}, gold: 0 };
-    for (let n = rollDropCount(kills * .094875 * lootScale); n > 0; n--) {
+    // Same map loot cut as your own map runs: MAP_GEAR_SCALE on gear, MAP_HIGH_MOTE_SCALE on Augmentation, Twisted and Void Motes.
+    for (let n = rollDropCount(kills * .094875 * lootScale * MAP_GEAR_SCALE); n > 0; n--) {
         const item = unidentify(Math.random() < UNIQUE_DROP_CHANCE * (1 + rarity) ? makeUnique(itemLevel, true, { tierFor: unidentifiedTier }) :
             makeItem(randomGearSlot(), rollLootRarity(itemLevel, rarity, false), itemLevel, null, 1, unidentifiedTier));
         if (item.rarity === "Unique" || unsoldCount(loot.items) < MAPPER_LOOT_ITEMS) loot.items.push(item); else loot.gold += sellValue(item)
@@ -1029,7 +1030,7 @@ function finishMapperRun() {
     for (let n = rollDropCount(kills * MAP_DROP_CHANCE * (1 + quantity / 100)); n > 0; n--) loot.items.push(makeMap(rollDroppedMapTier(tier)));
     const orbRarity = { exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: 1 + rarity / 2 };
     CURRENCY_KEYS.forEach(key => {
-        const n = rollDropCount((currencyDropRates[key]?.wastes || 0) * kills * currencyScale * (orbRarity[key] || 1));
+        const n = rollDropCount((currencyDropRates[key]?.wastes || 0) * kills * currencyScale * (orbRarity[key] || 1) * (["exalted", "twisting", "annulment"].includes(key) ? MAP_HIGH_MOTE_SCALE : 1));
         if (n) loot.motes[key] = n
     });
     loot.gold += Math.floor(kills * (zones.wastes.goldMin + zones.wastes.goldMax) / 2 * GOLD_GAIN_RATE * (1 + .05 * tier) * MAP_CURRENCY_MORE * 1.2);
@@ -1286,7 +1287,7 @@ function mapperHtml(e) {
         picking = companyPick?.uid === e.uid ? companyPick.slot : null;
     const slots = MAPPER_GEAR_SLOTS.map(slot => {
         const item = m.gear[slot];
-        return `<button class="co-gear${item ? ` ${item.rarity.toLowerCase()}` : ""}${picking === slot ? " active" : ""}" data-co="gear-slot" data-arg="${e.uid}:${slot}" ${busy ? "disabled" : ""} ${item ? `data-item-tile="${item.id}"` : ""}><small>${compareSlotLabel(slot)}</small>${item ? `${escapeHtml(item.name)} <em>iLvl ${item.itemLevel}</em>` : "Empty"}</button>`
+        return `<button class="co-gear${item ? ` ${item.rarity.toLowerCase()}` : ""}${picking === slot ? " active" : ""}" data-co="gear-slot" data-arg="${e.uid}:${slot}" ${busy ? `disabled data-tip="Not while they're away"` : ""} ${item ? `data-item-tile="${item.id}"` : ""}><small>${compareSlotLabel(slot)}</small>${item ? `${escapeHtml(item.name)} <em>iLvl ${item.itemLevel}</em>` : "Empty"}</button>`
     }).join("");
     const options = picking ? player.inventory.filter(item => !equippedSlotForItem(item) && !item.unidentified && slotFits(item, picking)) : [];
     return `<section class="co-card co-mapper"><div class="co-head"><div><h3>${escapeHtml(e.name)}</h3><small>${classes[m.classKey].name} · ${skills[m.skill].name} · Mapping ${EXPERTISE_RANKS[employeeRank(e, "mapping")]} · ${m.maps} map${m.maps === 1 ? "" : "s"} · Power ${Math.round(mapperPower(e))}${m.wounds ? ` · <em class="co-warn">${m.wounds} wound${m.wounds === 1 ? "" : "s"} (−${m.wounds * MAPPER_WOUND * 100}%)</em>` : ""}</small></div></div>

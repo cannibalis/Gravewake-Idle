@@ -1,23 +1,44 @@
 // Plain-text mod description.
 // ----- Endless Labyrinth: running maps -----
-// player.labyrinth: { frontier (highest open tier), completed: { tier: [biome keys] }, bossesDefeated: [tiers] }
+// player.labyrinth: { frontier (highest open tier), completed: { tier: [biome keys] }, bossesDefeated: [tiers],
+//   sigils: { tier: Sigils toward its next Boss Key }, lastCleared: tier of the last map completed (0: none yet) }
 // player.mapRun: the open map (null outside maps). Map monsters use Zone 5 as their base, so
 // player.zone is set to "wastes" while a map is open.
-function defaultLabyrinth() { return { frontier: 1, completed: {}, bossesDefeated: [] } }
+function defaultLabyrinth() { return { frontier: 1, completed: {}, bossesDefeated: [], sigils: {}, lastCleared: 0 } }
 
 // Unique maps completed by any character in this browser (account-wide, every mode): they unlock Special Crafts.
 const UNIQUE_MAPS_DONE_KEY = "gravewake-unique-maps-completed",
     uniqueMapsCompleted = () => [].concat(readStoredJson(UNIQUE_MAPS_DONE_KEY) || []).filter(key => uniqueMapDefs[key]);
 
+// Labyrinth memory: the tiers whose boss any character in this browser has beaten (account-wide, every mode).
+// Those tiers' Boss Keys cost LAB_MEMORY_SIGILS of the usual Sigils (bossKeySigils).
+const LAB_BOSSES_BEATEN_KEY = "gravewake-lab-bosses-beaten",
+    labBossesBeatenAnywhere = () => [].concat(readStoredJson(LAB_BOSSES_BEATEN_KEY) || []).map(Number).filter(tier => Number.isInteger(tier) && tier >= 1 && tier <= MAX_MAP_TIER);
+function rememberLabBosses(tiers) {
+    const known = labBossesBeatenAnywhere(), added = tiers.filter(tier => !known.includes(tier));
+    if (added.length) writeStoredJson(LAB_BOSSES_BEATEN_KEY, [...known, ...added].sort((a, b) => a - b))
+}
+// Shared access: the account's push tier is one past the highest boss any character here has beaten, and every
+// character may open maps up to it (or up to its own unlocked tier, if higher). Kills, Brilliance Motes and Infinite
+// stay each character's own.
+const labAccountPushTier = () => Math.min(MAX_MAP_TIER, Math.max(0, ...labBossesBeatenAnywhere()) + 1),
+    labOpenTier = () => Math.max(player.labyrinth.frontier, labAccountPushTier());
+
 function normalizeLabyrinth(saved) {
     const lab = defaultLabyrinth();
     if (!saved || typeof saved !== "object") return lab;
     lab.frontier = clamp(Math.floor(toNumber(saved.frontier, 1)), 1, MAX_MAP_TIER);
+    lab.lastCleared = clamp(Math.floor(toNumber(saved.lastCleared, 0)), 0, MAX_MAP_TIER);
     lab.bossesDefeated = [...new Set((Array.isArray(saved.bossesDefeated) ? saved.bossesDefeated : []).map(Number).filter(tier => Number.isInteger(tier) && tier >= 1 && tier <= MAX_MAP_TIER))];
     for (let tier = 1; tier <= MAX_MAP_TIER; tier++) {
         const list = saved.completed?.[tier];
-        if (Array.isArray(list)) lab.completed[tier] = [...new Set(list.filter(biome => labyrinthBiomes[biome]))]
+        if (Array.isArray(list)) lab.completed[tier] = [...new Set(list.filter(biome => labyrinthBiomes[biome]))];
+        // Sigils over a (now cheaper) key's cost are kept: the key forms on the next gain.
+        const sigils = toNumber(saved.sigils?.[tier], 0);
+        if (sigils > 0) lab.sigils[tier] = Math.min(sigils, BOSS_KEY_SIGILS[mapBandIndex(tier)])
     }
+    // Labyrinth memory: a loaded character's beaten bosses count for every character in this browser.
+    rememberLabBosses(lab.bossesDefeated);
     return lab
 }
 
@@ -28,23 +49,26 @@ function normalizeMapItem(raw) {
     const uniqueMap = !item.bossKey && uniqueMapDefs[item.uniqueMapKey];
     if (uniqueMap) Object.assign(item, { rarity: "Unique", biome: uniqueMap.biome, mapTier: uniqueMap.tier, name: uniqueMap.name, mods: [] });
     else delete item.uniqueMapKey;
+    if (item.mindscape && !item.bossKey && !uniqueMap) item.mindscape = true;
+    else delete item.mindscape;
     delete item.juice; // Map Juicing is retired
-    item.rarity = item.bossKey ? "Rare" : ["Normal", "Magic", "Rare"].includes(item.rarity) || uniqueMap ? item.rarity : "Normal";
-    item.mapTier = clamp(Math.floor(toNumber(item.mapTier, 1)), 1, MAX_MAP_TIER);
+    item.rarity = item.bossKey || item.mindscape ? "Rare" : ["Normal", "Magic", "Rare"].includes(item.rarity) || uniqueMap ? item.rarity : "Normal";
+    item.mapTier = item.mindscape ? MAX_MAP_TIER : clamp(Math.floor(toNumber(item.mapTier, 1)), 1, MAX_MAP_TIER);
     item.type = item.bossKey ? "Boss Key" : "Map";
-    item.baseName = item.bossKey ? "Labyrinth Boss Key" : `${labyrinthBiomes[item.biome].name} Map`;
+    item.baseName = item.bossKey ? "Labyrinth Boss Key" : `${labyrinthBiomes[item.biome].name} ${item.mindscape ? "Mindscape" : "Map"}`;
     item.name = String(item.name || item.baseName);
-    item.mods = (Array.isArray(item.mods) ? item.mods : []).map(normalizeMod).filter(mod => mod && mapModDefs[mod.key]);
+    item.mods = (Array.isArray(item.mods) ? item.mods : []).map(normalizeMod).filter(mod => mod && mapModPool(item).includes(mod.key));
     item.corrupted = Boolean(item.corrupted);
     item.mirrored = Boolean(item.mirrored);
     item.itemLevel = mapItemLevel(item.mapTier);
     return item
 }
 
-// Totals of each map mod, e.g. { monsterDamage: 25, playerRes: 20 }.
+// Totals of each map mod, e.g. { monsterDamage: 25, playerRes: 20 }. A Mindscape mod adds to each effect it names
+// (mapModDefs effects), times that effect's scale.
 function mapEffects(mods) {
     const totals = {};
-    mods.forEach(mod => { totals[mod.key] = (totals[mod.key] || 0) + mod.value });
+    mods.forEach(mod => (mapModDefs[mod.key]?.effects || [[mod.key, 1]]).forEach(([key, scale]) => { totals[key] = (totals[key] || 0) + mod.value * scale }));
     return totals
 }
 
@@ -52,17 +76,20 @@ function normalizeMapRun(saved) {
     if (!saved || typeof saved !== "object" || !labyrinthBiomes[saved.biome]) return null;
     const tier = clamp(Math.floor(toNumber(saved.tier, 1)), 1, MAX_MAP_TIER),
         isBoss = Boolean(saved.isBoss),
+        mindscape = Boolean(saved.mindscape) && !isBoss && tier === MAX_MAP_TIER,
         uniqueMapKey = uniqueMapDefs[saved.uniqueMapKey] ? saved.uniqueMapKey : undefined,
         runTomes = normalizeRunTomes(saved),
-        killsRequired = runKillsRequired(tier, isBoss, uniqueMapKey) + runTomes.finale.length,
+        killsRequired = runKillsRequired(tier, isBoss, uniqueMapKey, mindscape) + runTomes.finale.length,
         mods = (Array.isArray(saved.mods) ? saved.mods : []).map(normalizeMod).filter(mod => mod && mapModDefs[mod.key]);
     return {
         name: String(saved.name || "Map"), biome: saved.biome, tier, isBoss, uniqueMapKey, mods, effects: mapEffects(mods), ...runTomes,
         quantity: Math.max(0, toNumber(saved.quantity, 0)), rarity: Math.max(0, toNumber(saved.rarity, 0)),
         infinite: Boolean(saved.infinite) && !isBoss && tier === MAX_MAP_TIER,
+        mindscape, mindscapeBoss: clamp(Math.floor(toNumber(saved.mindscapeBoss, 0)), 0, labyrinthBosses.length - 1),
+        coveted: Boolean(saved.coveted), // The Shade Covets: this map's Coveted monster has come
         counts: saved.counts !== false, // runs saved before the completion rule always count
         killsRequired, kills: clamp(Math.floor(toNumber(saved.kills, 0)), 0, killsRequired - 1),
-        portals: clamp(Math.floor(toNumber(saved.portals, MAP_PORTALS)), 1, MAP_PORTALS),
+        portals: clamp(Math.floor(toNumber(saved.portals, MAP_PORTALS)), 1, mindscape ? MINDSCAPE_PORTALS : MAP_PORTALS),
         seconds: Math.max(0, Math.floor(toNumber(saved.seconds, 0)))
     }
 }
@@ -78,7 +105,8 @@ function normalizeSavedRun(saved) {
 }
 
 // Total of one map mod in the open map (0 outside maps), e.g. 20 for "−20% to all resistances".
-function mapModTotal(key) { return player?.mapRun?.effects[key] || 0 }
+// Her Walls, His Mind (Prestige) scales the "player…" effects down.
+function mapModTotal(key) { return (player?.mapRun?.effects[key] || 0) * prestigePlayerModScale(key) }
 
 // One effect of the open unique map (undefined outside unique maps), e.g. 1.25 for "monsterPower".
 function uniqueMapEffect(key) { return uniqueMapDefs[player?.mapRun?.uniqueMapKey]?.effect[key] }
@@ -89,8 +117,29 @@ function makeTierUnique(tier, itemLevel) {
     return makeUnique(itemLevel, true, { minTier: tier, maxTier: tier })
 }
 
-// Kills to complete a map: Dweller's Depths adds The Eldersquid as its last one.
-function runKillsRequired(tier, isBoss, uniqueMapKey) { return isBoss ? 1 : mapKillsRequired(tier) + (uniqueMapDefs[uniqueMapKey]?.effect.eldersquid ? 1 : 0) }
+// Kills to complete a map: Dweller's Depths adds The Eldersquid as its last one; a Mindscape is MINDSCAPE_PACKS, then its boss.
+function runKillsRequired(tier, isBoss, uniqueMapKey, mindscape = false) { return isBoss ? 1 : mindscape ? MINDSCAPE_PACKS + 1 : mapKillsRequired(tier) + (uniqueMapDefs[uniqueMapKey]?.effect.eldersquid ? 1 : 0) }
+
+// A run's packs before its Echoes and boss (tomes.js runFinale), its portals, and the Infinite rank its monsters
+// scale by (a Mindscape adds MINDSCAPE_RANK_STEP).
+const runPacks = run => run.mindscape ? MINDSCAPE_PACKS : mapKillsRequired(run.tier),
+    runMaxPortals = run => run?.mindscape ? MINDSCAPE_PORTALS : MAP_PORTALS,
+    runInfiniteRank = run => getInfiniteRank() + (run?.mindscape ? MINDSCAPE_RANK_STEP : 0);
+
+// A Mindscape's "for each pack slain" damage (never its boss) and its Rare monsters' damage as they lose Life.
+function mindscapeDamageMore(foe = enemy) {
+    const run = player?.mapRun;
+    if (!run?.mindscape || !foe) return 1;
+    const slain = foe.boss ? 0 : Math.min(MINDSCAPE_ESCALATION_CAP, mapModTotal("monsterEscalation") * run.kills),
+        rare = foe.rarity === "Rare" ? mapModTotal("rareEnrage") * (1 - enemyLifeShare(foe)) : 0;
+    return (1 + slain / 100) * (1 + rare / 100)
+}
+// A Mindscape's odds of an Atan-touched Rare: ATAN_TOUCHED_CHANCE, raised by its mods.
+const mindscapeAtanChance = run => ATAN_TOUCHED_CHANCE * (1 + run.mods.reduce((sum, mod) => sum + mapModYield(mod, "atan"), 0) / 100);
+// Unique tier weights in a Mindscape: Tier 3-0 MINDSCAPE_HIGH_UNIQUE_MORE times likelier (undefined elsewhere: the usual weights).
+const mindscapeUniqueWeight = run => run?.mindscape ? tier => uniqueTierWeight(tier, true) * (tier <= 3 ? MINDSCAPE_HIGH_UNIQUE_MORE : 1) : undefined;
+// An Infinite map (a Mindscape far less often) turns a map it gives into a Mindscape.
+const rollMindscape = (run, biome) => run?.infinite && !run.depths && Math.random() < (run.mindscape ? MINDSCAPE_SELF_SHARE : MINDSCAPE_SHARE) ? makeMindscape(biome) : null;
 
 // A map run's Item Quantity / Rarity (%), with Cartographer's Bog's bonus for every kill so far.
 // Infinite maps add INFINITE_RANK_YIELD per Infinite Tier rank.
@@ -111,7 +160,7 @@ function countsForBiome(item) {
     const band = mapBand(item.mapTier);
     return mapRarityRank(item.rarity) >= mapRarityRank(band.rarity) && (!band.corrupted || Boolean(item.corrupted))
 }
-const mapBandRule = tier => `${mapBand(tier).rarity}${mapBand(tier).corrupted ? " Corrupted" : ""} maps or better`;
+const mapBandRule = tier => `${mapBand(tier).rarity}${mapBand(tier).corrupted ? " Twisted" : ""} maps or better`;
 
 // Why the item in the device can't be opened right now ("" if it can).
 function mapOpenBlockedReason(item) {
@@ -121,8 +170,9 @@ function mapOpenBlockedReason(item) {
     if (!item) return "Place a map or Boss Key in the device.";
     if (lootQueue.length) return "Deal with your full inventory first.";
     if (overburdened()) return OVERBURDENED_BLOCK;
-    if (item.mapTier > lab.frontier) return `Tier ${item.mapTier} is sealed. Defeat the Tier ${lab.frontier} boss to go deeper.`;
-    if (item.bossKey && !lab.bossesDefeated.includes(item.mapTier)) {
+    if (item.mapTier > labOpenTier()) return `Tier ${item.mapTier} is sealed. Defeat the Tier ${labOpenTier()} boss to go deeper.`;
+    // Tiers a character in this browser has beaten need no biomes first (Labyrinth memory).
+    if (item.bossKey && !lab.bossesDefeated.includes(item.mapTier) && !labTierRemembered(item.mapTier)) {
         const missing = missingBiomes(item.mapTier);
         if (missing.length) return `Complete a Tier ${item.mapTier} ${missing.map(biome => labyrinthBiomes[biome].name).join(", ")} map (${mapBandRule(item.mapTier)}) before facing this boss.`
     }
@@ -156,28 +206,36 @@ function openMap() {
     if (!ensureSkillWeapon()) return renderAll();
     player.maps = player.maps.filter(entry => entry.id !== item.id);
     player.deviceMapId = null;
+    refreshMindscapeMods(item);
     const mods = item.mods.map(mod => ({ ...mod }));
     player.mapRun = {
         name: item.name, biome: item.biome, tier: item.mapTier, isBoss: Boolean(item.bossKey), infinite: opensInfinite(item), counts: countsForBiome(item), uniqueMapKey: item.uniqueMapKey, mods, effects: mapEffects(mods),
+        mindscape: Boolean(item.mindscape), mindscapeBoss: roll(0, labyrinthBosses.length - 1),
         quantity: getMapQuantity(item), rarity: getMapRarity(item),
-        killsRequired: runKillsRequired(item.mapTier, Boolean(item.bossKey), item.uniqueMapKey), kills: 0, portals: MAP_PORTALS
+        killsRequired: runKillsRequired(item.mapTier, Boolean(item.bossKey), item.uniqueMapKey, Boolean(item.mindscape)), kills: 0, portals: item.mindscape ? MINDSCAPE_PORTALS : MAP_PORTALS
     };
     applyRunTomes(player.mapRun, item);
+    dropStolenMods();
     player.zone = "wastes";
     player.attackMeter = 0;
-    // Map mods can lower maximum Life, Mana and Energy Shield.
-    normalizeVitals();
+    freshForRun(); // after the run is set, so map mods that lower maximum Life, Mana or Energy Shield count
+    logProgressOnOpen(player.mapRun);
     enemy = createEnemy();
     player.combatActive = true;
     showTab("combat");
     renderAll()
 }
 
-function abandonMap() {
-    if (!player.mapRun || !window.confirm(player.mapRun.depths ? "Abandon the Labyrinth Depths? The run is lost, along with every boss left in it." : "Abandon this map? It is lost, along with anything left inside.")) return;
+function abandonMap(confirmed = false) {
+    const run = player.mapRun;
+    if (!run) return;
+    if (!confirmed) return void confirmPopup(run.depths ? { title: "Abandon the Depths?", text: "The run is lost, along with every boss left in it.", ok: "Abandon", danger: true }
+        : { title: "Abandon this map?", text: "It is lost, along with anything left inside.", ok: "Abandon", danger: true }).then(yes => { if (yes && player?.mapRun === run) abandonMap(true) });
     track("mapsFailed");
     labyrinthSession.failed++;
+    refundBossAttempt(player.mapRun);
     player.mapRun = null;
+    dropStolenMods();
     player.combatActive = false;
     enemy = null;
     renderAll()
@@ -195,19 +253,80 @@ function useMapPortal() {
     track("mapsFailed");
     labyrinthSession.failed++;
     showToast(`<span class="toast-label">Map failed</span><b>${escapeHtml(run.name)}</b><small>No portals left</small>`, "failed");
+    refundBossAttempt(run);
     player.mapRun = null;
+    dropStolenMods();
     enemy = null
 }
 
 // How much harder the open map's monsters hit than a level-50 Zone 5 monster.
-function mapMonsterDamage(run) { return MAP_BASE_DAMAGE * mapMonsterPower(run.tier, "damage") * (uniqueMapEffect("monsterPower") || 1) * (1 + mapModTotal("monsterDamage") / 100) * (uniqueMapEffect("monsterDamage") || 1) * (run.infinite ? infiniteEnemyMore() : 1) * tomeGrowth(run) }
+function mapMonsterDamage(run) { return MAP_BASE_DAMAGE * mapMonsterPower(run.tier, "damage") *(uniqueMapEffect("monsterPower") || 1) * (1 + mapModTotal("monsterDamage") / 100) * (uniqueMapEffect("monsterDamage") || 1) * (run.infinite ? infiniteEnemyDamageMore(runInfiniteRank(run)) : 1) * tomeGrowth(run) }
 // How much more Life the open map's monsters have than a level-50 Zone 5 monster.
-function mapMonsterLife(run) { return MAP_BASE_LIFE * mapMonsterPower(run.tier) * (uniqueMapEffect("monsterPower") || 1) * (1 + mapModTotal("monsterLife") / 100) * (uniqueMapEffect("monsterLife") || 1) * (run.infinite ? infiniteEnemyMore() : 1) * tomeGrowth(run) }
+function mapMonsterLife(run) { return MAP_BASE_LIFE * mapMonsterPower(run.tier) * (uniqueMapEffect("monsterPower") || 1) * (1 + mapModTotal("monsterLife") / 100) * (uniqueMapEffect("monsterLife") || 1) * (run.infinite ? infiniteEnemyMore(runInfiniteRank(run)) : 1) * tomeGrowth(run) }
 // The one figure the game shows for the open map's monster power: everything above (tier, map base, map mods,
 // unique map, Infinite rank, Tomes), as "+N%" over a level-50 Zone 5 monster. Depths paths are Tier 10 by your rank.
 function mapRunPowerPercent(run, kind = "life") {
-    const more = run.depths ? mapMonsterPower(MAX_MAP_TIER, kind) * infiniteEnemyMore() : kind === "damage" ? mapMonsterDamage(run) : mapMonsterLife(run);
+    const more = run.depths ? depthsMonsterPower(MAX_MAP_TIER, kind) * infiniteEnemyMore() : kind === "damage" ? mapMonsterDamage(run) : mapMonsterLife(run);
     return Math.round((more - 1) * 100)
+}
+
+// A level-50 Zone 5 monster's Life: the base every map monster scales from.
+const mapBaseMonsterLife = () => zones.wastes.hp * ZONE_MONSTER_LIFE * (1 + (zones.wastes.max - zones.wastes.min) * .12);
+
+// ----- Labyrinth boss trial -----
+// The boss's Life over its enrage time: the damage per second that kills it before it enrages ("DPS needed").
+// For a Boss Key in hand this counts the key's own mods (Tomes placed at the device can add more).
+const labEnrageSeconds = tier => LAB_ENRAGE_SECONDS[mapBandIndex(tier)];
+function bossKeyDpsNeeded(item) {
+    const lifeMore = 1 + item.mods.filter(mod => mod.key === "monsterLife").reduce((sum, mod) => sum + mod.value, 0) / 100,
+        life = mapBaseMonsterLife() * MAP_BASE_LIFE * mapMonsterPower(item.mapTier) * lifeMore * BOSS_LIFE * MAP_BOSS_LIFE_MORE;
+    return Math.round(life / labEnrageSeconds(item.mapTier))
+}
+
+// Once per second of a Labyrinth boss fight (gameTick): wind up the Boss Slam, call the enrage.
+// The fight clock (fightSeconds) runs across every portal of the attempt: the boss keeps its wounds until the map ends.
+function labBossTick() {
+    const seconds = enemy.fightSeconds || 0;
+    const every = enemy.labTrial.slamEvery || LAB_SLAM_EVERY;
+    if (seconds % every === every - 2) {
+        enemy.slamReady = true;
+        bossCall("Winding up a slam!")
+    }
+    if (seconds === enemy.labTrial.enrageAt) bossCall("Enraged!")
+}
+
+// A Labyrinth boss trial's clock: a Mindscape's mods bring the enrage sooner and the slams oftener.
+function labTrialFor(run) {
+    const sooner = mapModTotal("bossEnrageSooner"), oftener = mapModTotal("bossSlamMore");
+    return { enrageAt: Math.max(15, labEnrageSeconds(run.tier) - sooner) + prestigeEnrageDelay(), ...(oftener ? { slamEvery: Math.max(4, Math.round(LAB_SLAM_EVERY / (1 + oftener / 100))) } : {}) }
+}
+
+// The trial's extra boss damage: LAB_ENRAGE_STEP more every LAB_ENRAGE_EVERY seconds once enraged.
+function labBossDamageMore() {
+    const trial = enemy?.labTrial, seconds = enemy?.fightSeconds || 0;
+    return trial && seconds >= trial.enrageAt ? 1 + LAB_ENRAGE_STEP * (Math.floor((seconds - trial.enrageAt) / LAB_ENRAGE_EVERY) + 1) : 1
+}
+
+// ----- Sigils (Boss Keys are earned) -----
+// player.labyrinth.sigils: { tier: Sigils toward that tier's next Boss Key }. A key forms whenever a tier's total
+// reaches its band's BOSS_KEY_SIGILS (LAB_MEMORY_SIGILS of it, rounded up, once any character in this browser has
+// beaten that tier's boss); the rest carries. minMods: the formed key's least mod count.
+const labTierRemembered = tier => labBossesBeatenAnywhere().includes(tier),
+    bossKeySigils = tier => labTierRemembered(tier) ? Math.ceil(BOSS_KEY_SIGILS[mapBandIndex(tier)] * LAB_MEMORY_SIGILS) : BOSS_KEY_SIGILS[mapBandIndex(tier)];
+function gainSigils(tier, amount, minMods) {
+    const sigils = player.labyrinth.sigils;
+    sigils[tier] = (sigils[tier] || 0) + amount;
+    while (sigils[tier] >= bossKeySigils(tier)) {
+        sigils[tier] -= bossKeySigils(tier);
+        receiveMap(makeBossKey(tier, minMods || undefined))
+    }
+}
+
+// A Boss Key attempt that ends without the kill (out of portals, or abandoned) gives half a key's Sigils back.
+function refundBossAttempt(run) {
+    if (!run?.isBoss || run.depths || player.labyrinth.bossesDefeated.includes(run.tier)) return;
+    gainSigils(run.tier, bossKeySigils(run.tier) / 2);
+    notice(`The Tier ${run.tier} boss stands. Half a key's Sigils (${formatNumber(bossKeySigils(run.tier) / 2)}) return to you.`)
 }
 
 function createMapEnemy(run) {
@@ -216,18 +335,21 @@ function createMapEnemy(run) {
         life = mapMonsterLife(run),
         damage = mapMonsterDamage(run),
         crit = 5 + mapModTotal("monsterCrit"),
-        baseHp = wastes.hp * ZONE_MONSTER_LIFE * (1 + (wastes.max - wastes.min) * .12), // a level-50 Zone 5 monster
+        baseHp = mapBaseMonsterLife(),
         baseHit = enemyHitAt("wastes", MAX_LEVEL),
         level = MAX_LEVEL + run.tier;
     // The Eldersquid (Dweller's Depths) is the map's last kill, built like a Labyrinth boss.
     const eldersquid = !run.isBoss && run.kills === run.killsRequired - 1 && uniqueMapEffect("eldersquid"),
+        // A Mindscape ends with a Labyrinth boss (picked when it opened), after any Echoes.
+        mindscapeBoss = run.mindscape && run.kills === run.killsRequired - 1 && labyrinthBosses[run.mindscapeBoss || 0],
         finale = runFinale(run);
     // Labyrinth Tome Echoes come after the map's packs.
     if (finale) return echoEnemy(finale, run, { hp: Math.floor(baseHp * life * BOSS_LIFE), damage: Math.floor(baseHit * damage * BOSS_DAMAGE), crit: crit + 5, level: level + 2 });
-    if (run.isBoss || eldersquid) {
-        const boss = eldersquid || labyrinthBosses[run.tier - 1],
-            hp = Math.floor(baseHp * life * BOSS_LIFE * MAP_BOSS_LIFE_MORE);
-        return { name: boss.name, damageType: boss.type, zoneKey: "wastes", level: level + 2, hp, maxHp: hp, damage: Math.floor(baseHit * damage * BOSS_DAMAGE * MAP_BOSS_DAMAGE_MORE), crit: crit + 5, mapEnemy: true, boss: true, eldersquid: Boolean(eldersquid) }
+    if (run.isBoss || eldersquid || mindscapeBoss) {
+        const boss = eldersquid || mindscapeBoss || labyrinthBosses[run.tier - 1],
+            hp = Math.floor(baseHp * life * BOSS_LIFE * MAP_BOSS_LIFE_MORE * (mindscapeBoss ? 1 + mapModTotal("bossLife") / 100 : 1));
+        return { name: boss.name, damageType: boss.type, zoneKey: "wastes", level: level + 2, hp, maxHp: hp, damage: Math.floor(baseHit * damage * BOSS_DAMAGE * MAP_BOSS_DAMAGE_MORE), crit: crit + 5, mapEnemy: true, boss: true, eldersquid: Boolean(eldersquid), mindscapeBoss: Boolean(mindscapeBoss),
+            labTrial: run.isBoss || mindscapeBoss ? labTrialFor(run) : undefined }
     }
     const pool = zones[labyrinthBiomes[run.biome].zone].enemies,
         foe = pool[roll(0, pool.length - 1)],
@@ -238,7 +360,7 @@ function createMapEnemy(run) {
 // Extra elemental damage from "Monsters deal X% of their damage as extra <element>" map mods.
 // recapParts (optional): each extra part is added for the Killing Blow Summary.
 function mapExtraElementalDamage(raw, recapParts = null) {
-    return (player.mapRun?.mods || []).filter(mod => mod.key === "monsterElemental").reduce((sum, mod) => {
+    return (player.mapRun?.mods || []).filter(mod => (mapModDefs[mod.key]?.effects?.[0]?.[0] || mod.key) === "monsterElemental").reduce((sum, mod) => {
         const extra = raw * mod.value / 100, type = mod.element || "fire", mult = getHitMultiplier(type, extra);
         recapParts?.push({ type, pre: extra, mult });
         return sum + Math.round(extra * mult)
@@ -289,22 +411,28 @@ function rollMapDrops() {
     if (run?.depths) return;
     if (run && !run.isBoss) {
         const quantity = 1 + runQuantity(run) / 100;
-        if (Math.random() < MAP_DROP_CHANCE * quantity * (uniqueMapEffect("mapFind") || 1) * (tomeEffect("mapFind") || 1)) receiveMap(Math.random() < UNIQUE_MAP_CHANCE ? makeUniqueMap() : tomeMap(makeMap(rollDroppedMapTier(run.tier))), true);
-        if (Math.random() < BOSS_KEY_CHANCE * quantity * (uniqueMapEffect("bossKeyChance") || 1) * (tomeEffect("bossKeyChance") || 1)) receiveMap(makeBossKey(run.tier, tomeEffect("bossKeyMinMods") || uniqueMapEffect("bossKeyMinMods")));
+        if (Math.random() < MAP_DROP_CHANCE * quantity * (uniqueMapEffect("mapFind") || 1) * (tomeEffect("mapFind") || 1)) receiveMap(Math.random() < UNIQUE_MAP_CHANCE ? makeUniqueMap() : tomeMap(rollMindscape(run) || makeMap(rollDroppedMapTier(run.tier))), true);
         rollTomeDrop(run, quantity)
     } else if (!run && player.zone === "wastes" && player.level >= MAP_DROP_LEVEL && Math.random() < OPEN_WORLD_MAP_CHANCE) receiveMap(makeMap(1), true)
 }
 
-// A boss drops a Unique, several Rares (more with Item Quantity), currency, and two maps of the next tier.
+// A boss drops a Unique, a few Rares (BOSS_RARES, the first with BOSS_HOLY_MODS Holy mods), currency, and two maps of the next tier.
+// The Unique is a reward; the Rares are drops and pass the loot filter (receiveFilteredReward).
+// A Mindscape's boss: Uniques lean to Tier 3-0, MINDSCAPE_BOSS_RARES Rares that can be Atan-touched (MINDSCAPE_BOSS_ATAN), no maps.
 function dropBossLoot(run) {
     const quantity = 1 + runQuantity(run) / 100,
         itemLevel = mapItemLevel(run.tier) + 2,
-        rares = Math.round(roll(3, 5) * quantity),
+        rares = run.mindscape ? MINDSCAPE_BOSS_RARES : BOSS_RARES,
         nextTier = Math.min(MAX_MAP_TIER, run.tier + 1);
-    receiveItem(unidentify(makeUnique(itemLevel, true, { tierFor: unidentifiedTier })), true);
-    for (let i = 0; i < rares; i++) receiveItem(unidentify(makeItem(randomGearSlot(), "Rare", itemLevel, null, 1, unidentifiedTier)), true);
+    receiveItem(unidentify(makeUnique(itemLevel, true, { tierFor: unidentifiedTier, weight: mindscapeUniqueWeight(run) })), true);
+    for (let i = 0; i < rares; i++) {
+        const rare = i === 0 ? makeHolyRare(itemLevel, BOSS_HOLY_MODS) : makeItem(randomGearSlot(), "Rare", itemLevel, null, 1, unidentifiedTier);
+        receiveFilteredReward(unidentify(run.mindscape ? atanTouch(rare, MINDSCAPE_BOSS_ATAN) : rare))
+    }
     ["chaos", "chaos", "exalted"].forEach(dropCurrency);
     if (Math.random() < .25 * quantity) dropCurrency("divine");
+    // A Mindscape's boss gives no maps: its completion map follows.
+    if (run.mindscape) return;
     receiveMap(makeMap(nextTier));
     receiveMap(makeMap(nextTier))
 }
@@ -313,13 +441,14 @@ function mapMonsterSlain(defeated) {
     const run = player.mapRun;
     if (run.depths) return depthsMonsterSlain(defeated);
     if (defeated.eldersquid) for (let i = 0; i < 2; i++) receiveItem(makeUnique(mapItemLevel(run.tier) + 2, true, { maxTier: ELDERSQUID_MAX_UNIQUE_TIER }), true);
+    else if (defeated.mindscapeBoss) dropBossLoot(run);
     else if (defeated.boss) {
         dropBossLoot(run);
         return completeMap(run)
     }
     tomeMonsterSlain(defeated, run);
     run.kills++;
-    if (run.infinite) gainInfiniteKill();
+    if (run.infinite) gainInfiniteKill(run.mindscape ? MINDSCAPE_KILL_WEIGHT : 1);
     if (run.kills >= run.killsRequired) {
         // A Reliquary Tome's guaranteed unique comes from the map's last monster.
         if (tomeEffect("lastUniqueTier")) receiveItem(makeTierUnique(tomeEffect("lastUniqueTier"), mapItemLevel(run.tier)), true);
@@ -328,12 +457,15 @@ function mapMonsterSlain(defeated) {
     enemy = createEnemy()
 }
 
-function gainInfiniteKill() {
+function gainInfiniteKill(weight = 1) {
     const before = getInfiniteRank();
-    player.infiniteKills++;
+    player.infiniteKills += weight;
     if (getInfiniteRank() > before) {
-        showToast(`<span class="toast-label">Infinite Tier</span><b>Rank ${getInfiniteRank()}</b><small>×${formatNumber(infiniteMore())} more Life, ES, Armour, Evasion and Damage</small>`, "tier");
-        if (getInfiniteRank() % INFINITE_REWARD_EVERY === 0) grantInfiniteReward(getInfiniteRank())
+        player.maps.forEach(refreshMindscapeMods);
+        const point = getInfiniteRank() === 1 || getInfiniteRank() % PRESTIGE_RANKS_PER_POINT === 0;
+        showToast(`<span class="toast-label">Infinite Tier</span><b>Rank ${getInfiniteRank()}</b><small>×${formatNumber(infiniteMore())} more Life, ES, Armour, Evasion and Damage${point ? " · Prestige point gained" : ""}</small>`, "tier");
+        if (getInfiniteRank() % INFINITE_REWARD_EVERY === 0) grantInfiniteReward(getInfiniteRank());
+        logInfiniteRank(getInfiniteRank())
     }
 }
 
@@ -348,12 +480,14 @@ function makeHolyRare(itemLevel, holy, slots = null) {
     for (let tries = 0; tries < 10; tries++) {
         const slot = slots ? randomGearSlot(slots) : Math.random() < .25 ? "heirloom" : randomGearSlot(GEAR_SLOTS.filter(slot => slot !== "heirloom"));
         let left = holy;
-        // Other mods roll as unidentified drops do, but never Holy, so the count stays exact.
-        const tierFor = level => { if (left-- > 0) return "Divine"; const tier = unidentifiedTier(level); return tier === "Divine" ? "Exalted" : tier },
+        // Other mods roll as unidentified drops do, but never Holy (their Holy weight folds into Augmented), so the count stays exact.
+        // Each pick reads the profile: Holy only (mods weighted by their Holy tier) until `holy` regular mods are Holy.
+        const holyMods = mods => mods.filter(mod => mod.tier === "Divine" && !isChaseMod(mod)).length,
+            tierFor = Object.assign(() => "Divine", { profile: (level, current) => holyMods(current.mods) < holy ? { Divine: 1 } : { ...unidentifiedTier.profile(level), cap: "Exalted" } }),
             count = () => item.mods.filter(mod => mod.tier === "Divine").length;
         item = makeItem(slot, "Rare", itemLevel, null, 1, tierFor);
         while (count() < holy && item.mods.length < maxMods(item)) {
-            const added = rollAffixes(item, 1, itemLevel, { chase: false, tierFor: () => "Divine" });
+            const added = rollAffixes(item, 1, itemLevel, { chase: false, tierFor });
             if (!added.length) break;
             item.mods.push(...added)
         }
@@ -370,16 +504,17 @@ function grantInfiniteReward(rank) {
         kind = roll(0, 2);
     let what;
     if (kind === 0) {
-        const holy = Math.random() < .10 ? 4 : roll(2, 3),
+        // Prestige Omens can add a Holy mod, a better Unique band and an extra Treasure.
+        const holy = Math.min(4, (Math.random() < .10 ? 4 : roll(2, 3)) + (prestigeJuice("rewardHoly") ? 1 : 0)),
             item = makeHolyRare(itemLevel, holy);
         receiveItem(item, true);
         what = `${item.name} (${item.mods.filter(mod => mod.tier === "Divine").length} Holy mods)`
     } else if (kind === 1) {
-        const item = makeUnique(itemLevel, true, { minTier: 0, maxTier: 3 });
+        const item = makeUnique(itemLevel, true, { minTier: 0, maxTier: prestigeJuice("rewardUniqueTier") ? 2 : 3 });
         receiveItem(item, true);
         what = item.name
     } else {
-        const keys = Array.from({ length: roll(1, 2) }, () => INFINITE_REWARD_TREASURES[roll(0, INFINITE_REWARD_TREASURES.length - 1)]);
+        const keys = Array.from({ length: roll(1, 2) + (prestigeJuice("rewardTreasure") ? 1 : 0) }, () => INFINITE_REWARD_TREASURES[roll(0, INFINITE_REWARD_TREASURES.length - 1)]);
         keys.forEach(dropTreasure);
         what = keys.map(key => treasureDefs[key].name).join(" and ")
     }
@@ -390,16 +525,20 @@ function grantInfiniteReward(rank) {
 function completeMap(run) {
     const lab = player.labyrinth;
     player.mapRun = null;
+    dropStolenMods();
     player.combatActive = false;
     player.attackMeter = 0;
     enemy = null;
+    lab.lastCleared = run.tier;
     let roamer = false;
-    addDepthsCharge(mapDepthsCharge(run) * (tomeEffect("depthsCharge", run) || 1));
+    addDepthsCharge(mapDepthsCharge(run) * (tomeEffect("depthsCharge", run) || 1) * (1 + prestigeJuice("depthsFill")));
+    if (run.mindscape && !run.failed) prestigeBossKill(); // a Mindscape ends on its boss
     if (run.isBoss) {
         const boss = labyrinthBosses[run.tier - 1],
             firstKill = !lab.bossesDefeated.includes(run.tier);
         if (firstKill) {
             lab.bossesDefeated.push(run.tier);
+            rememberLabBosses([run.tier]);
             showToast(`<span class="toast-label">${escapeHtml(boss.name)} · Tier ${run.tier}</span><b>Brilliance Mote Earned!</b><small>${getBrillianceMotesAvailable()} unspent · ${getBrillianceMotes()} / ${MAX_MAP_TIER} earned</small>`, "brilliance");
             // The first Labyrinth boss opens Brilliance: offer the Path choice.
             if (!player.brilliancePath) openPathPicker(run.tier === 1)
@@ -407,9 +546,10 @@ function completeMap(run) {
         track("bossKills");
         labyrinthSession.bosses++;
         rollChaseRune("endgame", CHASE_FIND_CHANCE.bossKey);
-        if (run.tier === lab.frontier && lab.frontier < MAX_MAP_TIER) {
-            lab.frontier++;
-            showToast(`<span class="toast-label">${escapeHtml(boss.name)} defeated</span><b>Tier ${lab.frontier} unlocked</b><small>Complete every biome, then find a Tier ${lab.frontier} Boss Key</small>`, "tier")
+        // A boss beaten at or past this character's own unlocked tier (shared access lets it skip ahead) opens the next one.
+        if (run.tier >= lab.frontier && run.tier < MAX_MAP_TIER) {
+            lab.frontier = run.tier + 1;
+            showToast(`<span class="toast-label">${escapeHtml(boss.name)} defeated</span><b>Tier ${lab.frontier} unlocked</b><small>${labTierRemembered(lab.frontier) ? "Earn" : "Complete every biome, and earn"} a Tier ${lab.frontier} Boss Key from Sigils</small>`, "tier")
         } else if (run.tier === MAX_MAP_TIER && firstKill) {
             showToast(`<span class="toast-label">${escapeHtml(boss.name)} defeated</span><b>The Labyrinth is conquered</b><small>Tier 10 stays open for farming</small>`, "tier")
         } else showToast(`<span class="toast-label">Boss defeated</span><b>${escapeHtml(boss.name)}</b><small>Tier ${run.tier}</small>`, "tier")
@@ -421,17 +561,23 @@ function completeMap(run) {
         const done = lab.completed[run.tier] ||= [],
             newBiome = !done.includes(run.biome) && run.counts;
         if (newBiome) done.push(run.biome);
+        // Sigils: a counted map at an open tier whose boss this character hasn't beaten earns 1 + Item Quantity/100
+        // toward that tier's Boss Key (more where a unique map or Scryer's Tome favours Boss Keys).
+        const sigilsEarned = run.counts && !run.infinite && run.tier <= labOpenTier() && !lab.bossesDefeated.includes(run.tier) ?
+            (1 + Math.max(0, runQuantity(run)) / 100) * (uniqueMapDefs[run.uniqueMapKey]?.effect.bossKeyChance || 1) * (tomeEffect("bossKeyChance", run) || 1) : 0;
+        if (sigilsEarned) gainSigils(run.tier, sigilsEarned, tomeEffect("bossKeyMinMods", run) || uniqueMapDefs[run.uniqueMapKey]?.effect.bossKeyMinMods);
         if (run.uniqueMapKey && !uniqueMapsCompleted().includes(run.uniqueMapKey)) {
             writeStoredJson(UNIQUE_MAPS_DONE_KEY, [...uniqueMapsCompleted(), run.uniqueMapKey]);
             Object.values(SPECIAL_CRAFTS).filter(def => def.unlock === run.uniqueMapKey).forEach(def => notice(`Special Craft unlocked at the Crafting Bench: ${def.name}.`))
         }
         const missing = missingBiomes(run.tier),
-            left = missing.length;
-        // Completion reward: a map of the same tier, of a biome still needed at that tier if any.
-        receiveMap(tomeMap(makeMap(run.tier, rollMapItemRarity(), left ? missing[roll(0, left - 1)] : randomBiome()), run));
+            left = missing.length,
+            biome = left ? missing[roll(0, left - 1)] : randomBiome();
+        // Completion reward: a map of the same tier, of a biome still needed at that tier if any (in Infinite maps, at times a Mindscape).
+        receiveMap(tomeMap(rollMindscape(run, biome) || makeMap(run.tier, rollMapItemRarity(), biome), run));
         tomeMapComplete(run);
         roamer = roamerMapComplete(run);
-        showToast(`<span class="toast-label">Map complete · Tier ${run.tier}</span><b>${escapeHtml(run.name)}</b><small>${!run.counts && missing.includes(run.biome) ? `Didn't count: Tier ${run.tier} needs ${mapBandRule(run.tier)}` : left ? `${5 - left}/5 biomes cleared this tier` : "All biomes cleared: find a Boss Key"}</small>`, "map")
+        showToast(`<span class="toast-label">Map complete · Tier ${run.tier}</span><b>${escapeHtml(run.name)}</b><small>${!run.counts && missing.includes(run.biome) ? `Didn't count: Tier ${run.tier} needs ${mapBandRule(run.tier)}` : left ? `${5 - left}/5 biomes cleared this tier` : "All biomes cleared"}${sigilsEarned ? ` · +${formatNumber(sigilsEarned)} Sigils` : ""}</small>`, "map")
     }
     // The Roamer's offer waits for your choice before Auto-Run goes on (see closeRoamer).
     if (player.autoRunMaps && !run.isBoss && !roamer && autoRunNextMap(run.tier, run.infinite)) return;
@@ -445,7 +591,7 @@ const autoRunLockedByBoss = () => Boolean(player.mapRun?.isBoss);
 // After an Infinite map only maps that open as Infinite maps count.
 // Prefers the map in the device, then the cleared tier, then biomes still needed, then quantity.
 function nextAutoRunMap(maxTier, infinite = false) {
-    const usable = player.maps.filter(item => !item.bossKey && item.mapTier <= maxTier && (!infinite || opensInfinite(item)) && !mapOpenBlockedReason(item));
+    const usable = player.maps.filter(item => !item.bossKey && !item.mindscape && item.mapTier <= maxTier && (!infinite || opensInfinite(item)) && !mapOpenBlockedReason(item));
     if (!usable.length) return null;
     const missing = tier => missingBiomes(tier),
         score = item => (item.id === player.deviceMapId ? 1e6 : 0) + item.mapTier * 1e4 + (missing(item.mapTier).includes(item.biome) && countsForBiome(item) ? 1e3 : 0) + getMapQuantity(item);
@@ -473,7 +619,7 @@ function autoRunNextMap(maxTier, infinite = false) {
 }
 
 // ----- Endless Labyrinth: rendering -----
-function mapRunTitle(run) { return run.depths ? `Labyrinth Depths · Rank ${getInfiniteRank()}` : run.isBoss ? `Boss Arena · Tier ${run.tier}` : `${labyrinthBiomes[run.biome].name} · ${run.infinite ? `Infinite Tier (rank ${getInfiniteRank()})` : `Tier ${run.tier}`}` }
+function mapRunTitle(run) { return run.depths ? `Labyrinth Depths · Rank ${getInfiniteRank()}` : run.isBoss ? `Boss Arena · Tier ${run.tier}` : `${labyrinthBiomes[run.biome].name} · ${run.mindscape ? `Mindscape · Rank ${runInfiniteRank(run)}` : run.infinite ? `Infinite Tier (rank ${getInfiniteRank()})` : `Tier ${run.tier}`}` }
 
 function renderMapBanner() {
     const run = player.mapRun,
@@ -495,8 +641,8 @@ function renderMapBanner() {
 
 function mapCardTags(item, inDevice) {
     return [
-        item.bossKey ? "Boss Key" : `Tier ${item.mapTier} Map`,
-        item.corrupted && "Corrupted",
+        item.bossKey ? "Boss Key" : item.mindscape ? `<span class="mindscape-tag" data-tip="Infinite rank +${MINDSCAPE_RANK_STEP}. ${MINDSCAPE_PORTALS} portals. Ends with a Labyrinth boss. Havoc and Twisted Motes only.">Mindscape</span>` : `Tier ${item.mapTier} Map`,
+        item.corrupted && `<span class="twisted-tag">Twisted</span>`,
         item.mirrored && `<span class="mirrored-tag" data-tip="Mirrored: an exact copy that can't be modified in any way">Mirrored</span>`,
         item.bossKey && `<span data-tip="Boss Key mods can never be changed">Unmodifiable</span>`,
         !inDevice && player.deviceMapId === item.id && "In Device"
@@ -504,14 +650,15 @@ function mapCardTags(item, inDevice) {
 }
 
 function renderMapCard(item, inDevice = false) {
-    const detail = item.bossKey ? `Tier ${item.mapTier} boss: ${escapeHtml(labyrinthBosses[item.mapTier - 1].name)}` : `${labyrinthBiomes[item.biome].name} · ${runKillsRequired(item.mapTier, false, item.uniqueMapKey)} monsters`,
+    refreshMindscapeMods(item);
+    const detail = item.bossKey ? `Tier ${item.mapTier} boss: ${escapeHtml(labyrinthBosses[item.mapTier - 1].name)}` : item.mindscape ? `${labyrinthBiomes[item.biome].name} · ${MINDSCAPE_PACKS} packs, then a Labyrinth boss` : `${labyrinthBiomes[item.biome].name} · ${runKillsRequired(item.mapTier, false, item.uniqueMapKey)} monsters`,
         mods = [...mapEffectText(item).map(line => `<span class="unique-effect">${escapeHtml(line)}</span>`), ...item.mods.map(formatMod)].join("<br>") || `<span class="tiny">No modifiers</span>`,
         inWarband = isInWarband(item),
         slotButton = isCompanyItem(item) ? "" : inWarband ? `<button data-action="withdraw" data-id="${item.id}">Take to Map Stash</button>` :
             inDevice ? `<button data-action="unslot-map" data-id="${item.id}">Remove</button>` :
             `<button data-action="slot-map" data-id="${item.id}" ${player.deviceMapId === item.id ? "disabled" : ""}>${player.deviceMapId === item.id ? "In Device" : "Place in Device"}</button>` +
             (!el("hoardModal").hidden && chestAccepts(chestTab, item) ? `<button data-action="deposit" data-id="${item.id}">Store in War Chest</button>` : "");
-    return `<div class="item-card"><article class="item map-item ${item.rarity.toLowerCase()} ${item.corrupted ? "corrupted" : ""} ${item.mirrored ? "mirrored" : ""} ${item.bossKey ? "boss-key" : ""}" data-biome="${item.biome}" draggable="true" data-map-drag="${item.id}">
+    return `<div class="item-card"><article class="item map-item ${item.rarity.toLowerCase()} ${item.corrupted ? "corrupted" : ""} ${item.mirrored ? "mirrored" : ""} ${item.bossKey ? "boss-key" : ""} ${item.mindscape ? "mindscape" : ""}" data-biome="${item.biome}" data-map-drag="${item.id}">
             ${itemTopBar(item)}
             <strong class="item-name">${escapeHtml(item.name)}</strong>
             <span class="item-rarity">${item.rarity} • ${mapCardTags(item, inDevice)}</span>
@@ -525,14 +672,45 @@ function renderMapCard(item, inDevice = false) {
 const mapOrder = (a, b) => Number(b.bossKey) - Number(a.bossKey) || b.mapTier - a.mapTier || a.biome.localeCompare(b.biome);
 function sortedMaps() { return [...player.maps].sort(mapOrder) }
 
-// Labyrinth list state (not saved): the tier filter (0 = all; set to your current tier each time the
-// Labyrinth comes into view), the Maps / Boss Keys tab, and Hide Warband (leaves out War Chest maps).
-let labTier = 0, labListTab = "maps", labHideHoard = false, labWasShown = false;
+// Labyrinth list state (not saved): the tier filter (0 = all; set each time the Labyrinth comes into view, and for
+// each character loaded, to labStartTier), the Maps / Boss Keys tab, and Hide Warband (leaves out War Chest maps).
+let labTier = 0, labListTab = "maps", labHideHoard = false, labShownFor = null;
+// The rail's Mindscape box (shown only while you hold a Mindscape) filters to Mindscapes; Tier 10 leaves them out.
+const MINDSCAPE_RAIL = MAX_MAP_TIER + 1,
+    labTierHolds = (tier, map) => tier === MINDSCAPE_RAIL ? Boolean(map.mindscape) : map.mapTier === tier && !map.mindscape;
+// The Maps and Tomes search tabs (kept while you play, not saved): a regex, or plain text when it doesn't parse.
+let labMapSearch = "", labTomeSearch = "";
+// A leading "!" inverts it, as in PoE map regexes: "!regen|resist" keeps only what does NOT match (re.neg).
+function labSearchRe(query) {
+    const q = String(query ?? "").trim(), neg = q.startsWith("!"),
+        re = searchRegex(neg ? q.slice(1) : q);
+    if (re) re.neg = neg;
+    return re
+}
+const labSearchHit = (re, hay) => re.test(hay) !== re.neg;
+// A map matches on every line its card shows (itemSearchLines, items.js).
+const labMapHay = map => itemSearchLines(map).join(" | ");
+// "15 (32)" while a search is on: matches, then all.
+const labSearchCount = (found, total, re) => re ? `${found} (${total})` : `${total}`;
+// Under a matching map's name: the mod lines the search hit, the hit underlined.
+const labMapHits = (map, re) => re && !re.neg ? map.mods.map(formatModPlain).filter(line => re.test(line)).map(line => `<em class="map-chip-hit">${escapeHtml(line).replace(new RegExp(re.source, "gi"), hit => hit ? `<mark>${hit}</mark>` : hit)}</em>`).join("") : "";
+// The tier the Labyrinth opens on: the character's last cleared map tier (if still open to it), else its push tier.
+const labStartTier = () => Math.min(player.labyrinth.lastCleared || Infinity, labOpenTier());
 
 // The Labyrinth's list: your Map Stash plus the War Chest's maps.
 function labMaps() {
     const hoard = !labHideHoard ? chestMaps() : [];
     return [...player.maps, ...hoard].sort(mapOrder)
+}
+
+// A tier's boss, as the Labyrinth shows it: beaten; biomes still to clear; Sigils still to gather (no Boss Key for it
+// in the Map Stash, device or War Chest); or a key in hand.
+const holdsBossKey = tier => [...player.maps, ...chestMaps()].some(item => item.bossKey && item.mapTier === tier);
+function labBossStatus(tier) {
+    const lab = player.labyrinth, left = 5 - (lab.completed[tier] || []).length;
+    if (lab.bossesDefeated.includes(tier)) return "Defeated";
+    if (left > 0 && !labTierRemembered(tier)) return `Clear ${left} more biome${left === 1 ? "" : "s"}, then use a Boss Key`;
+    return holdsBossKey(tier) ? "Ready: use a Boss Key" : "Get Sigils"
 }
 
 // Click or drop a map from the list: a Hoard map moves to your Map Stash first (if it has room).
@@ -580,8 +758,8 @@ function seeWorldMap() {
 function renderExpeditionMode() {
     const lab = expeditionShowsLabyrinth(),
         inView = lab && activeTab === "town";
-    if (inView && !labWasShown) labTier = player.labyrinth.frontier;
-    labWasShown = inView;
+    if (inView && labShownFor !== player) labTier = labStartTier();
+    labShownFor = inView ? player : null;
     el("townExpedition").classList.toggle("lab-shown", lab);
     el("worldMap").hidden = lab;
     el("expeditionLabyrinth").hidden = !lab
@@ -594,16 +772,18 @@ function renderLabyrinth() {
         run = player.mapRun,
         item = getItem(player.deviceMapId),
         reason = mapOpenBlockedReason(item),
-        frontier = lab.frontier;
+        openTier = labOpenTier(),
+        // The tier shown below the rail: the selected open tier, else the push tier.
+        frontier = labTier && labTier <= openTier ? labTier : openTier;
 
     const power = stat => Math.round(((stat === "damage" ? MAP_BASE_DAMAGE : MAP_BASE_LIFE) * mapMonsterPower(frontier, stat) - 1) * 100);
-    setHtml("labTierLine", unlocked ? `<strong>${lab.bossesDefeated.includes(MAX_MAP_TIER) ? "Conquered" : "Current tier"} · Tier ${frontier}</strong><span>Monsters <b>+${power()}% life</b>, <b>+${power("damage")}% damage</b></span><span><b>${mapKillsRequired(frontier)}</b> packs per map</span><span>Base quantity <b>+${MAP_TIER_QUANTITY * frontier}%</b> / rarity <b>+${MAP_TIER_RARITY * frontier}%</b></span>${infiniteUnlocked() ? `<span data-tip="Every Tier ${MAX_MAP_TIER} map you open is an Infinite map: each pack slain counts toward a rank (${INFINITE_KILLS_PER_RANK.toLocaleString()} packs each). Monsters there grow with your rank, a little faster each rank, until only better gear lets you climb.">Infinite rank <b>${getInfiniteRank()}</b></span>` : ""}` : "");
+    setHtml("labTierLine", unlocked && labTier === MINDSCAPE_RAIL ? mindscapeTierLine() : unlocked ? `<strong>${lab.bossesDefeated.includes(MAX_MAP_TIER) ? "Conquered" : frontier === openTier ? "Current tier" : "Viewing"} · Tier ${frontier}</strong><span>Monsters <b>+${power()}% life</b>, <b>+${power("damage")}% damage</b></span><span><b>${mapKillsRequired(frontier)}</b> packs per map</span><span>Base quantity <b>+${MAP_TIER_QUANTITY * frontier}%</b> / rarity <b>+${MAP_TIER_RARITY * frontier}%</b></span>${infiniteUnlocked() ? `<span data-tip="Every Tier ${MAX_MAP_TIER} map you open is an Infinite map: each pack slain counts toward a rank (${INFINITE_KILLS_PER_RANK.toLocaleString()} packs each). Monsters there grow with your rank, a little faster each rank, until only better gear lets you climb.">Infinite rank <b>${getInfiniteRank()}</b></span>` : ""}` : "");
 
     let device;
     if (!unlocked) device = `<p class="map-locked">The Labyrinth's gate stays shut until you ${player.level < MAP_UNLOCK_LEVEL ? `reach level ${MAP_UNLOCK_LEVEL}` : `slay the ${gateBosses.labyrinthSentinel.name}`}. Maps you find from level ${MAP_DROP_LEVEL} wait in your Map Stash.</p>`;
     else if (run?.depths) device = depthsActiveHtml(run);
     else if (run) device = `<div class="map-active" data-biome="${run.isBoss ? "boss" : run.biome}"><strong>${escapeHtml(run.name)}</strong><span class="item-rarity">Map open</span><span class="tiny">${mapRunTitle(run)}</span>
-            <div class="map-banner-meta">${run.isBoss ? `<span>Boss: ${escapeHtml(labyrinthBosses[run.tier - 1].name)}</span>` : `<span>Packs slain ${run.kills}/${run.killsRequired}</span>`}<span>Quantity +${runQuantity(run)}%</span><span>Rarity +${runRarity(run)}%</span><span>Portals ${run.portals}/${MAP_PORTALS}</span></div>
+            <div class="map-banner-meta">${run.isBoss ? `<span>Boss: ${escapeHtml(labyrinthBosses[run.tier - 1].name)}</span>` : `<span>Packs slain ${run.kills}/${run.killsRequired}</span>`}<span>Quantity +${runQuantity(run)}%</span><span>Rarity +${runRarity(run)}%</span><span>Portals ${run.portals}/${runMaxPortals(run)}</span></div>
             <div class="mods">${[...mapEffectText(run).map(line => `<span class="unique-effect">${escapeHtml(line)}</span>`), ...run.mods.map(formatMod)].join("<br>") || `<span class="tiny">No modifiers</span>`}</div>
             <div class="map-device-actions"><button id="resumeMapButton" class="primary" ${player.combatActive ? "disabled" : ""}>${player.combatActive ? "In Combat" : "Resume Map"}</button><button id="abandonMapButton">Abandon Map</button></div></div>`;
     else {
@@ -611,7 +791,7 @@ function renderLabyrinth() {
         const noCount = item && !item.bossKey && !countsForBiome(item) && missingBiomes(item.mapTier).includes(item.biome);
         device = `<div id="mapDeviceSlot" class="map-slot ${item ? "filled" : ""}">${item ? renderMapCard(item, true) : `<span class="map-slot-empty">Map slot</span>`}</div>
             ${tomeSlotsHtml(item)}
-                        <button id="openMapButton" class="primary map-open-button" ${reason ? "disabled" : ""}>${item?.bossKey ? "Open Boss Arena" : opensInfinite(item) ? "Open Infinite Map" : "Traverse"}</button>
+                        <button id="openMapButton" class="primary map-open-button" ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : ""}>${item?.bossKey ? "Open Boss Arena" : item?.mindscape ? "Enter Mindscape" : opensInfinite(item) ? "Open Infinite Map" : "Traverse"}</button>
             ${reason && item ? `<p class="tiny map-blocked">${escapeHtml(reason)}</p>` : noCount ? `<p class="tiny map-blocked">Won't complete the Tier ${item.mapTier} ${labyrinthBiomes[item.biome].name}: ${mapBand(item.mapTier).name} need ${mapBandRule(item.mapTier)}.</p>` : ""}`;
     }
     if (unlocked) device += `<label class="auto-run" data-tip="When a map is cleared, open your next map of the same or a lower tier automatically (Boss Keys are never used)"><input type="checkbox" id="autoRunToggle" ${player.autoRunMaps && !autoRunLockedByBoss() ? "checked" : ""} ${autoRunLockedByBoss() ? `disabled data-tip="Auto-Run is unavailable in a Boss Arena"` : ""}> Auto-Run Next Map</label>`;
@@ -621,38 +801,62 @@ function renderLabyrinth() {
     setHtml("mapDevice", device);
 
     // Tier rail, Maps / Boss Keys tabs and the list: Map Stash plus War Chest maps (unless hidden).
-    const all = labMaps(),
-        inTier = all.filter(map => !labTier || map.mapTier === labTier),
-        shown = inTier.filter(map => Boolean(map.bossKey) === (labListTab === "keys")),
-        keyCount = inTier.filter(map => map.bossKey).length;
+    const all = labMaps();
+    if (labTier === MINDSCAPE_RAIL && !all.some(map => map.mindscape)) labTier = 0;
+    const inTier = all.filter(map => !labTier || labTierHolds(labTier, map)),
+        mapRe = labSearchRe(labMapSearch),
+        found = mapRe ? inTier.filter(map => labSearchHit(mapRe, labMapHay(map))) : inTier,
+        shown = found.filter(map => Boolean(map.bossKey) === (labListTab === "keys")),
+        keyCount = inTier.filter(map => map.bossKey).length,
+        foundKeys = found.filter(map => map.bossKey).length;
     setHtml("labTierRail", Array.from({ length: MAX_MAP_TIER }, (_, i) => {
         const tier = i + 1,
-            state = lab.bossesDefeated.includes(tier) || tier < frontier ? "cleared" : tier === frontier ? "current" : "sealed",
-            held = all.filter(map => map.mapTier === tier).length,
-            status = state === "cleared" ? "Boss defeated" : state === "sealed" ? "Sealed" : `${(lab.completed[tier] || []).length}/5 biomes`;
+            state = lab.bossesDefeated.includes(tier) ? "cleared" : tier <= openTier ? "current" : "sealed",
+            held = all.filter(map => labTierHolds(tier, map)).length,
+            biomes = (lab.completed[tier] || []).length,
+            status = state === "cleared" ? "Boss defeated" : state === "sealed" ? "Sealed" : labTierRemembered(tier) ? `No biomes needed · ${labBossStatus(tier)}` : biomes >= 5 ? labBossStatus(tier) : `${biomes}/5 biomes`;
         return `<button class="${state} ${labTier === tier ? "active" : ""}" data-lab-tier="${tier}" data-tip="Tier ${tier} · ${status}\n${mapBand(tier).name}: ${mapBandRule(tier)} complete a biome">${ROMAN[tier]}${held ? `<sup>${held}</sup>` : ""}</button>`
-    }).join("") + `<button class="lab-tier-all ${labTier ? "" : "active"}" data-lab-tier="0">All</button>`);
-    setHtml("labListTabs", `<button data-lab-list="maps" class="${labListTab === "maps" ? "active" : ""}">Maps <span class="tiny">${inTier.length - keyCount}</span></button><button data-lab-list="keys" class="${labListTab === "keys" ? "active" : ""}">Boss Keys <span class="tiny">${keyCount}</span></button>`);
+    }).join("") + labMindscapeButton(all) + `<button class="lab-tier-all ${labTier ? "" : "active"}" data-lab-tier="0">All</button>`);
+    setHtml("labListTabs", `<button data-lab-list="maps" class="${labListTab === "maps" ? "active" : ""}">Maps <span class="tiny">${labSearchCount(found.length - foundKeys, inTier.length - keyCount, mapRe)}</span></button><button data-lab-list="keys" class="${labListTab === "keys" ? "active" : ""}">Boss Keys <span class="tiny">${labSearchCount(foundKeys, keyCount, mapRe)}</span></button>`);
     setHtml("mapMiniList", shown.length ? shown.map(map => {
         const hoard = isInWarband(map);
-        return `<button class="map-chip ${map.rarity.toLowerCase()} ${map.bossKey ? "boss-key" : ""} ${player.deviceMapId === map.id ? "selected" : ""}" data-biome="${map.biome}" draggable="true" data-map-drag="${map.id}" data-lab-map="${map.id}" ${hoard ? `data-tip="In your War Chest: click to move it to your Map Stash and into the device"` : ""}><span class="map-chip-tier">T${map.mapTier}</span><span class="map-chip-name">${escapeHtml(map.name)}<small>${hoard ? `<span class="map-chip-hoard">War Chest</span>` : ""}${map.bossKey ? "Boss Key" : `${labyrinthBiomes[map.biome].name} · ${map.rarity}`}${map.corrupted ? " · Corrupted" : ""}${map.mirrored ? " · Mirrored" : ""}</small></span><span class="map-chip-yield">Q +${getMapQuantity(map)}%<br>R +${getMapRarity(map)}%</span></button>`
-    }).join("") : `<p class="tiny lab-list-empty">${all.length ? `No ${labListTab === "keys" ? "Boss Keys" : "maps"}${labTier ? ` of Tier ${labTier}` : ""}.` : `No maps yet. They drop in Zone 5 from level ${MAP_DROP_LEVEL}, and from monsters inside the Labyrinth.`}</p>`);
+        return `<button class="map-chip ${map.rarity.toLowerCase()} ${map.bossKey ? "boss-key" : ""} ${map.mindscape ? "mindscape" : ""} ${player.deviceMapId === map.id ? "selected" : ""}" data-biome="${map.biome}" data-map-drag="${map.id}" data-lab-map="${map.id}" ${hoard ? `data-tip="In your War Chest: click to move it to your Map Stash and into the device"` : ""}><span class="map-chip-tier">${map.mindscape ? "XI" : `T${map.mapTier}`}</span><span class="map-chip-name">${escapeHtml(map.name)}<small>${hoard ? `<span class="map-chip-hoard">War Chest</span>` : ""}${map.bossKey ? "Boss Key" : `${labyrinthBiomes[map.biome].name} · ${map.mindscape ? "Mindscape" : map.rarity}`}${map.corrupted ? " · Twisted" : ""}${map.mirrored ? " · Mirrored" : ""}</small>${labMapHits(map, mapRe)}</span><span class="map-chip-yield">Q +${getMapQuantity(map)}%<br>R +${getMapRarity(map)}%</span></button>`
+    }).join("") : `<p class="tiny lab-list-empty">${mapRe && all.length ? `No ${labListTab === "keys" ? "Boss Keys" : "maps"} match your search.` : all.length ? `No ${labListTab === "keys" ? "Boss Keys" : "maps"}${labTier ? ` of Tier ${labTier}` : ""}.` : `No maps yet. They drop in Zone 5 from level ${MAP_DROP_LEVEL}, and from monsters inside the Labyrinth.`}</p>`);
     setHtml("labListFoot", `<span>Map Stash ${mapStashCount()} / ${MAP_STASH_LIMIT} · War Chest ${chestMaps().length}</span><label data-tip="Leave War Chest maps out of the list"><input type="checkbox" id="labHideHoard" ${labHideHoard ? "checked" : ""}> Hide Warband</label>`);
 
     const done = lab.completed[frontier] || [],
         boss = labyrinthBosses[frontier - 1],
-        bossStatus = lab.bossesDefeated.includes(frontier) ? "Defeated" : done.length >= 5 ? "Ready: use a Boss Key" : `Clear ${5 - done.length} more biome${5 - done.length === 1 ? "" : "s"}, then use a Boss Key`;
+        beaten = lab.bossesDefeated.includes(frontier),
+        remembered = labTierRemembered(frontier),
+        bossStatus = labBossStatus(frontier),
+        keySigils = bossKeySigils(frontier), heldSigils = Math.floor((lab.sigils[frontier] || 0) * 10) / 10,
+        sigils = beaten ? "" : `<div class="sigil-gauge" data-fill="${heldSigils / keySigils}" data-notches="${keySigils}" data-tip="Earn Sigils by completing at least ${mapBand(frontier).rarity}${mapBand(frontier).corrupted ? " Twisted" : ""} maps at your current tier. Earn more Sigils based on the map's Item Quantity.
+
+Fill the Sigil bar to access the Tier Boss. Beat them to ascend to the next Labyrinth tier. You keep half your progress on Tier Boss failure.${labTierRemembered(frontier) ? "\nA character in this browser has already beaten this boss, so this key costs a quarter of the usual Sigils." : ""}"><canvas aria-hidden="true"></canvas><span>Sigils ${formatNumber(heldSigils)} of ${keySigils}</span></div>`;
     setHtml("labyrinthProgress", `<div class="lab-progress-head"><span class="tiny">${mapBand(frontier).name}: only <b>${mapBandRule(frontier)}</b> count</span></div>
-        <div class="lab-biomes">${Object.entries(labyrinthBiomes).map(([key, biome]) => `<span class="lab-biome ${done.includes(key) ? "done" : ""}">${done.includes(key) ? "✓ " : ""}${biome.name}</span>`).join("")}</div>
+        ${remembered && !beaten ? `<p class="tiny">A character in this browser has beaten this boss: no biomes are needed before facing it.</p>` : `<div class="lab-biomes">${Object.entries(labyrinthBiomes).map(([key, biome]) => `<span class="lab-biome ${done.includes(key) ? "done" : ""}">${done.includes(key) ? "✓ " : ""}${biome.name}</span>`).join("")}</div>`}${sigils}
         <div class="lab-boss"><span>Boss: <b>${escapeHtml(boss.name)}</b> · <span class="tiny">${bossStatus}</span></span><span class="tiny">${MAP_PORTALS} portals per map</span></div>`);
+    if (!beaten) window.sigilGaugeWake?.();
     renderTomeWindow();
     renderDepthsPanel()
+}
+
+// The rail's Mindscape box, only while a Mindscape is held (Map Stash or War Chest).
+function labMindscapeButton(all) {
+    const held = all.filter(map => map.mindscape).length;
+    return held ? `<button class="mindscape ${labTier === MINDSCAPE_RAIL ? "active" : ""}" data-lab-tier="${MINDSCAPE_RAIL}" data-tip="Mindscapes · Infinite rank ${runInfiniteRank({ mindscape: true })}\n${MINDSCAPE_PORTALS} portals. Ends with a Labyrinth boss.">XI<sup>${held}</sup></button>` : ""
+}
+// The tier line while the Mindscape box is picked.
+function mindscapeTierLine() {
+    const rank = runInfiniteRank({ mindscape: true }),
+        power = stat => Math.round(((stat === "damage" ? MAP_BASE_DAMAGE * infiniteEnemyDamageMore(rank) : MAP_BASE_LIFE * infiniteEnemyMore(rank)) * mapMonsterPower(MAX_MAP_TIER, stat) - 1) * 100);
+    return `<strong>Mindscapes · Rank ${rank}</strong><span>Monsters <b>+${formatBig(power())}% life</b>, <b>+${formatBig(power("damage"))}% damage</b></span><span><b>${MINDSCAPE_PACKS}</b> packs, then a Labyrinth boss</span><span><b>${MINDSCAPE_PORTALS}</b> portals</span>`
 }
 
 function formatModPlain(mod) {
     if (specialCraftDef(mod)) return specialCraftDef(mod).text(mod);
     if (mapModDefs[mod.key]) return mapModDefs[mod.key].text(mod);
-    if (chaseModDefs[mod.key]) return chaseModDefs[mod.key].text(mod.value);
+    if (chaseModDefs[mod.key]) return chaseModDefs[mod.key].text(mod.value, mod.value2);
     if (twistedChaseDefs[mod.key]) return twistedChaseDefs[mod.key].text(mod.value);
     if (enchantDefs[mod.key]) return enchantDefs[mod.key].text(Math.round(mod.value * 100));
     // Jewel mods read as the stat they add to.
@@ -730,8 +934,8 @@ function formatModPlain(mod) {
 function modTierRange(mod) {
     if (!tierOrder.includes(mod.tier)) return "";
     if (chaseModDefs[mod.key] && mod.chase) {
-        const range = chaseTierRange(mod.key, mod.tier);
-        return range ? (range.min === range.max ? String(range.min) : `${range.min}–${range.max}`) : ""
+        const range = chaseTierRange(mod.key, mod.tier), span = (min, max) => min === max ? String(min) : `${min}–${max}`;
+        return range ? span(range.min, range.max) + (Number.isFinite(range.min2) ? ` / ${span(range.min2, range.max2)}` : "") : ""
     }
     if (mapModDefs[mod.key]) {
         const [min, max] = mapModDefs[mod.key].tiers[tierOrder.indexOf(mod.tier)];
@@ -755,9 +959,12 @@ function modTagsHtml(mod) {
 
 function formatMod(mod) { return modSideTag(mod) + formatModLine(mod) }
 
+// A mod's tier name; a Mindscape mod's top tier is Abyssal.
+const modTierName = mod => mapModDefs[mod.key]?.mindscape && mod.tier === "Divine" ? "Abyssal" : tierName(mod.tier);
+
 function formatModLine(mod) {
     const range = modTierRange(mod),
-        text = `${effectMarkup(keywordMarkup(escapeHtml(formatModPlain(mod))))}${mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? `<span class="tiny alt-show" data-tip="${range ? `${escapeHtml(tierName(mod.tier))} rolls ${range}` : ""}"> (${escapeHtml(tierName(mod.tier))}${range ? ` ${range}` : ""})</span>` : ""}${modTagsHtml(mod)}`;
+        text = `${effectMarkup(keywordMarkup(escapeHtml(formatModPlain(mod))))}${mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? `<span class="tiny alt-show" data-tip="${range ? `${escapeHtml(modTierName(mod))} rolls ${range}` : ""}"> (${escapeHtml(modTierName(mod))}${range ? ` ${range}` : ""})</span>` : ""}${modTagsHtml(mod)}`;
     if (isChaseMod(mod)) {
         const def = chaseModDefs[mod.key],
             chase = `<span class="mod-chase" data-tip="Chase mod: its tier can never be raised"><b class="mod-chase-name">${escapeHtml(def.name)}</b> ${text}</span><span class="mod-tagline">“${escapeHtml(def.tagline)}”</span>`;

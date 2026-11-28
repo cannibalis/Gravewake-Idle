@@ -74,10 +74,12 @@ function codexEntryOpen(entry) {
 // Whether the hidden part shows: every Relic found, Studied reached, or revealedWhen met.
 function codexRevealed(entry) {
     if (entry.cat === "figures") return Boolean(entry.revealed) && codexRelicsFound(entry) === entry.uniques.length;
-    if (entry.cat === "bestiary") return codexKills(entry) >= codexStudiedAt(entry);
+    if (entry.cat === "bestiary") return Boolean(entry.studied) && codexKills(entry) >= codexStudiedAt(entry);
     return Boolean(entry.revealed && entry.revealedWhen && codexCode(entry.revealedWhen))
 }
-const codexParts = entry => 1 + (entry.uniques ? codexRelicsFound(entry) : 0) + (codexRevealed(entry) ? 1 : 0);
+// A Bestiary entry can also hold a Revealed part behind revealedWhen (Eriadre: Boon of the Depths).
+const codexBestiaryRevealed = entry => entry.cat === "bestiary" && Boolean(entry.revealed && entry.revealedWhen && codexCode(entry.revealedWhen));
+const codexParts = entry => 1 + (entry.uniques ? codexRelicsFound(entry) : 0) + (codexRevealed(entry) ? 1 : 0) + (codexBestiaryRevealed(entry) ? 1 : 0);
 const codexUnread = id => getCodex().unlocked[id] && (getCodex().parts[id] || 0) > (getCodex().read[id] || 0);
 
 // Characters made before the Codex existed get the first-kill entries of every zone they have reached.
@@ -182,14 +184,14 @@ function codexEntryHtml(id) {
     if (entry.cat === "bestiary") {
         const kills = codexKills(entry), need = codexStudiedAt(entry), type = codexDamage(entry);
         html += `<div class="codex-meta"><span class="kw-${type}">${damageTypeNames[type]} damage</span> · Slain ${kills.toLocaleString()}</div>${codexParas(entry.text)}`
-            + (kills >= need ? hidden("Studied", entry.studied) : `<p class="codex-locked-line">Studied after ${need.toLocaleString()} kills (${Math.min(kills, need).toLocaleString()}/${need.toLocaleString()}).</p>`)
+            + (!entry.studied ? "" : kills >= need ? hidden("Studied", entry.studied) : `<p class="codex-locked-line">Studied after ${need.toLocaleString()} kills (${Math.min(kills, need).toLocaleString()}/${need.toLocaleString()}).</p>`)
     } else html += codexParas(entry.text);
     if (entry.uniques) {
         const seen = getUniquesSeen();
         html += `<h4 class="codex-sub">Relics <small>${codexRelicsFound(entry)}/${entry.uniques.length}</small></h4><ul class="codex-relics">`
             + entry.uniques.map(key => seen.has(key) ? `<li><b class="rarity-unique">${escapeHtml(uniqueDefs[key].name)}</b><i>${escapeHtml(uniqueDefs[key].flavor || "")}</i></li>` : `<li class="lost">Undiscovered Relic</li>`).join("") + `</ul>`
     }
-    if (entry.revealed && entry.cat !== "bestiary") html += codexRevealed(entry) ? hidden("Revealed", entry.revealed)
+    if (entry.revealed && (entry.cat !== "bestiary" || entry.revealedWhen)) html += (entry.cat === "bestiary" ? codexBestiaryRevealed(entry) : codexRevealed(entry)) ? hidden("Revealed", entry.revealed)
         : `<p class="codex-locked-line">${escapeHtml(entry.revealedHint || "Find all of their Relics to learn the truth.")}</p>`;
     return html
 }

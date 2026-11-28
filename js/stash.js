@@ -213,7 +213,7 @@ function buyChestTab(map) {
 
 // Shows a tab's item in the window: a map tab switches to its tier, the Unique tab to its slot.
 function chestShowItem(item) {
-    if (isMapItem(item)) chestMapTier = item.uniqueMapKey ? "unique" : item.mapTier;
+    if (isMapItem(item)) chestMapTier = item.uniqueMapKey ? "unique" : item.mindscape ? "mindscape" : item.mapTier;
     else if (chestTab === "uniques") chestUniqueSlot = item.slot
 }
 
@@ -280,8 +280,8 @@ function withdrawItem(id) {
     saveGame(true)
 }
 
-// Tomes and Treasures are counts (Tomes count uses). A click moves all of one kind; Shift-click moves one
-// (one Tome: its part-used one first).
+// Tomes and Treasures are counts (Tomes count uses). A click moves one (one Tome: its part-used one first);
+// Shift-click moves all of that kind, as Shift means "more of it" everywhere.
 function moveChestCount(kind, key, toChest, one) {
     const state = freshWarband();
     if (!state) return;
@@ -327,18 +327,14 @@ function closeHoard() {
 }
 
 // ----- Search: every tab at once -----
-function chestItemText(item) {
-    const lines = [item.name, item.baseName, item.type, item.rarity, ...(item.base || []), ...(item.mods || [])].map(line => typeof line === "string" ? line : formatModPlain(line));
-    if (isMapItem(item)) lines.push(`Tier ${item.mapTier}`, `T${item.mapTier}`, labyrinthBiomes[item.biome]?.name || "");
-    return lines.join("\n").toLowerCase()
-}
+const chestItemText = item => itemSearchLines(item).join("\n");
 
 // Matches: [{ where, item } or { where, key, name }], in tab order.
 function chestMatches(state) {
-    const query = chestQuery.trim().toLowerCase();
-    if (!query) return [];
-    const items = chestWheres(state).flatMap(where => chestItems(state, where).filter(item => chestItemText(item).includes(query)).map(item => ({ where, item }))),
-        counts = (kind, defs, name) => Object.keys(state[kind]).filter(key => defs[key] && name(key).toLowerCase().includes(query)).map(key => ({ where: kind, key, name: name(key) }));
+    const re = searchRegex(chestQuery);
+    if (!re) return [];
+    const items = chestWheres(state).flatMap(where => chestItems(state, where).filter(item => re.test(chestItemText(item))).map(item => ({ where, item }))),
+        counts = (kind, defs, name) => Object.keys(state[kind]).filter(key => defs[key] && re.test(name(key))).map(key => ({ where: kind, key, name: name(key) }));
     return [...items, ...counts("tomes", TOME_DEFS, key => TOME_DEFS[key].name), ...counts("treasures", treasureDefs, key => treasureDefs[key].name)]
 }
 
@@ -389,11 +385,11 @@ function renderHoard() {
     let filters = "", shown = [], cells = 0;
     if (mapTab) {
         const maps = chestItems(state, chestTab),
-            inTier = tier => maps.filter(item => tier === "unique" ? item.uniqueMapKey : !item.uniqueMapKey && item.mapTier === tier),
+            inTier = tier => maps.filter(item => tier === "unique" ? item.uniqueMapKey : tier === "mindscape" ? item.mindscape : !item.uniqueMapKey && !item.mindscape && item.mapTier === tier),
             hitIn = tier => matches.some(match => match.where === chestTab && inTier(tier).includes(match.item));
         filters = `<div class="chest-tiers">${Array.from({ length: MAX_MAP_TIER }, (_, i) => i + 1).map(tier =>
             `<button data-chest-tier="${tier}" class="chest-tier ${mapBand(tier).name.split(" ")[0].toLowerCase()} ${chestMapTier === tier ? "active" : ""} ${hitIn(tier) ? "has-hit" : ""}" data-tip="Tier ${tier} maps and Boss Keys"><small>${inTier(tier).length}</small>${ROMAN[tier]}</button>`).join("")}` +
-            `<span class="chest-tier-gap"></span><button data-chest-tier="unique" class="chest-tier unique ${chestMapTier === "unique" ? "active" : ""} ${hitIn("unique") ? "has-hit" : ""}" data-tip="Unique maps"><small>${inTier("unique").length}</small>Uniques</button></div>`;
+            `<span class="chest-tier-gap"></span><button data-chest-tier="unique" class="chest-tier unique ${chestMapTier === "unique" ? "active" : ""} ${hitIn("unique") ? "has-hit" : ""}" data-tip="Unique maps"><small>${inTier("unique").length}</small>Uniques</button><button data-chest-tier="mindscape" class="chest-tier mindscape ${chestMapTier === "mindscape" ? "active" : ""} ${hitIn("mindscape") ? "has-hit" : ""}" data-tip="Mindscapes"><small>${inTier("mindscape").length}</small>Mindscapes</button></div>`;
         shown = inTier(chestMapTier).sort(mapOrder);
         cells = Math.max(30, Math.ceil(shown.length / 10) * 10)
     } else if (chestTab === "uniques") {
@@ -412,10 +408,10 @@ function renderHoard() {
     if (chestTab === "tomes") setHtml("hoardGrid", Object.entries(tomeCategories).map(([category, cat]) =>
         `<div class="chest-tome-row"><span class="chest-row-name">${escapeHtml(cat.name.replace(/ Tome$/, ""))}</span>${cat.tiers.map((def, tier) => {
             const key = category + tier, uses = state.tomes[key] || 0;
-            return countTile(TOME_TIERS[tier], Math.ceil(uses / TOME_USES), `data-chest-take="tomes:${key}"`, `${TOME_DEFS[key].name}: ${def.text}${uses ? `\n${uses} use${uses === 1 ? "" : "s"} stored. Click to take all, Shift-click to take one.` : ""}`, `tier-${tier} ${chestFoundId === `tomes:${key}` ? "search-found" : ""}`)
+            return countTile(TOME_TIERS[tier], Math.ceil(uses / TOME_USES), `data-chest-take="tomes:${key}"`, `${TOME_DEFS[key].name}: ${def.text}${uses ? `\n${uses} use${uses === 1 ? "" : "s"} stored. Click to take one, Shift-click to take all.` : ""}`, `tier-${tier} ${chestFoundId === `tomes:${key}` ? "search-found" : ""}`)
         }).join("")}</div>`).join(""));
     else if (chestTab === "treasures") setHtml("hoardGrid", Object.entries(treasureDefs).map(([key, def]) =>
-        countTile(def.name, state.treasures[key] || 0, `data-chest-take="treasures:${key}"`, `${def.flavor}${state.treasures[key] ? "\nClick to take all, Shift-click to take one." : ""}`, chestFoundId === `treasures:${key}` ? "search-found" : "")).join(""));
+        countTile(def.name, state.treasures[key] || 0, `data-chest-take="treasures:${key}"`, `${def.flavor}${state.treasures[key] ? "\nClick to take one, Shift-click to take all." : ""}`, chestFoundId === `treasures:${key}` ? "search-found" : "")).join(""));
     else setHtml("hoardGrid", shown.map(item => renderItemTile(item)).join("") + `<div class="bag-cell"></div>`.repeat(Math.max(0, cells - shown.length)));
 
     // Search: matches glow, the rest dim; the one jumped to is outlined.
@@ -438,8 +434,8 @@ function renderHoard() {
         el("hoardPackCount").textContent = "";
         el("hoardPackGrid").className = "bag-grid hoard-pack-grid chest-side-counts";
         setHtml("hoardPackGrid", own.length ? own.map(key => chestTab === "tomes" ?
-            countTile(TOME_DEFS[key].name, Math.ceil(player.tomes[key] / TOME_USES), `data-chest-store="tomes:${key}"`, `${TOME_DEFS[key].text}\nClick to store all, Shift-click to store one.`, `tier-${TOME_DEFS[key].tier}`) :
-            countTile(treasureDefs[key].name, player.treasures[key], `data-chest-store="treasures:${key}"`, `${treasureDefs[key].flavor}\nClick to store all, Shift-click to store one.`)).join("") :
+            countTile(TOME_DEFS[key].name, Math.ceil(player.tomes[key] / TOME_USES), `data-chest-store="tomes:${key}"`, `${TOME_DEFS[key].text}\nClick to store one, Shift-click to store all.`, `tier-${TOME_DEFS[key].tier}`) :
+            countTile(treasureDefs[key].name, player.treasures[key], `data-chest-store="treasures:${key}"`, `${treasureDefs[key].flavor}\nClick to store one, Shift-click to store all.`)).join("") :
             `<p class="tiny bag-empty">${chestTab === "tomes" ? "You hold no Labyrinth Tomes." : "You hold no Treasures."}</p>`)
     } else {
         const side = mapTab ? sortedMaps() : player.inventory.filter(item => !equippedSlotForItem(item)),
