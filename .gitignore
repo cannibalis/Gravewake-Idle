@@ -9,3 +9,7 @@ tools/
 
 # Old dev copies (kept locally, not published)
 backups/
+
+# Local editor/agent files
+.claude/
+/.txt
