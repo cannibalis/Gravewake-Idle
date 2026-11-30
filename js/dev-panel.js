@@ -240,7 +240,7 @@
         }
     }
     // Labyrinth picks: "lab:1" … "lab:10" (that push tier) and "lab:infinite" (Tier 10 boss down, Infinite open).
-    const LAB_PICKS = [...Array.from({ length: MAX_MAP_TIER }, (_, i) => [`lab:${i + 1}`, `Tier ${i + 1} (level ${MAX_LEVEL})`]), ["lab:infinite", `Infinite (level ${MAX_LEVEL})`]];
+    const LAB_PICKS = [...Array.from({ length: MAX_MAP_TIER }, (_, i) => [`lab:${i + 1}`, `Tier ${i + 1} (level ${MAX_LEVEL})`]), ["lab:infinite", `Ruin (level ${MAX_LEVEL})`]];
     const labPick = key => String(key).startsWith("lab:") ? (key === "lab:infinite" ? { tier: MAX_MAP_TIER, infinite: true } : { tier: Number(key.slice(4)), infinite: false }) : null;
     // Where a player reaching this push tier would be: earlier tiers' biomes and bosses done (their Brilliance Motes
     // earned, unspent), nothing toward this one yet, and six maps of it that count for its band (Twisted where asked).
@@ -258,7 +258,7 @@
     // A Labyrinth pick: level 50 in Zone 5, every campaign boss slain, gear at that tier's map item level.
     function buildCharacter({ classKey, skillKey, zoneKey, luckKey }) {
         const lab = labPick(zoneKey), luck = LUCK[luckKey], level = lab ? MAX_LEVEL : zones[zoneKey].min, gearLevel = lab ? mapItemLevel(lab.tier) : level,
-            zoneKeys = Object.keys(zones), state = { player: createDefaultPlayer(classKey, skillKey), itemId: 1, where: lab ? `Labyrinth ${lab.infinite ? "Infinite" : `Tier ${lab.tier}`}` : null };
+            zoneKeys = Object.keys(zones), state = { player: createDefaultPlayer(classKey, skillKey), itemId: 1, where: lab ? `Labyrinth ${lab.infinite ? "Ruin" : `Tier ${lab.tier}`}` : null };
         sandboxed(state, () => {
             const p = player, character = classes[classKey],
                 weapon = makeItem("weapon", "Normal", 1, starterWeaponFor(skillKey, classKey)),
@@ -426,7 +426,7 @@
                 ${row("Campaign boss", `${select("gate", Object.keys(gateBosses).map(key => [key, `${gateBosses[key].name} (level ${gateBosses[key].level})`]), "")}${button("fightGate", "Fight", { disabled: town })}`, "Fights it now, whatever your level")}
                 ${head("Unlock", "this character")}
                 ${row("Campaign bosses", `${button("slayGates", "Slay all")}`, `Slain now: ${player.gateBosses.length} of ${Object.keys(gateBosses).length}`)}
-                ${row(`Labyrinth frontier (now Tier ${lab.frontier}, ${lab.bossesDefeated.length} bosses down)`, `${input("frontier", lab.frontier, "dvp-short")}${button("setFrontier", "Set", { disabled: player.mapRun ? "Finish the map first" : "" })}${button("beatLab", "Beat all 10", { disabled: player.mapRun ? "Finish the map first" : "" })}`, "Set: bosses below that tier count as beaten (Brilliance Motes follow). Beat all 10 also opens Infinite")}
+                ${row(`Labyrinth frontier (now Tier ${lab.frontier}, ${lab.bossesDefeated.length} bosses down)`, `${input("frontier", lab.frontier, "dvp-short")}${button("setFrontier", "Set", { disabled: player.mapRun ? "Finish the map first" : "" })}${button("beatLab", "Beat all 10", { disabled: player.mapRun ? "Finish the map first" : "" })}`, "Set: bosses below that tier count as beaten (Brilliance Motes follow). Beat all 10 also opens Ruin")}
                 ${row("Town upgrades", button("maxTown", `All to ${TOWN_RANK_CAP}`))}
                 ${row("Special Crafts", button("allUniqueMaps", "Complete every unique map"), "Marks every unique map completed for ALL characters in this browser (it is account-wide), unlocking every Special Craft")}
                 ${head("Maps", `${mapStashCount()} of ${MAP_STASH_LIMIT} in the stash`)}
@@ -434,7 +434,7 @@
                 ${row("Boss Key", `${input("keyTier", lab.frontier, "dvp-short")}${button("addKey", "Add")}`)}
                 ${row("Unique map", `${select("uniqueMap", Object.keys(uniqueMapDefs).map(key => [key, `${uniqueMapDefs[key].name} (Tier ${uniqueMapDefs[key].tier})`]), "")}${button("addUniqueMap", "Add")}`)}
                 ${row("Mindscape", `${select("msBiome", biomeEntries(), "", "dvp-mid")}${input("msCount", 1, "dvp-short")}${button("addMindscape", "Add")}`, "Biome, how many")}
-                ${row("Depths entry", button("addDepthsEntry", "Add", { disabled: depthsEntries() >= depthsMaxEntries() ? "Entries are full" : "" }), `${depthsEntries()} of ${depthsMaxEntries()} stored. The Depths open once Infinite is unlocked.`)}`
+                ${row("Depths entry", button("addDepthsEntry", "Add", { disabled: depthsEntries() >= depthsMaxEntries() ? "Entries are full" : "" }), `${depthsEntries()} of ${depthsMaxEntries()} stored. The Depths open with Ruin.`)}`
         }
     };
     actions.travel = () => {
@@ -476,7 +476,7 @@
         player.labyrinth.bossesDefeated.push(MAX_MAP_TIER);
         player.labyrinth.completed[MAX_MAP_TIER] = Object.keys(labyrinthBiomes);
         player.gateBosses = Object.keys(gateBosses);
-        changed("Every Labyrinth boss beaten: Infinite is open.")
+        changed("Every Labyrinth boss beaten: Ruin is open.")
     };
     actions.maxTown = () => { Object.keys(townUpgrades).forEach(key => player.town[key] = TOWN_RANK_CAP); changed(`Every Town upgrade at ${TOWN_RANK_CAP}.`) };
     actions.allUniqueMaps = event => {
@@ -817,7 +817,7 @@
         gold: ["Gold", ["gold"]],
         treasures: ["Treasures and Tomes", ["treasures", "tomes", "tomeSlots", "tomeRefill"]],
         maps: ["Maps and Boss Keys", ["maps", "deviceMapId"]],
-        labyrinth: ["Labyrinth progress and Infinite rank", ["labyrinth", "infiniteKills"]],
+        labyrinth: ["Labyrinth progress and Ruin rank", ["labyrinth", "infiniteKills"]],
         depths: ["Labyrinth Depths", ["depths"]],
         town: ["Town upgrades", ["town"]],
         campaign: ["Campaign (bosses, Wells, zone rewards, skill swaps; back to the Beach)", ["gateBosses", "wellUsed", "transitionRewards", "skillSwaps", "zone"]]
@@ -939,7 +939,7 @@
                 <div class="dvp-grid2">
                     ${row("Maps (h)", txt("maps", "off"), "--maps: hours of Labyrinth after level 50")}
                     ${row("Quit after lost", txt("quit", "off"), "--quit: end after this many lost maps in a row (with --maps)")}
-                    ${row("Infinite (h)", txt("infinite", "off"), "--infinite-hours: end this long after the Tier 10 boss falls (with --maps)")}
+                    ${row("Ruin (h)", txt("infinite", "off"), "--infinite-hours: end this long after the Tier 10 boss falls (with --maps)")}
                     ${row("Lost map (s)", txt("lostMapSeconds", "60"), "--lost-map-seconds (with --maps)")}
                     ${row("Brilliance Path", select("sim-brilliance", [["", "Bot's choice"], ...paths], s.brilliance, "dvp-mid"), "--brilliance (with --maps)")}
                     ${check("paths", "Brilliance Paths test", "--paths: copies the level 50 run once per Path build")}

@@ -1,4 +1,4 @@
-const GAME_VERSION = "1.4",
+const GAME_VERSION = "1.4.1",
     MAX_LEVEL = 50,
     INVENTORY_LIMIT = 24, // carried items; worn gear doesn't count (see packCount)
     MAX_ATTACKS_PER_TICK = 4,
@@ -44,13 +44,17 @@ const tormentMonsterPower = level => modeInfo().tormented ? 1 + TORMENT_MONSTER_
 // Evade only up to GRAZE_EVADE_CAP (at .5 and 60: at most 30% less). Hits that can't be Evaded ignore it.
 // WITCH_ES_LIFE_REGEN: the Witch regenerates this share of her maximum Energy Shield as Life per second, at most
 // WITCH_ES_REGEN_MAX of her maximum Life. Only real Life regeneration: Zealot's Oath and Glutton's Maw never see it.
+// WITCH_ABSORB: Witch hits taken deal WITCH_ABSORB less x WITCH_ABSORB_POOL / (WITCH_ABSORB_POOL + max Life + ES before
+// reservation): about 22% at level 1, 10% for a level 50 Life Witch, nothing for CI. Adding Life or ES always helps.
 const RANGER_GRAZE = .5,
     GRAZE_EVADE_CAP = 60,
     WITCH_ES_LIFE_REGEN = .01,
-    WITCH_ES_REGEN_MAX = .10;
+    WITCH_ES_REGEN_MAX = .10,
+    WITCH_ABSORB = .25,
+    WITCH_ABSORB_POOL = 1000;
 const classes = {
     marauder: { name: "Marauder", charge: "endurance", card: { signature: "Deals 17% more damage, regenerates 3% of maximum Life per second, and gains Fortify from Melee hits without a shield, or from Blocks with one.", strength: "The most Life and Armour of the three, built to stand in the press and take the blows.", weakness: "Heavy weapons, a step slower than the other two, and no Evasion: every hit lands." }, str: 17, dex: 5, int: 3, life: 175, lifePerLevel: 18, lifeRegenPct: .03, damageMore: .17, mana: 35, minDamage: 5, maxDamage: 10, crit: 5, armour: 10, armourPerLevel: 5, evasion: 0, evasionPerLevel: 0, starterWeapon: "Spiked Mace", starterArmor: "Chain Vest", starterOffhand: "Kite Shield" },
-    witch: { name: "Witch", charge: "power", card: { signature: `Her robes, foci and shields carry Energy Shield, a second pool over Life, she regenerates Life equal to ${+(WITCH_ES_LIFE_REGEN * 100).toFixed(2)}% of her maximum Energy Shield per second (at most ${+(WITCH_ES_REGEN_MAX * 100).toFixed(1)}% of her maximum Life), and she starts with the deepest Mana.`, strength: "The widest choice of all: Fire, Cold, Lightning, Chaos and Minion spells, each a different build.", weakness: "The least Life of the three, fragile early until Energy Shield and passives catch up." }, str: 3, dex: 5, int: 17, life: 100, lifePerLevel: 10, esLifeRegen: WITCH_ES_LIFE_REGEN, mana: 100, minDamage: 2, maxDamage: 5, crit: 6, armour: 0, armourPerLevel: 1, evasion: 0, evasionPerLevel: 0, starterWeapon: "Ashen Wand", starterArmor: "Scholar Robe", starterOffhand: "Bone Focus" },
+    witch: { name: "Witch", charge: "power", card: { signature: `Her robes, foci and shields carry Energy Shield, a second pool over Life, she regenerates Life equal to ${+(WITCH_ES_LIFE_REGEN * 100).toFixed(2)}% of her maximum Energy Shield per second (at most ${+(WITCH_ES_REGEN_MAX * 100).toFixed(1)}% of her maximum Life), and she starts with the deepest Mana. Absorb: Hits deal less damage to her, an effect that fades as her Life and Energy Shield grow.`, strength: "The widest choice of all: Fire, Cold, Lightning, Chaos and Minion spells, each a different build.", weakness: "The least Life of the three, fragile early until Energy Shield and passives catch up." }, str: 3, dex: 5, int: 17, life: 100, lifePerLevel: 10, esLifeRegen: WITCH_ES_LIFE_REGEN, absorb: WITCH_ABSORB, mana: 100, minDamage: 2, maxDamage: 5, crit: 6, armour: 0, armourPerLevel: 1, evasion: 0, evasionPerLevel: 0, starterWeapon: "Ashen Wand", starterArmor: "Scholar Robe", starterOffhand: "Bone Focus" },
     ranger: { name: "Ranger", charge: "frenzy", card: { signature: `Regenerates 2% of maximum Life per second and leeches 1% of damage dealt as Life, damage over time included. Graze: Hits that aren't Evaded deal less damage, by ${+(RANGER_GRAZE * 100).toFixed(1)}% of the chance to Evade (counting up to ${GRAZE_EVADE_CAP}%).`, strength: "The fastest attacks and the highest Critical Strike Chance, with Evasion to slip blows.", weakness: "Less Life and Armour than a Marauder; a hit that is not dodged is felt." }, str: 5, dex: 17, int: 5, life: 110, lifePerLevel: 12, lifeRegenPct: .02, leech: .01, graze: RANGER_GRAZE, mana: 55, minDamage: 4, maxDamage: 8, crit: 12, armour: 5, armourPerLevel: 3, evasion: 25, evasionPerLevel: 5, starterWeapon: "Hunter Bow", starterArmor: "Leather Jerkin", starterOffhand: "Buckler" }
 };
 // Weapon types each skill can be used with (the main-hand weapon's type).
@@ -233,7 +237,7 @@ const gateBosses = {
     beastbat: { name: "Malformed Beastbat", zone: "caves", next: "marsh", level: 21, type: "cold",
         blurb: "Something in the deep tunnels bred wrong. It hangs from the ceiling of the last mine shaft, frost on its torn wings." },
     grimrotsGasp: { name: "Grimrot's Gasp", zone: "marsh", next: "keep", level: 31, type: "chaos", lifeMore: .7, damageMore: .75,
-        blurb: "The last breath of Taela Grimrot's army, grown into a wraith the size of a house. The fen dies wherever it drifts." },
+        blurb: "A wraith the size of a brigship's mast, its jaw hung open in a tormented scream that never ends. It emerges from Grimrot's resting place to feed upon any living matter it can find." },
     hank: { name: "Hank, the Prisoner", zone: "keep", next: "wastes", level: 41, type: "physical", elements: ["physical", "lightning"],
         blurb: "A giant convict the Keep could never kill, so it chained him. He swings a burning axe, and storms crackle in his chains." },
     labyrinthSentinel: { name: "Labyrinth Sentinel", zone: "wastes", next: "labyrinth", level: 50, type: "fire", elements: ["fire", "cold", "lightning"], switchSeconds: 3,
@@ -275,29 +279,33 @@ const zoneRenames = { arena: "wastes" };
 const skillRenames = { lightningSpear: "tornadoShot", earthshatter: "sunder", infernalBlow: "bloodfireSlam", lacerate: "boneRend", bonecrusher: "glacialHammer",
     puncturingShot: "arrowhail", snipe: "hoarfrostArrow", heavyShot: "frenzy", phantomLash: "rendingSlice", barrage: "arrowhail",
     arc: "spark", voidBlast: "essenceDrain", glacialSpike: "frostbolt", incinerate: "fireball", rimeNova: "freezeSnap" };
-// About 1 Atan's Mote per this many Sublime Motes, in every zone (2026-11-27: 10% rarer, was 28,019.52).
-const TRANSMUTES_PER_MIRROR = 31132.8;
+// About 1 Atan's Mote per this many Sublime Motes (2026-11-29: ~90 h of mapping per Atan's Mote, was 31,132.8).
+// Ruin's Quantity and Rarity don't apply to Atan's Motes (loot.js defeatEnemy), so deep Ruin ranks don't outrun it.
+const TRANSMUTES_PER_MIRROR = 850000;
+// Mote chance per kill. The zone columns are the campaign; `maps` is every map, the Depths, Company mappers and Tomes.
+// Campaign rates (2026-11-29) are set for a campaign that takes 45% more kills: by level 40 about 4-5 Void,
+// 1 Holy, 1 Ascendant and no Transcendent; by level 50 about 12-15 Void, 4-5 Holy, 3-4 Ascendant, 2 Transcendent.
 const currencyDropRates = {
     // Motes are scarce in the first two zones and grow more common zone by zone.
-    transmute: { beach: .00945659, caves: .01681171, marsh: .03432391, keep: .11207808, wastes: .12608784 },
-    chaos: { beach: .00262683, caves: .00630439, marsh: .0159361, keep: .05954148, wastes: .0700488 },
-    exalted: { beach: .00105073, caves: .00280195, marsh: .0067422, keep: .02801952, wastes: .0350244 },
-    twisting: { beach: .00078805, caves: .00210146, marsh: .00551634, keep: .02101464, wastes: .0262683 },
-    // Rarer than Twisting, commoner than Divine: 15% of the Twisting rate (about 1 in 265 kills in Zone 5). Not in the Beach.
-    annulment: { beach: 0, caves: .00030208, marsh: .00079297, keep: .00302085, wastes: .00377607 },
-    // Very rare, from the Marsh on: about 1 in 1,860 kills in the Keep and Wastes.
-    divine: { beach: 0, caves: 0, marsh: .00018797, keep: .00053704, wastes: .00053704 },
-    // As rare as a Holy Mote.
-    sacred: { beach: 0, caves: 0, marsh: .00018797, keep: .00053704, wastes: .00053704 },
-    // A little rarer than a Holy Mote: about 1 in 2,380 kills in the Keep and Wastes.
-    dominance: { beach: 0, caves: 0, marsh: .00014685, keep: .00041957, wastes: .00041957 }
+    transmute: { beach: .00614678, caves: .0109276, marsh: .0223105, keep: .0728508, wastes: .0819571, maps: .12608784 },
+    chaos: { beach: .00170744, caves: .00409785, marsh: .0103585, keep: .038702, wastes: .0455317, maps: .0700488 },
+    exalted: { beach: .000788048, caves: .00210146, marsh: .00505665, keep: .0210146, wastes: .0262683, maps: .0350244 },
+    twisting: { beach: .000591037, caves: .0015761, marsh: .00413725, keep: .015761, wastes: .0197012, maps: .0262683 },
+    // From the Caves on; about 1 in 265 kills in maps.
+    annulment: { beach: 0, caves: .0000815616, marsh: .000214102, keep: .000815629, wastes: .0010573, maps: .00377607 },
+    // Very rare, from the Marsh on, picking up in the Cinder Wastes: about 1 in 1,860 kills in maps.
+    divine: { beach: 0, caves: 0, marsh: .0000601504, keep: .000171853, wastes: .000413521, maps: .00053704 },
+    // As rare as a Holy Mote in maps; a little rarer in the Cinder Wastes.
+    sacred: { beach: 0, caves: 0, marsh: .0000601504, keep: .000171853, wastes: .000295372, maps: .00053704 },
+    // From the Cinder Wastes on: about 1 in 2,380 kills in maps.
+    dominance: { beach: 0, caves: 0, marsh: 0, keep: 0, wastes: .000234959, maps: .00041957 }
 };
 // Light and Bound Motes sit between Sublime (the commonest) and Havoc; Null sits between Havoc and Augmentation.
 const zoneRates = (from, share) => Object.fromEntries(Object.entries(from).map(([zone, rate]) => [zone, rate * share]));
 currencyDropRates.alteration = zoneRates(currencyDropRates.transmute, .8);
 currencyDropRates.binding = zoneRates(currencyDropRates.transmute, .65);
 currencyDropRates.scouring = zoneRates(currencyDropRates.chaos, .7);
-// Extremely rare: 1 per TRANSMUTES_PER_MIRROR transmutes, about 1 in 247,000 kills in Zone 5 (before Quantity, find and Rarity bonuses).
+// Extremely rare: 1 per TRANSMUTES_PER_MIRROR transmutes, about 1 in 6.7 million kills in maps (before Quantity, find and Rarity bonuses).
 currencyDropRates.mirror = zoneRates(currencyDropRates.transmute, 1 / TRANSMUTES_PER_MIRROR);
 const currencyNames = { transmute: "Sublime Mote", alteration: "Light Mote", binding: "Bound Mote", scouring: "Null Mote", chaos: "Havoc Mote", exalted: "Augmentation Mote", twisting: "Twisted Mote", annulment: "Void Mote", divine: "Holy Mote", sacred: "Ascendant Mote", dominance: "Transcendent Mote", mirror: "Atan's Mote" };
 // ----- Treasures -----
@@ -326,7 +334,23 @@ const treasureDefs = {
     immaculateDelversHoard: { name: "Immaculate Delver's Hoard", flavor: "A sealed scholar's chest. Grants 8 random Tomes, never Tattered.", rate: .000019, maps: true, tomes: [8, .25, 1] },
     masterpieceLockbox: { name: "Masterpiece Lockbox", flavor: "A beautifully crafted lockbox that has somehow survived the Gravewake wastes. Grants a random rare Unique.", rate: .000008, rarity: .5, uniqueTiers: [0, 2], tierWeights: { 2: 2.5, 1: 3, 0: 2.75 } },
     // Never drops (rate 0): RELIC_SHARDS_PER_CASE Relic Shards, from Uniques Rajan breaks down, fuse into one.
-    mendedRelicCase: { name: "Mended Relic Case", flavor: "Relic Shards fused back into a case. Grants a random Unique of Tier 2 or better. Rarely, a Legendary.", rate: 0, uniqueTiers: [0, 2], legendaryChance: 1 / 500, tierWeights: { 2: 6, 1: 3, 0: 1.1 } }
+    mendedRelicCase: { name: "Mended Relic Case", flavor: "Relic Shards fused back into a case. Grants a random Unique of Tier 2 or better. Rarely, a Legendary.", rate: 0, uniqueTiers: [0, 2], legendaryChance: 1 / 500, tierWeights: { 2: 6, 1: 3, 0: 1.1 } },
+    // Never drop (rate 0): sold Under the Table by Chero Rindi (CHERO_OFFERS). See cheroUnique (loot.js).
+    cherosBackstock: { name: "Chero's Backstock", flavor: "Odds and ends from under Chero's counter. Grants a random Unique.", rate: 0, chero: true, uniqueTiers: [1, 3], tierOdds: { 3: 55, 2: 33, 1: 12 } },
+    cherosCollection: { name: "Chero's Collection", flavor: "Pieces Chero keeps back for the right buyer. Grants a random Unique.", rate: 0, chero: true, uniqueTiers: [0, 2], tierOdds: { 2: 60, 1: 32, 0: 8 }, prized: true },
+    cherosPrize: { name: "Chero's Prize", flavor: "Chero's own. Not for sale, officially. Grants a Chase or Legendary Unique.", rate: 0, chero: true, uniqueTiers: [0, 0], tierOdds: { 0: 50 }, legendaryChance: .5, prized: true, unfound: true }
+};
+// ----- Under the Table (Chero Rindi's side panel, opens at Ruin 1) -----
+// Each Chero Treasure rolls Legendary by legendaryChance, else a tier by tierOdds (percent of all opens, the odds its tooltip shows), then a Unique
+// of your class or all classes within it (never Depths-only). prized: Uniques tagged prized are CHERO_PRIZED_WEIGHT as
+// likely within their tier. unfound: Uniques you have never found (getUniquesSeen, the loot filter's list) are
+// CHERO_UNFOUND_WEIGHT as likely, Legendaries too. Neither ever changes the tier or Legendary odds.
+// Prices: cost as at Ruin CHERO_PRICE_RANK. scales: follows your highest Ruin like your drops do (INFINITE_RANK_YIELD per rank).
+const CHERO_PRIZED_WEIGHT = 4, CHERO_UNFOUND_WEIGHT = 4, CHERO_PRICE_RANK = 69;
+const CHERO_OFFERS = {
+    cherosBackstock: { rarity: "Common to Rare Unique", odds: [["Common", 3], ["Uncommon", 2], ["Rare", 1]], cost: { gold: 2500000, transmute: 400, alteration: 300, binding: 250, chaos: 150 } },
+    cherosCollection: { rarity: "Uncommon to Chase Unique", odds: [["Uncommon", 2], ["Rare", 1], ["Chase", 0]], scales: true, cost: { gold: 16000000, scouring: 480, exalted: 400, twisting: 480, annulment: 48 } },
+    cherosPrize: { rarity: "Chase or Legendary Unique", odds: [["Chase", 0], ["Legendary", "legendary"]], scales: true, cost: { gold: 60000000, divine: 200, sacred: 200, dominance: 120 } }
 };
 const RELIC_SHARDS_PER_CASE = 10;
 const withArticle = name => `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}`;
@@ -373,7 +397,13 @@ const MAP_UNLOCK_LEVEL = 50,
     GATE_LIFE_MORE = 3, // campaign gate bosses (gateBosses) on top of BOSS_LIFE: a gear check before each new zone.
     // The Labyrinth Sentinel comes out at a Tier 1 Labyrinth boss's Life and about half of its damage.
     GATE_DAMAGE_MORE = 1.2,
+    // Outleveled campaign zones: past a zone's top level plus OUTLEVELED_XP_GRACE (the level its next zone opens at),
+    // each further level multiplies its experience by OUTLEVELED_XP_MORE, down to OUTLEVELED_XP_FLOOR.
+    OUTLEVELED_XP_GRACE = 1,
+    OUTLEVELED_XP_MORE = .3,
+    OUTLEVELED_XP_FLOOR = .01,
     ZONE_PACK_DAMAGE_MORE = 2, // campaign zone packs only (not gate bosses, maps or Lab bosses, which share the Wastes base hit)
+    ZONE_ENTRY_LEVELS = 5, // ...reached over a zone's first levels: normal hits at its lowest level, full at lowest + this (zonePackDamageMore)
     XP_REQUIRED_BASE = 145, // XP for level 2; each level needs 24% more (campaign ~8 h at 1x)
     UNIQUE_MAP_CHANCE = .04, // chance that a map dropped by a map monster is a unique map instead
     UNIQUE_MAP_QUANTITY = 50, // every unique map's Item Quantity %, in place of the tier base and mods
@@ -1102,7 +1132,7 @@ const uniqueDefs = {
         effect: { evasionIncreased: [.3, .4], evadeHaste: .1, chaosResFlat: [10, 15] }, text: ["+{evasionIncreased%}% increased Evasion Rating", "Evading a Hit grants 10% increased Attack Speed for 3 seconds", "+{chaosResFlat}% to Chaos Resistance"], flavor: "A well-worn pair of sleek boots for the brisk walker - or expeditious killer." },
 
     // Strong all the way through (T2–T3)
-    veilOfTheFallen: { name: "Taerkan's Hunger", tier: 3, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Ashen Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
+    veilOfTheFallen: { name: "Taerkan's Hunger", prized: true, tier: 3, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Ashen Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
         effect: { spellIncreased: [.6, .8], manaBurn: .1 }, text: ["+{spellIncreased%}% increased Spell Damage", "Each cast burns 10% of your current Mana"], flavor: "Taerkan fed it half of Gravewake. It is still hungry." },
     stormcallersGaze: { name: "Stormcaller's Gaze", tier: 3, classes: ["ranger"], slot: "helmet", type: "Helmet", baseName: "Hunter's Hood", base: { energyShield: 6, evasion: 6 }, pool: "armour",
         effect: { lightningShock: 1, critFlat: 5 }, text: ["Your Lightning hits Shock the enemy for 3 seconds", "+5% Critical Strike Chance"], flavor: "Look upon the storm long enough and it will look back." },
@@ -1114,7 +1144,7 @@ const uniqueDefs = {
         effect: { lifeLeech: .04, regenIncreased: -.5 }, text: ["Leech 4% of Damage dealt as Life", "50% reduced Life Regeneration"], flavor: "It drinks first. You drink what it leaves." },
     brigBreaker: { name: "Brig-Breaker", tier: 2, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Siege Axe", hands: 1, base: { damage: 6 }, pool: "attack",
         effect: { dualWieldSpeed: [.15, .2], flatPhysAttack: [8, 12], lifeOnKill: [.02, .03], lifeMore: .95 }, text: ["+{dualWieldSpeed%}% increased Attack Speed while Dual Wielding", "Adds +{flatPhysAttack} Physical Damage to Attacks", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "5% less Maximum Life"], flavor: "Scowlfoot's crews used it on prison ship locks. What came out of the brig joined the crew or went over the side." },
-    restlessDeadSash: { name: "Sash of the Restless Dead", tier: 2, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
+    restlessDeadSash: { name: "Sash of the Restless Dead", prized: true, tier: 2, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
         effect: { esMore: [1.15, 1.2], esRechargeSlow: -.3 }, text: ["{esMore%more}% more Maximum Energy Shield", "Energy Shield recharges 30% faster"], flavor: "Knotted from grave-cloth. The dead it belonged to are still looking for it." },
     rieutasLastGaze: { name: "Rieuta's Last Gaze", tier: 8, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Garnet Ring", base: { life: 9, regen: 1 }, pool: "accessory",
         effect: { petrifyChance: [.03, .05], elementalResFlat: [10, 15] }, text: ["Hits have a {petrifyChance%}% chance to Petrify the enemy for 1 second (it can't attack; half as often against bosses)", "+{elementalResFlat}% to All Elemental Resistances"], flavor: "The last thing Tan Rieuta saw, set in silver. It has not stopped staring." },
@@ -1122,35 +1152,35 @@ const uniqueDefs = {
         effect: { killExplode: [.08, .12], lifeOnKill: [.03, .05], spellIncreased: [.1, .15] }, text: ["Enemies you kill explode, dealing {killExplode%}% of their Maximum Life to the next enemy", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "+{spellIncreased%}% increased Spell Damage"], flavor: "Her army never needed orders. It only needed the dead." },
 
     // Endgame chase items (T1 drop anywhere; T0 very rare outside maps)
-    novastaff: { name: "The Novastaff", tier: 1, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Eclipse Staff", hands: 2, base: { spellDamage: 11 }, pool: "caster", poolExclude: ["spell"], rerollMissing: true,
+    novastaff: { name: "The Novastaff", prized: true, tier: 1, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Eclipse Staff", hands: 2, base: { spellDamage: 11 }, pool: "caster", poolExclude: ["spell"], rerollMissing: true,
         effect: { localSpellIncreased: [.8, 1], novaRepeat: [.2, .25], novaLifeCost: .02 }, text: ["{localSpellIncreased%}% increased Spell Damage", "Spells have a {novaRepeat%}% chance to repeat", "Each repeat costs 2% of Maximum Life (Energy Shield with Chaos Inoculation)"], flavor: "Even the stars themselves will bow to one with the power to command them." },
-    windcleaver: { name: "Windcleaver", tier: 1, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Spine Bow", hands: 2, base: { damage: 11 }, pool: "attack",
+    windcleaver: { name: "Windcleaver", prized: true, tier: 1, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Spine Bow", hands: 2, base: { damage: 11 }, pool: "attack",
         effect: { cleave: 1, cleaveWeaken: .02, attackSpeedIncreased: [.12, .15] }, text: ["Critical strikes apply Cleaved to the enemy: it takes 3% more critical strike damage per stack, up to 10", "Cleaved enemies deal 2% less Damage per stack", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Just keep shooting 'em. They'll fall over eventually." },
-    kaomsHeart: { name: "Heart of Dran", tier: 1, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Glorious Plate", base: { armour: 52 }, pool: "armour", noPhysReduction: true, mods: 0, noAtan: true, rerollMissing: true,
+    kaomsHeart: { name: "Heart of Dran", prized: true, tier: 1, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Glorious Plate", base: { armour: 52 }, pool: "armour", noPhysReduction: true, mods: 0, noAtan: true, rerollMissing: true,
         effect: { lifeMore: [1.15, 1.2], blockFlat: -25 }, text: ["{lifeMore%more}% more Maximum Life", "-25% Block Chance", "Has no random mods and can't hold Atan's Slot"], flavor: "It does not dodge. It does not bleed. For four hundred and twenty years, it has not stopped." },
-    shavronnesWrappings: { name: "Grimrot's Wrappings", tier: 1, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 24 }, pool: "es",
+    shavronnesWrappings: { name: "Grimrot's Wrappings", prized: true, tier: 1, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 24 }, pool: "es",
         effect: { chaosNoBypass: 1, lowLifeDamage: 1 }, text: ["Chaos Damage does not bypass Energy Shield", "+100% increased Damage while on Low Life"], flavor: "Taela Grimrot wove these from the burial shrouds of her own army. Death has never found a way in." },
-    aegisAurora: { name: "Aegis Aurora", tier: 1, classes: ["marauder", "witch"], slot: "offhand", type: "Shield", baseName: "Champion Kite Shield", base: { block: 14, armour: 34 }, pool: "shield",
+    aegisAurora: { name: "Aegis Aurora", prized: true, tier: 1, classes: ["marauder", "witch"], slot: "offhand", type: "Shield", baseName: "Champion Kite Shield", base: { block: 14, armour: 34 }, pool: "shield",
         effect: { blockHeal: .25 }, text: ["When you block, recover Life and Energy Shield equal to {blockHeal%}% of your Armour"], flavor: "A pristine mirror reflecting every storm back into the sea." },
     // Witch Energy Shield shields (bases in equipmentBases.offhand; `level` matches the base's).
-    makoanMirror: { name: "Makoan Mirror", tier: 4, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Jiiran Ritual Shield", base: { block: 11, energyShield: 15, elementalRes: 4 }, pool: "es", level: 30,
+    makoanMirror: { name: "Makoan Mirror", prized: true, tier: 4, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Jiiran Ritual Shield", base: { block: 11, energyShield: 15, elementalRes: 4 }, pool: "es", level: 30,
         effect: { intFlat: [10, 20], localEsIncreased: [.6, .9], shockedKillLightning: 1, shockPerPower: .05 }, text: ["+{intFlat} to Intelligence", "{localEsIncreased%}% increased Energy Shield", "Adds 1 to 15 Lightning Damage for each Shocked enemy you've killed recently, up to 5", "5% chance to Shock per Power Charge"], flavor: "The Makoan priests read the storm in its face before the storm ever reached the shore." },
-    imperialRefractor: { name: "Imperial Refractor", tier: 2, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Tarnoan Templar Shield", base: { block: 12, energyShield: 19, elementalRes: 6 }, pool: "es", level: 41,
+    imperialRefractor: { name: "Imperial Refractor", prized: true, tier: 2, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Tarnoan Templar Shield", base: { block: 12, energyShield: 19, elementalRes: 6 }, pool: "es", level: 41,
         effect: { localEsIncreased: [2.2, 2.6], powerOnHit: .2, spellPerPower: [.12, .16], chargeDuration: -.5, powerOverload: 1 }, text: ["{localEsIncreased%}% increased Energy Shield", "20% chance to gain a Power Charge when you deal damage", "{spellPerPower%}% increased Spell Damage per Power Charge", "50% reduced Charge Duration", "You are Shocked when you reach maximum Power Charges"], flavor: "Tarnoan glass drinks the light until it can hold no more." },
-    taerkansDetermination: { name: "Taerkan's Determination", tier: 1, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Grave-Warded Shield", base: { block: 13, energyShield: 24, elementalRes: 8 }, pool: "es", level: 49,
+    taerkansDetermination: { name: "Taerkan's Determination", prized: true, tier: 1, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Grave-Warded Shield", base: { block: 13, energyShield: 24, elementalRes: 8 }, pool: "es", level: 49,
         effect: { localEsIncreased: [1, 1.4], chaosResFlat: [18, 23], chaosNoBypassLow: 1, spellPerEs: .01 }, text: ["{localEsIncreased%}% increased Energy Shield", "+{chaosResFlat}% to Chaos Resistance", "Chaos Damage does not bypass Energy Shield while on Low Life", "1% increased Spell Damage per 400 maximum Energy Shield"], flavor: "Taerkan starved, rotted and refused. The shield remembers only the refusing." },
-    gravewakesKnell: { name: "Gravewake's Knell", tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
+    gravewakesKnell: { name: "Gravewake's Knell", prized: true, tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
         effect: { knell: 1 }, text: ["Each kill tolls the bell: gain a Toll for 5 seconds, up to 10 (every kill refreshes them all)", "Each Toll grants 3% more Damage and +2% increased Attack and Cast Speed"], flavor: "Every soul in the Gravewake hears it. Only the living mistake it for a warning." },
     gravecallersTalon: { name: "Gravecaller's Talon", tier: 1, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9, crit: 3 }, pool: "attack",
         effect: { openingCrit: 1, killExplode: [.15, .2], critFlat: [3, 5] }, text: ["Hits against enemies at 90% Life or more always critically strike", "Enemies you kill with a hit explode, dealing {killExplode%}% of their Maximum Life to the next enemy", "+{critFlat}% Critical Strike Chance"], flavor: "The first wound is a question. The corpse is the answer." },
     foundingStone: { name: "The Founding Stone", tier: 1, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Coronal Maul", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true, rerollMissing: true,
         effect: { localPhysIncreased: [.9, 1.2], slamStagger: 1, staggerTakenMore: .2 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Slams Stagger", "Staggered enemies take 20% more Damage", "Mainhand only"], flavor: "General Tare pried the first stone of Tarefall from a Tarnoan prison hulk. Then he put a handle on it." },
-    taerkansCrown: { name: "Taerkan's Restless Crown", tier: 1, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Hubris Circlet", base: { energyShield: 14 }, pool: "es",
+    taerkansCrown: { name: "Taerkan's Restless Crown", prized: true, tier: 1, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Hubris Circlet", base: { energyShield: 14 }, pool: "es",
         effect: { maxPower: 1, powerOnKill: 1, esOnKill: [.04, .06] }, text: ["+1 Maximum Power Charges", "Gain a Power Charge when you kill an enemy", "Recover {esOnKill%}% of Maximum Energy Shield when you kill an enemy"], flavor: "The exiles who put Taerkan down buried his crown apart from his body. It found its way back to the living anyway." },
-    laaksEndlessMarch: { name: "Laak's Endless March", tier: 1, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Slink Boots", base: { evasion: 12 }, pool: "evasion",
+    laaksEndlessMarch: { name: "Laak's Endless March", prized: true, tier: 1, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Slink Boots", base: { evasion: 12 }, pool: "evasion",
         effect: { maxFrenzy: 1, chargeDuration: [.5, .8], frenzyDamageMore: [.03, .04] }, text: ["+1 Maximum Frenzy Charges", "+{chargeDuration%}% increased Charge Duration", "Deals {frenzyDamageMore%}% more Damage per Frenzy Charge"], flavor: "A thousand kills by nightfall, a few hours' sleep, and the boots were already laced." },
     // Strength stacking for 2-Handed Marauders: all damage is Chaos (added per STR_CHAOS_PER Strength, see strChaosDamage), no Block.
-    corruptionPath: { name: "Path of Corruption", tier: 1, classes: ["marauder"], slot: "boots", type: "Boots", baseName: "Atanhoa Greaves", base: { armour: 24 }, pool: "armour",
+    corruptionPath: { name: "Path of Corruption", prized: true, tier: 1, classes: ["marauder"], slot: "boots", type: "Boots", baseName: "Atanhoa Greaves", base: { armour: 24 }, pool: "armour",
         effect: { strIncreased: [.15, .2], lifeLeech: .03, chaosResFlat: [12, 20], attackSpeedIncreased: [.15, .2], strChaos: 1, chaosOnly: 1, noBlock: 1 },
         text: ["{strIncreased%}% increased Strength", "Leech {lifeLeech%}% of Damage dealt as Life", "+{chaosResFlat}% to Chaos Resistance", "+{attackSpeedIncreased%}% increased Attack Speed", "Adds 1 to 10 Chaos Damage to Attacks per 10 Strength", "All your Damage is Chaos Damage, ailments included", "You cannot Block"],
         flavor: "These boots have been worn to carve a destructive path by many a disgraced Makoan. They always find another." },
@@ -1160,50 +1190,67 @@ const uniqueDefs = {
         effect: { strFireAttack: [3, 4], lifeIncreased: [.06, .08] }, text: ["Fire Attacks gain 1 to {strFireAttack} added Fire Damage per 10 Strength", "+{lifeIncreased%}% increased Maximum Life"], flavor: "The smiths of Tarefall quench nothing in water. They wait for the axe to cool on its own, and it never quite does." },
     stormquill: { name: "Stormquill", tier: 4, level: 28, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Opal Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster", requires: { int: 300 },
         effect: { intLightningSpell: [3, 4], elementalResFlat: [8, 12] }, text: ["Lightning Spells gain 1 to {intLightningSpell} added Lightning Damage per 10 Intelligence", "+{elementalResFlat}% to all Elemental Resistances"], flavor: "It writes one word, over and over, and the word is always louder than the last." },
-    thunderstring: { name: "Thunderstring", tier: 3, level: 28, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Thicket Bow", hands: 2, base: { damage: 7 }, pool: "attack", requires: { dex: 325 },
+    thunderstring: { name: "Thunderstring", prized: true, tier: 3, level: 28, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Thicket Bow", hands: 2, base: { damage: 7 }, pool: "attack", requires: { dex: 325 },
         effect: { dexLightningAttack: [4, 5], lifeIncreased: [.06, .08] }, text: ["Lightning Attacks gain 1 to {dexLightningAttack} added Lightning Damage per 10 Dexterity", "+{lifeIncreased%}% increased Maximum Life"], flavor: "Strung with the gut of something that lived in the storm. It still hums when the sky turns." },
-    stormbreakerGrips: { name: "Stormbreaker Grips", tier: 2, level: 40, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Titan Gauntlets", base: { armour: 22 }, pool: "armour", requires: { str: 350 },
+    stormbreakerGrips: { name: "Stormbreaker Grips", prized: true, tier: 2, level: 40, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Titan Gauntlets", base: { armour: 22 }, pool: "armour", requires: { str: 350 },
         effect: { physToLightning: .3, strLightningAttack: [5, 6] }, text: ["30% of Physical Damage converted to Lightning", "Lightning Attacks gain 1 to {strLightningAttack} added Lightning Damage per 10 Strength"], flavor: "The Makoans say a strong enough arm can catch lightning. They don't say what it does to the arm." },
-    rimefletchQuiver: { name: "Rimefletch Quiver", tier: 2, level: 40, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Ornate Quiver", base: { evasion: 8 }, pool: "evasion", requires: { dex: 350 },
+    rimefletchQuiver: { name: "Rimefletch Quiver", prized: true, tier: 2, level: 40, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Ornate Quiver", base: { evasion: 8 }, pool: "evasion", requires: { dex: 350 },
         effect: { dexColdAttack: [5, 6], elementalResFlat: [8, 12] }, text: ["Cold Attacks gain 1 to {dexColdAttack} added Cold Damage per 10 Dexterity", "+{elementalResFlat}% to all Elemental Resistances"], flavor: "Every arrow comes out rimed, however long it sat in the sun." },
-    pyreSermon: { name: "The Pyre Sermon", tier: 1, level: 40, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Highborn Staff", hands: 2, base: { spellDamage: 9 }, pool: "caster", requires: { int: 400 },
+    pyreSermon: { name: "The Pyre Sermon", prized: true, tier: 1, level: 40, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Highborn Staff", hands: 2, base: { spellDamage: 9 }, pool: "caster", requires: { int: 400 },
         effect: { intFireSpell: [7, 8], castSpeedIncreased: [.08, .12] }, text: ["Fire Spells gain 1 to {intFireSpell} added Fire Damage per 10 Intelligence", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "The sermon is short. The congregation never stays for the end of it." },
     // T0s. Chase uniques, generally good for everyone.
-    headhunter: { name: "Laak's Logic", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Leather Belt", base: { life: 10 }, pool: "accessory",
+    headhunter: { name: "Laak's Logic", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Leather Belt", base: { life: 10 }, pool: "accessory",
         effect: { headhunter: 1 }, text: ["When you kill a Rare monster, gain its modifiers for 20 seconds", "Stacks without limit"], flavor: "Once you have their head, you have their soul." },
-    mageblood: { name: "Atanhoa Clasp", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Heavy Belt", base: { str: [10, 15] }, pool: "accessory",
-        effect: { elementalResFlat: 50, passiveMore: 1 }, text: ["+50% to All Elemental Resistances", "Passive tree bonuses are doubled, except Keystones"], flavor: "The power that was theirs is now your own." },
-    cosmicPendant: { name: "Cosmic Pendant", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Onyx Amulet", base: { allAttributes: [15, 25] }, pool: "accessory",
+    mageblood: { name: "Atanhoa Clasp", prized: true, tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Heavy Belt", base: { str: [10, 15] }, pool: "accessory",
+        effect: { elementalResFlat: 50, passiveMore: 1 }, text: ["+50% to All Elemental Resistances", "Passive tree bonuses are doubled, including Keystones"], flavor: "The power that was theirs is now your own." },
+    cosmicPendant: { name: "Cosmic Pendant", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Onyx Amulet", base: { allAttributes: [15, 25] }, pool: "accessory",
         effect: { elementalFree: 1, elementalMore: .5, elementalSpeed: .15 }, text: ["Elemental Skills have no Mana cost", "Elemental Skills deal 50% more Damage", "Elemental Skills have 15% increased Attack and Cast Speed"], flavor: "Forged in the heart of a star, it burns eternal." },
-    labyrinthEye: { name: "Eye of the Labyrinth", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Moonstone Ring", base: { mana: 7 }, pool: "accessory",
+    labyrinthEye: { name: "Eye of the Labyrinth", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Moonstone Ring", base: { mana: 7 }, pool: "accessory",
         effect: { maxEndurance: 1, maxFrenzy: 1, maxPower: 1, linkedCharges: 1 }, text: ["+1 Maximum Endurance, Frenzy and Power Charges", "When you gain an Endurance, Frenzy or Power Charge, gain one of each type"], flavor: "The Atanhoa built the Labyrinth to watch what survived it. This is how they watched." },
-    atansEye: { name: "Atan's Eye", tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Ring", base: {},
+    atansEye: { name: "Atan's Eye", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Ring", base: {},
         effect: { mirrorRing: 1 }, text: ["Mirrors the effects of the opposite Ring"], flavor: "Slipping on this ring brings about a phantom sensation on the other hand. Peculiar." },
     // Legendary Uniques (`legendary: true`): only one can be worn at a time, and they never roll from the tier odds;
     // each drops from LEGENDARY_UNIQUE_CHANCE of map uniques instead (see makeUnique), or a Treasure's legendaryChance. Atanhoa Clasp is one too.
-    dransHeartstone: { name: "Dran's Heartstone", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
+    dransHeartstone: { name: "Dran's Heartstone", prized: true, tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
         effect: { heartstone: .5 }, text: [`Damage from Hits that reaches your Life is taken over ${HEARTSTONE_SECONDS} seconds instead`, "Killing an enemy removes {heartstone%}% of the Damage still to be taken"], flavor: "For four hundred and twenty years it has kept beating. Nothing on Gravewake has made it stop." },
-    taerkansEmber: { name: "Taerkan's Undying Ember", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Agate Amulet", base: { str: [10, 15], int: [10, 15] }, pool: "accessory",
-        effect: { dotFaster: 1, ailmentSpread: 1 }, text: ["All damage-over-time effects deal their damage 100% faster", "When a pack dies, every ailment on it passes to the next pack, resetting the duration"], flavor: "They burned his body and scattered the ash. Every fire on Gravewake has whispered his name since, and none of them have ever truly gone out." },
-    haurethsChain: { name: "Haureth's Chain of Office", tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
+    taerkansEmber: { name: "Taerkan's Undying Ember", prized: true, tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Agate Amulet", base: { str: [10, 15], int: [10, 15] }, pool: "accessory",
+        effect: { dotFaster: 1, ailmentSpread: 1 }, text: ["All damage-over-time effects deal their damage 100% faster", "When a pack dies, it passes every debuff to the next pack, resetting the duration"], flavor: "They burned his body and scattered the ash. Every fire on Gravewake has whispered his name since, and none of them have ever truly gone out." },
+    haurethsChain: { name: "Haureth's Chain of Office", prized: true, tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
         effect: { runeMore: 1, runeSlot: 1 }, text: ["Runic Supports are twice as effective", "+1 Secondary Rune slot"], flavor: "The Emperor has not been seen in decades. His chain of office still opens every door in Tarno." },
+    // Chero's Uniques (2026-11-29): two Legendaries and a Chase weapon and armour piece per class, all prized.
+    grimrotsMindgraft: { name: "Grimrot's Mindgraft", prized: true, tier: 0, legendary: true, level: 48, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Arcane Vestment", base: { energyShield: 24 }, pool: "es",
+        effect: { minionFree: 1, minionSpellSpeed: .03, minionAttackEsLoss: .0003 }, text: ["Minions have 0 Reservation or Upkeep", "Summon up to 20 Minions", "Gain 3% Spell Damage and 3% Cast Speed for every active Minion", "Lose {minionAttackEsLoss%}% maximum Energy Shield every time a Minion attacks"], flavor: "Her army's attempt to revive her failed. This is the husk, and you already met the soul." },
+    willOfTheCosmos: { name: "Will of the Cosmos", prized: true, tier: 0, legendary: true, level: 30, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Amethyst Ring", base: { chaosRes: [13, 19] }, pool: "accessory",
+        effect: { attributesFlat: 30, globalDamage: [.15, .25], elementalResLoss: [15, 30], overcapMore: .02 }, text: ["+30 to All Attributes", "+{globalDamage%}% increased Global Damage", "-{elementalResLoss}% to all Elemental Resistances", "Skills deal +2% more Damage per 3% all Overcapped Resistances"], flavor: "The stars do not burn for you. Wear this, and they might." },
+    vanity: { name: "Vanity", prized: true, tier: 0, level: 40, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9 }, pool: "attack", poolExclude: ["localPhysPct"],
+        effect: { localPhysIncreased: .6, bleedOnHit: .2, dexDotIncreased: .02, intDotDuration: .02 }, text: ["60% increased Physical Damage", "20% chance to cause Bleeding on Hit", "2% increased Damage over Time per 10 Dexterity", "2% increased Damage over Time duration per 10 Intelligence"], flavor: "It was made to be admired. The wounds it leaves are admired longer." },
+    fabrica: { name: "Fabrica", prized: true, tier: 0, level: 40, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Prophecy Wand", hands: 1, base: { spellDamage: 9 }, pool: "caster",
+        effect: { castSpeedIncreased: [.1, .2], critIncreased: [.1, .15], maxPower: 1, spellPerPower: [.08, .1] }, text: ["+{castSpeedIncreased%}% increased Cast Speed", "+{critIncreased%}% increased Critical Strike Chance", "+1 to Maximum Power Charges", "{spellPerPower%}% increased Spell Damage per Power Charge"], flavor: "Every spell is a made thing. Fabrica only remembers how." },
+    warGodsMorningstar: { name: "War-God's Morningstar", prized: true, tier: 0, level: 40, classes: ["marauder"], slot: "weapon", type: "Mace", baseName: "Morning Star", hands: 1, base: { damage: 8 }, pool: "attack", poolExclude: ["localPhysPct"],
+        effect: { localPhysIncreased: .4, critIncreased: [.1, .15], armourIncreased: -.15, strPhysAttack: 1 }, text: ["40% increased Physical Damage", "+{critIncreased%}% increased Critical Strike Chance", "-15% reduced Armour", "Adds 5 to 10 Physical Damage to Attacks per 10 Strength"], flavor: "The war-god left no temple. Only this, and the dents it made." },
+    archmagesClutch: { name: "Archmage's Clutch", prized: true, tier: 0, level: 48, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Archon Wraps", base: { energyShield: 14 }, pool: "es",
+        effect: { localDefenceIncreased: [.8, 1], spellCritPower: 1, maxPowerRepeat: 1 }, text: ["{localDefenceIncreased%}% increased Energy Shield", "Gain a Power Charge when your Spells deal a Critical Strike", "While at maximum Power Charges, your Spells Repeat an additional time"], flavor: "The hands remember the words after the mouth forgets them." },
+    huntersVigil: { name: "Hunter's Vigil", prized: true, tier: 0, level: 48, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Zodiac Leather", base: { evasion: 40 }, pool: "evasion",
+        effect: { localDefenceIncreased: [2.5, 3], maxFrenzy: 1, evadeFrenzy: 1, frenzyLuckyCrit: 1 }, text: ["{localDefenceIncreased%}% increased Evasion Rating", "+1 to Maximum Frenzy Charges", "Gain a Frenzy Charge when you Evade a Hit", "Your Critical Strike Chance is Lucky while at maximum Frenzy Charges"], flavor: "Sleep is for the hunted." },
+    theUnbroken: { name: "The Unbroken", prized: true, tier: 0, level: 48, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Astral Plate", base: { armour: 52 }, pool: "armour",
+        effect: { localDefenceIncreased: [2, 2.5], maxEndurance: 1, armourVsElemental: 1, meleeEnduranceMore: [.03, .04] }, text: ["{localDefenceIncreased%}% increased Armour", "+1 to Maximum Endurance Charges", "Armour also applies to Elemental Damage from Hits", "{meleeEnduranceMore%}% more Melee Damage per Endurance Charge"], flavor: "Fire, frost and storm have all tried. The plate is still here." },
 
     // Filling the slot and mechanic gaps (2026-10-27, T2–T4): gloves for each class, a Marauder helmet, Ranger
     // body armour and quiver, Marauder and Witch boots, a one-handed Mace, a two-handed Sword, and Poison, Freeze and
     // Stagger items. Tuned to sit inside their tier's range against well-rolled Rares.
     dransGrasp: { name: "Dran's Grasp", tier: 2, level: 28, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Ancient Gauntlets", base: { armour: 18 }, pool: "armour",
         effect: { lifeLeech: [.01, .015], flatPhysAttack: [12, 20] }, text: ["Leech {lifeLeech%}% of Damage dealt as Life", "Adds +{flatPhysAttack} Physical Damage to Attacks"], flavor: "Whatever it grips, it keeps." },
-    lostOnesVenomgrips: { name: "Lost One's Venomgrips", tier: 2, level: 28, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Eelskin Gloves", base: { evasion: 15, crit: 1 }, pool: "evasion",
+    lostOnesVenomgrips: { name: "Lost One's Venomgrips", prized: true, tier: 2, level: 28, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Eelskin Gloves", base: { evasion: 15, crit: 1 }, pool: "evasion",
         effect: { poisonMore: [.35, .5], chaosResFlat: [10, 15] }, text: ["Your Poisons deal {poisonMore%}% more Damage", "+{chaosResFlat}% to Chaos Resistance"], flavor: "Lost One children are taught which frogs to lick, and which to milk." },
-    taerkansRimegrasp: { name: "Taerkan's Rimegrasp", tier: 2, level: 28, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Sorcerer Wraps", base: { mana: 7, energyShield: 12 }, pool: "es",
+    taerkansRimegrasp: { name: "Taerkan's Rimegrasp", prized: true, tier: 2, level: 28, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Sorcerer Wraps", base: { mana: 7, energyShield: 12 }, pool: "es",
         effect: { coldChill: 1, coldFreeze: [.08, .12], castSpeedIncreased: [.06, .1] }, text: ["Your Cold hits Chill the enemy for 2 seconds", "Your Cold hits have a {coldFreeze%}% chance to Freeze for 1 second (half as often against bosses)", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "He froze the Jiiran shallows to walk to Gravewake. The ice never fully thawed." },
-    laaksFists: { name: "Laak's Fists", tier: 3, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Archer's Gloves", base: { evasion: 7, crit: 1 }, pool: "evasion",
+    laaksFists: { name: "Laak's Fists", prized: true, tier: 3, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Archer's Gloves", base: { evasion: 7, crit: 1 }, pool: "evasion",
         effect: { critMulti: [.1, .15], attackSpeedIncreased: [.04, .06], elementalResFlat: [10, 15], rarePackPhys: 1 }, text: ["+{critMulti%}% to Critical Strike Multiplier", "+{attackSpeedIncreased%}% increased Attack Speed", "+{elementalResFlat}% to All Elemental Resistances", "+{rarePackPhys} Physical Damage added to Attacks permanently for every Rare Pack Killed"], flavor: "These ornate gloves are marred with the blood of a thousand hunts." },
     taresCommandHelm: { name: "Tare's Command Helm", tier: 3, level: 28, classes: ["marauder"], slot: "helmet", type: "Helmet", baseName: "Close Helmet", base: { armour: 25 }, pool: "armour",
         effect: { maxEndurance: 1, lifeIncreased: [.06, .1] }, text: ["+1 Maximum Endurance Charges", "+{lifeIncreased%}% increased Maximum Life"], flavor: "The General wore it the day he turned his ship around." },
     laaksHuntingLeathers: { name: "Laak's Hunting Leathers", tier: 2, level: 28, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Thief's Garb", base: { evasion: 36 }, pool: "evasion",
         effect: { evasionIncreased: [.4, .6], attackSpeedIncreased: [.08, .12] }, text: ["+{evasionIncreased%}% increased Evasion Rating", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Patched a thousand times. Every patch a different monster." },
-    scowlfootsHarpoonQuiver: { name: "Scowlfoot's Harpoon Quiver", tier: 3, level: 28, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Penetrating Quiver", base: { speed: 4, evasion: 6 }, pool: "evasion",
+    scowlfootsHarpoonQuiver: { name: "Scowlfoot's Harpoon Quiver", prized: true, tier: 3, level: 28, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Penetrating Quiver", base: { speed: 4, evasion: 6 }, pool: "evasion",
         effect: { critMulti: [.25, .35], physIncreased: [.2, .3], lifeFlat: [50, 80] }, text: ["+{critMulti%}% to Critical Strike Multiplier", "+{physIncreased%}% increased Physical Damage", "+{lifeFlat} to Maximum Life"], flavor: "Made for whales. Used on prison guards." },
     makoanTideWalkers: { name: "Makoan Tide-Walkers", tier: 4, level: 28, classes: ["marauder"], slot: "boots", type: "Boots", baseName: "Antique Greaves", base: { armour: 18 }, pool: "armour",
         effect: { enduranceSpeed: .04, lifeIncreased: [.05, .08] }, text: ["4% increased Attack Speed per Endurance Charge, up to 20%", "+{lifeIncreased%}% increased Maximum Life"], flavor: "Makoans walk the reef at low tide. The reef has learned to hold still." },
@@ -1243,9 +1290,9 @@ const uniqueDefs = {
         effect: { lifeLeech: [.01, .015], evasionIncreased: [.12, .18] }, text: ["Leech {lifeLeech%}% of Damage dealt as Life", "+{evasionIncreased%}% increased Evasion Rating"], flavor: "Braided from old snare-line. It still tightens when something walks too close." },
     rieutasStoneVisage: { name: "Rieuta's Stone Visage", tier: 2, level: 28, classes: ["marauder"], slot: "helmet", type: "Helmet", baseName: "Close Helmet", base: { armour: 25 }, pool: "armour",
         effect: { physDrFlat: [.04, .06], lifeIncreased: [.1, .14], petrifyChance: [.03, .04] }, text: ["{physDrFlat%}% additional Physical Damage Reduction", "+{lifeIncreased%}% increased Maximum Life", "Hits have a {petrifyChance%}% chance to Petrify the enemy for 1 second (it can't attack; half as often against bosses)"], flavor: "The basilisks took his body, but not his face. It still glares north, daring them to finish the job." },
-    taerkansRitualFetish: { name: "Taerkan's Ritual Fetish", tier: 3, level: 28, classes: ["witch"], slot: "amulet", type: "Amulet", baseName: "Citrine Amulet", base: { int: [10, 15] }, pool: "accessory",
+    taerkansRitualFetish: { name: "Taerkan's Ritual Fetish", prized: true, tier: 3, level: 28, classes: ["witch"], slot: "amulet", type: "Amulet", baseName: "Citrine Amulet", base: { int: [10, 15] }, pool: "accessory",
         effect: { maxPower: 1, spellPerPower: [.05, .07], esIncreased: [.1, .15] }, text: ["+1 Maximum Power Charges", "+{spellPerPower%}% increased Spell Damage per Power Charge", "+{esIncreased%}% increased Maximum Energy Shield"], flavor: "Jiiran bone, Gravewake blood, and one of Taerkan's teeth. The tooth is the part that hums." },
-    laaksTallyQuiver: { name: "Laak's Tally Quiver", tier: 1, level: 40, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Ornate Quiver", base: { evasion: 8 }, pool: "evasion",
+    laaksTallyQuiver: { name: "Laak's Tally Quiver", prized: true, tier: 1, level: 40, classes: ["ranger"], slot: "offhand", type: "Quiver", baseName: "Ornate Quiver", base: { evasion: 8 }, pool: "evasion",
         effect: { maxFrenzy: 1, frenzyDamageMore: [.04, .05], lifeOnKill: [.02, .03] }, text: ["+1 Maximum Frenzy Charges", "Deals {frenzyDamageMore%}% more Damage per Frenzy Charge", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy"], flavor: "A notch on the strap for every hundred kills. The strap has been replaced four times." },
 
     // Unique jewels (Heirloom slot): two jewel mods each, and they drop HEIRLOOM_UNIQUE_WEIGHT as often as other uniques of their tier.
@@ -1271,26 +1318,26 @@ const uniqueDefs = {
         effect: { flatPhysAttack: [4, 7], attackSpeedIncreased: [.04, .06] }, text: ["Adds +{flatPhysAttack} Physical Damage to Attacks", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Born on Gravewake, raised on Gravewake. Every blade they own is sharpened on its bones." },
     harlansOath: { name: "Harlan's Oath", tier: 3, level: 34, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Crimson Jewel", base: {}, pool: "jewel",
         effect: { lifeOnKill: [.015, .025], elementalResFlat: [8, 12] }, text: ["Recover {lifeOnKill%}% of Maximum Life when you kill an enemy", "+{elementalResFlat}% to All Elemental Resistances"], flavor: "Jess Harlan swore Tarefall would never fall while she drew breath. She has not stopped breathing yet." },
-    dransEye: { name: "Dran's Eye", tier: 2, level: 48, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
+    dransEye: { name: "Dran's Eye", prized: true, tier: 2, level: 48, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
         effect: { critMulti: .2, itemFind: .15, chaosTaken: .15 }, text: ["+20% to Critical Strike Multiplier", "+15% increased chance to find Items", "You take 15% increased Chaos Damage"], flavor: "Four hundred and twenty years of watching, pried from the socket of an Atanho construct. It has not stopped watching." },
-    taerkansFall: { name: "Taerkan's Fall", tier: 2, level: 37, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Crimson Jewel", base: {}, pool: "jewel",
+    taerkansFall: { name: "Taerkan's Fall", prized: true, tier: 2, level: 37, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Crimson Jewel", base: {}, pool: "jewel",
         effect: { killExplode: .15, explodeBurn: .03, noBlock: 1 }, text: ["Enemies you kill explode, dealing 15% of their Maximum Life to the next enemy", "The explosion also Burns that enemy for 8 seconds, dealing 3% of the explosion's damage per second", "You cannot Block"], flavor: "When the exiles finally put Taerkan down, his ritual fire went everywhere at once." },
-    grimrotMethods: { name: "Grimrot Methods", tier: 1, level: 48, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Cobalt Jewel", base: {}, pool: "jewel",
+    grimrotMethods: { name: "Grimrot Methods", prized: true, tier: 1, level: 48, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Cobalt Jewel", base: {}, pool: "jewel",
         effect: { esIncreased: .1, treeLifeToEs: 1 }, text: ["+10% increased Maximum Energy Shield", "Flat Life from your Passive Tree grants that much Energy Shield instead", "% increased Life from your Passive Tree makes Energy Shield recharge that much faster instead"], flavor: "Taela Grimrot never trusted flesh. Her notes on replacing it run to nine volumes." },
     laaksSleeplessEye: { name: "Laak's Sleepless Eye", tier: 4, level: 42, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
         effect: { maxFrenzy: 1, chargeDuration: [.2, .3], frenzyEvade: 2 }, text: ["+1 Maximum Frenzy Charges", "+{chargeDuration%}% increased Charge Duration", "+2% chance to Evade per Frenzy Charge, up to 10%"], flavor: "A few hours of sleep a night, and even then one eye stayed open." },
-    atansTear: { name: "Atan's Tear", tier: 0, level: 45, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
+    atansTear: { name: "Atan's Tear", prized: true, tier: 0, level: 45, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
         effect: { damageMore: [1.25, 1.45], lifeMore: [1.25, 1.45], esMore: [1.25, 1.45] }, text: ["Deals {damageMore%more}% more Damage", "{lifeMore%more}% more Maximum Life", "{esMore%more}% more Maximum Energy Shield"], flavor: "Atan has one eye, and it has wept exactly once. Gravewake is what grew where the tear fell." },
     // Chase Heirlooms: not jewels, no random mods; fixed stats and one unique effect. CHASE_HEIRLOOM_WEIGHT sets their odds.
-    idolOfTheFeline: { name: "Idol of the Feline", tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
+    idolOfTheFeline: { name: "Idol of the Feline", prized: true, tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
         effect: { attackSpeedIncreased: .2, evasionIncreased: .2, maxResAll: 2, felineCrit: 1 }, text: ["+20% increased Attack Speed", "+20% increased Evasion Rating", "+2% to all Maximum Elemental Resistances", "Taking a Critical Hit grants your class's maximum Charges and 100% increased Evasion Rating for 3 seconds (15 second cooldown)"], flavor: "It sleeps in the sun all day, and still it is never caught." },
-    idolOfTheCanine: { name: "Idol of the Canine", tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
+    idolOfTheCanine: { name: "Idol of the Canine", prized: true, tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
         effect: { physIncreased: .4, attackSpeedIncreased: .1, lifeIncreased: .2, missingLifePhys: 1 }, text: ["+40% increased Physical Damage", "+10% increased Attack Speed", "+20% increased Maximum Life", "1% increased Physical Damage for every 1% of your Life missing"], flavor: "The pack bites hardest when it bleeds." },
-    idolOfTheFox: { name: "Idol of the Fox", tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
+    idolOfTheFox: { name: "Idol of the Fox", prized: true, tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
         effect: { castSpeedIncreased: .25, esIncreased: .3, maxResAll: 2, foxEcho: .2 }, text: ["+25% increased Cast Speed", "+30% increased Maximum Energy Shield", "+2% to all Maximum Elemental Resistances", "Spells have +20% chance to be cast twice; that repeat targets a random monster"], flavor: "Two tracks in the snow, and neither one leads to it." },
-    unstableDynamo: { name: "Unstable Dynamo", tier: 2, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
+    unstableDynamo: { name: "Unstable Dynamo", prized: true, tier: 2, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
         effect: { actionSpeedIncreased: [.12, .15], dynamo: 1.5 }, text: ["+{actionSpeedIncreased%}% increased Attack and Cast Speed", "Every 3rd hit Shocks the enemy and deals Lightning Damage equal to 150% of your weapon's Base Damage"], flavor: "Atanho engineers built it to power a city. It has been trying to get out ever since." },
-    leechVessel: { name: "Leech Vessel", tier: 2, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
+    leechVessel: { name: "Leech Vessel", prized: true, tier: 2, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
         effect: { lifeIncreased: [.1, .15], bloodReserve: .02 }, text: ["+{lifeIncreased%}% increased Maximum Life", "{bloodReserve%}% of Damage you deal is stored as Blood Reserve, up to 50% of your Maximum Life", "Taking lethal damage with a full Blood Reserve consumes it: you survive at 1 Life, Damage still to be taken is removed, and you are immune to damage for 2 seconds", "This effect can occur once every 60 seconds"], flavor: "Something inside it is still drinking." },
     scryersMonocle: { name: "Scryer's Seeing Monocle", tier: 2, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
         effect: { attributesFlat: [10, 20], itemQuantity: -.1, autoIdentify: 1 }, text: ["+{attributesFlat} to All Attributes", "10% reduced Quantity of Items found", "Items dropped by monsters arrive identified, at no cost"], flavor: "The lens shows what a thing is. It does not show you less of it." },
@@ -1327,17 +1374,17 @@ const uniqueDefs = {
 
     // ----- New Uniques (25 November 2026, the New Uniques brief) -----
     // Witch
-    ossuaryMantle: { name: "Ossuary Mantle", tier: 3, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 23 }, pool: "es",
+    ossuaryMantle: { name: "Ossuary Mantle", prized: true, tier: 3, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 23 }, pool: "es",
         effect: { armourFromEs: [.4, .5], esRechargeSlow: .3, noDiscipline: 1 }, text: ["Gain Armour equal to {armourFromEs%}% of maximum Energy Shield against Physical Hits (not raised by increased Armour)", "Energy Shield recharges 30% slower", "Discipline has no effect on you"], flavor: "Taela Grimrot sewed it from the ribs of her first army. They still close around her heirs." },
     veilOfTheHollowChoir: { name: "Veil of the Hollow Choir", tier: 5, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Lunaris Circlet", base: { energyShield: 13 }, pool: "es",
         effect: { physAsCold: [.2, .25], maxColdRes: -5 }, text: ["{physAsCold%}% of Physical Damage from Hits taken as Cold Damage", "-5% to maximum Cold Resistance"], flavor: "The choir of Port Lyrel sang on as Taerkan's frost took the harbour. Their voices froze in the veil." },
     boneLatticeWraps: { name: "Bone-Lattice Wraps", tier: 4, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Sorcerer Wraps", base: { energyShield: 12 }, pool: "es",
         effect: { esRecoup: [.2, .25], esRechargeHitLess: .5 }, text: ["{esRecoup%}% of Damage taken Recouped as Energy Shield over 4 seconds", "Energy Shield recharges 50% slower while being Hit"], flavor: "Finger bones, wired joint to joint. Grimrot's apprentices learned the craft on their own hands." },
-    breathlessGrasp: { name: "Breathless Grasp", tier: 2, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
+    breathlessGrasp: { name: "Breathless Grasp", prized: true, tier: 2, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
         effect: { ciPhysAsChaos: [.25, .3], esMore: .9 }, text: ["With Chaos Inoculation, {ciPhysAsChaos%}% of Physical Damage from Hits taken as Chaos Damage", "10% less maximum Energy Shield"], flavor: "Those who wear it stop breathing. Those who notice stop wearing it." },
     mireMothersWaders: { name: "Mire-Mother's Waders", tier: 4, classes: ["witch"], slot: "boots", type: "Slippers", baseName: "Satin Slippers", base: { energyShield: 12 }, pool: "es",
         effect: { esLifeRegenMore: 3, esRechargeSlow: .3 }, text: ["Life Regeneration from Energy Shield is tripled", "Energy Shield recharges 30% slower"], flavor: "The marsh gives back what it takes. Slowly." },
-    jiiranSmokeCenser: { name: "Jiiran Smoke-Censer", tier: 3, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
+    jiiranSmokeCenser: { name: "Jiiran Smoke-Censer", prized: true, tier: 3, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Wisp Sash", base: { energyShield: 10 }, pool: "es",
         effect: { chaosResPhysDr: 1 / 3, singlePowerCharge: 1 }, text: ["Physical Damage Reduction equal to a third of your Chaos Resistance", "Maximum Power Charges is 1"], flavor: "Jiiran shamans breathe the smoke to harden the skin. Taerkan breathed too much." },
     circletOfTheQuietGrave: { name: "Circlet of the Quiet Grave", tier: 3, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Hubris Circlet", base: { energyShield: 14 }, pool: "es",
         effect: { chaosBypassHalf: 1, physDrFlat: [.08, .12], maxResAll: -5 }, text: ["Chaos Damage bypasses half as much Energy Shield", "{physDrFlat%}% additional Physical Damage Reduction", "-5% to all maximum Elemental Resistances"], flavor: "Worn by the gravekeepers of Port Lyrel, who outlived the city by not making a sound." },
@@ -1356,20 +1403,20 @@ const uniqueDefs = {
         effect: { luckyEvade: 1, noGraze: 1 }, text: ["Your Evasion is Lucky", "You cannot Graze"], flavor: "Wrapped the way the Lost Ones wrap their dead, so the dead can't find the way back." },
     spentFletching: { name: "Spent Fletching", tier: 6, classes: ["ranger"], slot: "belt", type: "Belt", baseName: "Leather Belt", base: { life: 10 }, pool: "accessory",
         effect: { spentFletching: .4 }, text: ["When Hit for more than 20% of maximum Life, lose a Frenzy Charge to take 40% less Damage from that Hit, at most once every 2 seconds", "No Frenzy Charges for 2 seconds after one is spent"], flavor: "Laak tied his broken arrows to his belt. He said they had one more use." },
-    laaksGhoststeps: { name: "Laak's Ghoststeps", tier: 3, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Sharkskin Boots", base: { evasion: 15 }, pool: "evasion",
+    laaksGhoststeps: { name: "Laak's Ghoststeps", prized: true, tier: 3, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Sharkskin Boots", base: { evasion: 15 }, pool: "evasion",
         effect: { ghostSteps: 1 }, text: ["Your Evasion is Lucky against Physical and Chaos Hits", "Elemental Hits can't be Grazed"], flavor: "Monsters that tracked Laak by his footprints found only their own." },
     poachersHide: { name: "Poacher's Hide", tier: 8, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Leather Jerkin", base: { evasion: 14, dex: [15, 25] }, pool: "evasion",
         effect: { chaosResFlat: -10 }, text: ["-10% to Chaos Resistance"], flavor: "Taken from a beast that took it from someone else." },
     fenHuntersCowl: { name: "Fen-Hunter's Cowl", tier: 8, classes: ["ranger"], slot: "helmet", type: "Helmet", baseName: "Leather Cap", base: { evasion: 9 }, pool: "evasion",
         effect: { chargeDuration: [.15, .25], lifeFlat: [20, 35], evasionIncreased: -.1 }, text: ["+{chargeDuration%}% increased Charge Duration", "+{lifeFlat} to maximum Life", "10% reduced Evasion Rating"], flavor: "Smells of the fen. So does everything else out there." },
     // Marauder
-    unbentOath: { name: "The Unbent Oath", tier: 2, classes: ["marauder"], slot: "weapon", type: "Sword", baseName: "Reaver Greatsword", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
+    unbentOath: { name: "The Unbent Oath", prized: true, tier: 2, classes: ["marauder"], slot: "weapon", type: "Sword", baseName: "Reaver Greatsword", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
         effect: { localPhysIncreased: [.6, .8], critToMore: 2, noCrit: 1 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Each 1% Critical Strike Chance grants 2% more Damage, up to 75%", "Your Hits can't Critically Strike", "Mainhand only"], flavor: "General Tare swore never to strike a lucky blow. Every blow would be earned." },
-    tidewallOfTare: { name: "Tidewall of Tare", tier: 3, classes: ["marauder"], slot: "offhand", type: "Shield", baseName: "Girded Tower Shield", base: { block: 12, armour: 20 }, pool: "shield",
+    tidewallOfTare: { name: "Tidewall of Tare", prized: true, tier: 3, classes: ["marauder"], slot: "offhand", type: "Shield", baseName: "Girded Tower Shield", base: { block: 12, armour: 20 }, pool: "shield",
         effect: { shieldSkillBlockMore: .5, noFortify: 1 }, text: ["Skills that require a Shield deal 1% more Damage per 2% Chance to Block", "You cannot Fortify"], flavor: "The first wall of Tarefall was a line of shields. This one never moved." },
-    headsmansReckoning: { name: "Headsman's Reckoning", tier: 3, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Ancient Gauntlets", base: { armour: 18 }, pool: "armour",
+    headsmansReckoning: { name: "Headsman's Reckoning", prized: true, tier: 3, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Ancient Gauntlets", base: { armour: 18 }, pool: "armour",
         effect: { armourAttackMore: 400, armourReductionCap: .5 }, text: ["1% more Attack Damage per 400 Armour, up to 40%", "Armour reduces at most 50% of a Hit's Damage"], flavor: "Fort Janna's headsman wore iron to the elbow. It was never his blood on it." },
-    longSwing: { name: "The Long Swing", tier: 2, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Coronal Maul", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
+    longSwing: { name: "The Long Swing", prized: true, tier: 2, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Coronal Maul", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
         effect: { localPhysIncreased: [.6, .8], longSwing: 1.25, staggerChance: 1 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Increased Attack Speed has no effect on your speed: each 1% grants 1.25% more Attack Damage instead, up to 200%", "Hits Stagger", "Mainhand only"], flavor: "Makoan warriors judge a swing by what is left standing. Usually nothing." },
     khauliaWarSash: { name: "Khaulia War-Sash", tier: 5, classes: ["marauder"], slot: "belt", type: "Belt", baseName: "Heavy Belt", base: { str: [10, 15] }, pool: "accessory",
         effect: { killSpeedStacks: .03, maxEndurance: -1 }, text: ["Kills grant 3% increased Attack Speed for 6 seconds, up to 5 times", "-1 to Maximum Endurance Charges"], flavor: "The High Council ties one on every warrior sent to Gravewake. Few bring it home." },
@@ -1379,12 +1426,12 @@ const uniqueDefs = {
         effect: { localDefenceIncreased: [.3, .5], lifeFlat: [30, 50], blockFlat: [4, 6], attackSpeedIncreased: -.04 }, text: ["{localDefenceIncreased%}% increased Armour", "+{lifeFlat} to maximum Life", "+{blockFlat}% Chance to Block", "-4% Attack Speed"], flavor: "Heavy enough to stop a bolt, a boar or a bad idea." },
     bilgePlateHauberk: { name: "Bilge-Plate Hauberk", tier: 8, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Chain Vest", base: { armour: 20 }, pool: "armour",
         effect: { rareKillEndurance: 1, attackSpeedIncreased: -.05 }, text: ["Gain an Endurance Charge when you kill a Rare monster", "-5% Attack Speed"], flavor: "Riveted from the hull of a prison ship. It still smells of the hold." },
-    tarefallBastionGirdle: { name: "Tarefall Bastion Girdle", tier: 3, classes: ["marauder"], slot: "belt", type: "Belt", baseName: "Plated Belt", base: { life: 15 }, pool: "accessory",
+    tarefallBastionGirdle: { name: "Tarefall Bastion Girdle", prized: true, tier: 3, classes: ["marauder"], slot: "belt", type: "Belt", baseName: "Plated Belt", base: { life: 15 }, pool: "accessory",
         effect: { chaosArmour: .5, physDrFlat: [.05, .08], maxResAll: -5 }, text: ["Armour also applies to Chaos Damage from Hits at half value", "{physDrFlat%}% additional Physical Damage Reduction", "-5% to all maximum Elemental Resistances"], flavor: "Forged when the marsh rot first came over the walls. Nothing has come over since." },
     // Every class
-    choirBoundPendant: { name: "Choir-Bound Pendant", tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
+    choirBoundPendant: { name: "Choir-Bound Pendant", prized: true, tier: 1, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Prismatic Amulet", base: { allAttributes: [5, 10] }, pool: "accessory",
         effect: { secondAura: 1 }, text: ["You can hold a second Aura", "Your Auras have 20% less effect"], flavor: "Two voices, one throat. The choir of Port Lyrel never stopped singing." },
-    abyssalEye: { name: "Abyssal Eye", tier: 1, level: 40, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
+    abyssalEye: { name: "Abyssal Eye", prized: true, tier: 1, level: 40, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
         effect: {}, auraLines: ABYSSAL_EYE_LINES, text: [], flavor: "It watches the Labyrinth's light, and drinks whatever you hold up to it." },
     runewrightsCord: { name: "Runewright's Cord", tier: 4, classes: ["marauder", "witch", "ranger"], slot: "belt", type: "Belt", baseName: "Cloth Sash", base: { mana: 8 }, pool: "accessory",
         effect: { coreRuneMore: .5, secondaryRuneLess: .15 }, text: ["Your Core Rune is 50% stronger", "Your Secondary Runes are 15% weaker"], flavor: "Knotted with every rune its maker ever carved. Only the first knot was tied tight." },

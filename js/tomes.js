@@ -43,7 +43,7 @@ const tomeCategories = {
         { text: "Legendary Echo: after the last pack, an Echo of a Legendary Figure appears and drops one of their Uniques", effect: { figureEcho: true } }] },
     warden: { short: "Warden", name: "Warden's Tome", tiers: [
         { text: "Completing the map gives 3x Labyrinth Depths Charge", effect: { depthsCharge: 3 } },
-        { text: "Packs slain in Infinite maps count double toward your Infinite Tier rank", effect: { infiniteDouble: true } },
+        { text: "Packs slain in Ruin maps count double toward your Ruin rank", effect: { infiniteDouble: true } },
         { text: "After the last pack, an Echo of this tier's Labyrinth boss appears and drops a Boss Key of its tier", effect: { bossEcho: true } }] }
 };
 // Every Tome by key ("scryer2" = Exquisite Scryer's Tome).
@@ -173,6 +173,7 @@ function renderTomeRefillWindow() {
     if (!hasRealPage()) return;
     const sorted = [...tomeRefillMissing].sort((a, b) => TOME_DEFS[b].tier - TOME_DEFS[a].tier || a.localeCompare(b));
     setHtml("tomeRefillList", sorted.map(key => `<li class="tier-${TOME_DEFS[key].tier}">${escapeHtml(TOME_DEFS[key].name)}</li>`).join(""));
+    if (sorted.length && el("tomeRefillModal").hidden && handsBusy()) return whenHandsFree(renderTomeRefillWindow);
     el("tomeRefillModal").hidden = !sorted.length
 }
 
@@ -236,7 +237,7 @@ function dropRunMote(type) {
         run.distil = (run.distil || 0) + 1;
         if (run.distil < every) return;
         run.distil = 0;
-        type = pickWeighted(HIGH_MOTES, key => currencyDropRates[key].wastes)
+        type = pickWeighted(HIGH_MOTES, key => currencyDropRates[key].maps)
     }
     const rank = MOTE_LADDER.indexOf(type);
     if (rank >= 0 && rank < MOTE_LADDER.length - 1 && Math.random() < (tomeEffect("moteUpgrade") || 0)) type = MOTE_LADDER[rank + 1];

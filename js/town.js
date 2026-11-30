@@ -738,11 +738,21 @@ function vendorItemLevel() {
     return player.level >= MAX_LEVEL && cleared ? mapItemLevel(cleared) : player.level
 }
 
-// One of your class's newest bases for this slot at this item level (null if your class has none).
+// Slots whose bases are side-by-side stat families (a Ruby Ring is not an older Opal Ring) rather than one ladder.
+const VENDOR_FAMILY_SLOTS = ["ring"];
+
+// A family base is current until a newer base of its type carries every one of its base stats at least as high
+// (Opal Ring retires Iron Ring; a Ruby-Sapphire Ring's smaller Fire Resistance does not retire the Ruby Ring).
+const baseStatTop = value => Array.isArray(value) ? value[1] : value;
+const vendorBaseCurrent = (def, bases) => !bases.some(other => other.type === def.type && (other.level ?? 1) > (def.level ?? 1)
+    && baseStatKeys(def).every(key => key in other && baseStatTop(other[key]) >= baseStatTop(def[key])));
+
+// One of your class's newest bases for this slot at this item level (null if your class has none);
+// in a family slot, any of its current bases.
 function vendorBase(slot, itemLevel) {
     const bases = (equipmentBases[slot] || []).filter(def => (def.level ?? 1) <= itemLevel && def.classes.includes(player.classKey)),
         newest = Math.max(...bases.map(def => def.level ?? 1)),
-        best = bases.filter(def => (def.level ?? 1) === newest);
+        best = VENDOR_FAMILY_SLOTS.includes(slot) ? bases.filter(def => vendorBaseCurrent(def, bases)) : bases.filter(def => (def.level ?? 1) === newest);
     return best.length ? best[roll(0, best.length - 1)].name : null
 }
 
@@ -1156,6 +1166,26 @@ function buyOrb(type, times = 1) {
         bought++
     }
     if (!bought) notice(`You need ${(orbPrice(type) - player.gold).toLocaleString()} more gold for ${withArticle(orbShop[type].name)}.`);
+    renderAll()
+}
+
+// Under the Table (CHERO_OFFERS): Chero's three Treasures, from Ruin 1. Purchase takes two clicks.
+const cheroOpen = () => getInfiniteRank() >= 1;
+function cheroPrice(key) {
+    const offer = CHERO_OFFERS[key],
+        scale = offer.scales ? (1 + INFINITE_RANK_YIELD * getInfiniteRank() / 100) / (1 + INFINITE_RANK_YIELD * CHERO_PRICE_RANK / 100) : 1;
+    return Object.fromEntries(Object.entries(offer.cost).map(([type, n]) => [type, type === "gold" ? Math.round(n * scale / 1e5) * 1e5 : Math.max(1, Math.round(n * scale))]))
+}
+const cheroHeld = type => type === "gold" ? player.gold : player.currencies[type] || 0;
+const cheroAffordable = key => Object.entries(cheroPrice(key)).every(([type, n]) => cheroHeld(type) >= n);
+function buyChero(key) {
+    if (!cheroOpen() || !CHERO_OFFERS[key]) return;
+    const price = cheroPrice(key), name = treasureDefs[key].name;
+    if (!cheroAffordable(key)) return notice(`Not enough for ${name}.`);
+    if (!confirmTwice(`chero:${key}`)) return;
+    Object.entries(price).forEach(([type, n]) => type === "gold" ? spendGold(n) : spendCurrency(type, n));
+    player.treasures[key] = (player.treasures[key] || 0) + 1;
+    notice(`Bought ${name}.`);
     renderAll()
 }
 

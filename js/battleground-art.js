@@ -1209,7 +1209,7 @@ const bgArt = (() => {
     // A pillar of light from the top of the stage down onto a grand drop, with a pool of light at its foot.
     function grandPillar(ctx, d, pos, age) {
         const c = grandRgb(d), rgba = a => `rgba(${c},${a})`,
-            bright = (age < GRAND_BRIGHT_MS ? 1 : Math.max(.35, 1 - (age - GRAND_BRIGHT_MS) / 2000)) * (bg.prefs.motion ? 1 : .85 + .15 * Math.sin(age / 260)),
+            bright = (age < GRAND_BRIGHT_MS ? 1 : Math.max(.35, 1 - (age - GRAND_BRIGHT_MS) / 2000)) * (setting("reduceMotion") ? 1 : .85 + .15 * Math.sin(age / 260)),
             g = ctx.createLinearGradient(0, 0, 0, pos.y);
         g.addColorStop(0, rgba(0)); g.addColorStop(.6, rgba(.16 * bright)); g.addColorStop(1, rgba(.5 * bright));
         ctx.fillStyle = g; ctx.fillRect(pos.x - 11, 0, 22, pos.y);

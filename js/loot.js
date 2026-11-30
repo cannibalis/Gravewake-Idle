@@ -282,7 +282,10 @@ function upgradeMapRare(item, run, rarity) {
 // What every kill does for you, rewards aside (also used by the Training Grounds): spread ailments, Dran's Heartstone,
 // Life, Mana and Energy Shield on kill, runic explosions, charges and buffs on kill, Laak's Logic.
 function applyKillEffects(defeated) {
-    if (uniqueStat("ailmentSpread") || brillianceRank("brl_ancestralRites")) queueAilments(defeated);
+    queueAftershocks(defeated);
+    // Taerkan's Undying Ember passes every debuff and resets it every time; Ancestral Rites only ailments, once (queueAilments).
+    if (uniqueStat("ailmentSpread")) queueAilments(defeated, null, true, { once: false, every: true });
+    else if (brillianceRank("brl_ancestralRites")) queueAilments(defeated);
     else if (Math.random() < (getSkillStats(player.skill).effects?.drain?.spread || 0)) queueAilments(defeated, ["drain"]);
     // Dran's Heartstone: a kill removes part of the damage still to be taken.
     if (player.heartstone?.length && uniqueStat("heartstone")) player.heartstone.forEach(part => part.perSecond *= 1 - uniqueStat("heartstone"));
@@ -381,15 +384,20 @@ function defeatEnemy() {
     // Increased chance to find Currency adds to the Items bonus. Item Rarity makes the rarer orbs likelier:
     // Inside maps the low Motes drop at MAP_LOW_MOTE_SHARE (Labyrinth Tomes take the rest of their share).
     // all of its value for Exalted, Twisting and Annulment Orbs, half of it for Divine, Sacred and Dominance Orbs and Reflected Motes.
-    const currencyQuantity = depthsLootScale(run) * currencyScale * (1 + findBonus + gear.currencyFind) * (uniqueMapEffect("currencyFind") || 1) * tormentScale(TORMENT_DROPS) * (ZONE_MOTE_MORE[player.zone] || 1);
+    const currencyQuantity = depthsLootScale(run) * currencyScale * (1 + findBonus + gear.currencyFind) * (uniqueMapEffect("currencyFind") || 1) * tormentScale(TORMENT_DROPS) * (ZONE_MOTE_MORE[player.zone] || 1),
         lowCurrency = currencyQuantity * (1 + uniqueStat("lowCurrencyFind")) * (run && !run.depths ? MAP_LOW_MOTE_SHARE : 1),
         highMotes = 1 + (tomeEffect("highMotes") || 0),
         // Augmentation, Twisted and Void Motes drop at MAP_HIGH_MOTE_SCALE inside maps (not the Depths).
         mapHighMote = type => run && !run.depths && ["exalted", "twisting", "annulment"].includes(type) ? MAP_HIGH_MOTE_SCALE : 1,
-        orbRarity ={ exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: 1 + rarity / 2 };
+        // Maps use the maps column of currencyDropRates; zones use their own campaign column.
+        rates = run ? "maps" : player.zone,
+        // Atan's Motes ignore Ruin's Quantity and Rarity, so pushing deeper ranks doesn't outrun their rarity.
+        ruin = run?.infinite ? INFINITE_RANK_YIELD * infiniteRunRank() / 100 : 0,
+        atanQuantity = ruin ? 1 - ruin / (1 + runQuantity(run) / 100) : 1,
+        orbRarity = { exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: (1 + (rarity - ruin) / 2) * atanQuantity };
     const dropOrbs = (type, chance) => { for (let i = rollDropCount(chance) * (type === "chaos" && uniqueMapEffect("doubleChaos") ? 2 : 1); i > 0; i--) dropRunMote(type) };
-    ["transmute", "alteration", "binding", "chaos", "scouring"].forEach(type => dropOrbs(type, currencyDropRates[type][player.zone] * lowCurrency));
-    ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"].forEach(type => dropOrbs(type, currencyDropRates[type][player.zone] * currencyQuantity * orbRarity[type] * (type === "mirror" ? 1 : highMotes) * (type === "exalted" && run && !run.depths ? MAP_AUG_SHARE : 1) * mapHighMote(type)));
+    ["transmute", "alteration", "binding", "chaos", "scouring"].forEach(type => dropOrbs(type, currencyDropRates[type][rates] * lowCurrency));
+    ["exalted", "twisting", "annulment", "divine", "sacred", "dominance", "mirror"].forEach(type => dropOrbs(type, currencyDropRates[type][rates] * currencyQuantity * orbRarity[type] * (type === "mirror" ? 1 : highMotes) * (type === "exalted" && run && !run.depths ? MAP_AUG_SHARE : 1) * mapHighMote(type)));
     // Treasures use the item drop rules: Item Quantity and find bonuses, plus Item Rarity (half of it for the rarest).
     const treasureQuantity = (run?.depths ? 0 : 1) * currencyScale * (1 + findBonus) * tormentScale(TORMENT_DROPS) * TREASURE_ZONE_SCALE[player.zone] * (1 + (tomeEffect("treasureFind") || 0));
     Object.entries(treasureDefs).forEach(([key, def]) => { if (def.zones && !def.zones.includes(player.zone) || def.maps && !run) return; for (let i = rollDropCount(def.rate * treasureQuantity * (1 + rarity * (def.rarity ?? 1))); i > 0; i--) dropTreasure(key) });
@@ -423,6 +431,9 @@ function openTreasure(key, quiet = false) {
         const [count, exquisite, prime] = def.tomes, categories = Object.keys(tomeCategories);
         if (!quiet) notice(`You open the ${def.name}.`);
         for (let i = 0; i < count; i++) gainTome(categories[roll(0, categories.length - 1)] + (Math.random() < exquisite ? 2 : Math.random() < prime ? 1 : 0))
+    } else if (def.chero) {
+        if (!quiet) notice(`You open the ${def.name}.`);
+        receiveItem(cheroUnique(def), true)
     } else {
         const [minTier, maxTier] = def.uniqueTiers,
             item = makeUnique(player.level, Boolean(def.tierWeights), { legendary: def.legendaryChance || false, minTier, maxTier, weight: def.tierWeights ? tier => def.tierWeights[tier] || 0 : undefined,
@@ -432,6 +443,23 @@ function openTreasure(key, quiet = false) {
     }
     if (!player.treasures[key]) delete player.treasures[key];
     if (!quiet) renderAll()
+}
+
+// A Chero Treasure's Unique (see CHERO_OFFERS): Legendary by legendaryChance, else a tier by tierOdds, then a Unique of
+// your class or all classes in that tier, prized and unfound ones likelier. A tier with nothing you can roll falls to the box's others.
+function cheroUnique(def) {
+    const seen = getUniquesSeen(),
+        // Legendaries: only ones your class can wear until you have found all of those, then any.
+        wearable = key => uniqueDefs[key].classes.includes(player.classKey),
+        allWearableFound = Object.keys(uniqueDefs).every(key => !uniqueDefs[key].legendary || !wearable(key) || seen.has(key)),
+        keyWeight = key => (wearable(key) || allWearableFound ? 1 : 0) * (def.prized && uniqueDefs[key].prized ? CHERO_PRIZED_WEIGHT : 1) * (def.unfound && !seen.has(key) ? CHERO_UNFOUND_WEIGHT : 1),
+        rollable = tier => Object.values(uniqueDefs).some(u => u.tier === tier && !u.depths && !u.legendary && u.classes.includes(player.classKey) && (u.level ?? 1) <= player.level);
+    if (def.legendaryChance && Math.random() < def.legendaryChance) return makeUnique(player.level, false, { legendary: 1, keyWeight });
+    const tiers = Object.keys(def.tierOdds).map(Number).filter(rollable);
+    if (!tiers.length) tiers.push(def.uniqueTiers[1]);
+    let pick = Math.random() * tiers.reduce((sum, t) => sum + (def.tierOdds[t] || 1), 0);
+    const tier = tiers[Math.max(0, tiers.findIndex(t => (pick -= def.tierOdds[t] || 1) < 0))];
+    return makeUnique(player.level, false, { minTier: tier, maxTier: tier, weight: () => 1, legendary: false, keyWeight })
 }
 
 // Shift-right-click opens every Treasure of a kind, stopping when a Unique needs a free slot, with one summary.
@@ -481,7 +509,9 @@ function toggleSpeed() {
     gameSpeed = gameSpeed === 1 ? 2 : 1;
     const button = el("speedButton");
     button.setAttribute("aria-pressed", gameSpeed === 2);
-    button.textContent = `${gameSpeed}X Speed`
+    button.textContent = `${gameSpeed}X Speed`;
+    settingsStore.speed = gameSpeed; // started at again next session while Settings > Remember game speed is on
+    saveSettings()
 }
 
 // Frenzied Hunt, Immovable and Archmage: you always have maximum charges (kept topped up so the Buffs pane shows them).
@@ -513,7 +543,8 @@ function gameTick() {
     tickLeech();
     player.mana = Math.min(getMaxMana(), player.mana + getManaRegen());
     const maxEs = getMaxEs();
-    if (maxEs > 0) player.es = Math.min(maxEs, player.es + maxEs * esRecoveryRate(player.esHit) + getOathEsRegen());
+    if (maxEs > 0) player.es = Math.min(maxEs, player.es + maxEs * esRecoveryRate(player.esHit, player.esShatter > 0) + getOathEsRegen());
+    if (player.esShatter > 0) player.esShatter--;
     // Wellspring Ward: Mana Regeneration also regenerates Energy Shield.
     if (maxEs > 0 && brillianceRank("brl_wellspringWard")) player.es = Math.min(maxEs, player.es + getManaRegen());
     // Raise Army: this second's upkeep decides how many minions strike.
@@ -533,6 +564,7 @@ function gameTick() {
             return
         }
     }
+    const engaged = enemy; // the monster you faced as this second began
     tickEnemyEffects();
     const skill = getSkillStats(player.skill),
         actionPoints = getActionPointsPerTick(skill),
@@ -556,8 +588,9 @@ function gameTick() {
     }
     // Don't bank unlimited attacks when the per-tick cap is hit.
     player.attackMeter = Math.min(player.attackMeter, nextCost());
-    // You strike first: a monster still standing answers once at the end of the second.
-    if (player?.combatActive && enemy === current && enemy && enemy.hp > 0) performEnemyAttack();
+    // You strike first: only a monster you faced all second, still standing, answers once at its end. One that
+    // arrived this second (after a damage-over-time kill or a carried-over swing) waits for the next.
+    if (player?.combatActive && enemy && enemy === engaged && enemy === current && enemy.hp > 0) performEnemyAttack();
     renderAll()
 }
 
@@ -587,6 +620,7 @@ function selectZone(key) {
     }
     player.zone = key;
     dropStolenMods();
+    player.pendingAilments = null; // carried ailments never follow you out
     enemy = null;
     renderAll()
 }

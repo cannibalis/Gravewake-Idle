@@ -34,6 +34,7 @@ function recapMitigation(type, pre, mult, ignoreArmour = false, unevadable = fal
         if (type === "chaos" && uniqueStat("chaosTaken")) take("Increased Chaos Damage taken", 1 + uniqueStat("chaosTaken"))
     }
     if (!unevadable) take("Graze", 1 - grazeLess());
+    take("Absorb", 1 - absorbLess());
     if (usingArmy() && (1 - getDamageReduction()) * brillianceHitTaken() * fortifyTaken() * armyGuardTaken() > HIT_TAKEN_FLOOR) take("Army Guard", armyGuardTaken());
     const rest = left - pre * mult;
     if (Math.abs(rest) >= .5) out["Less Damage taken"] = (out["Less Damage taken"] || 0) + rest;
@@ -122,7 +123,7 @@ const RECAP_MOD_LOOK = { hulking: ["life", ""], brutal: ["damage", ""], hasty: [
 
 function recapAttackerSnapshot(foe) {
     const run = foe.mapEnemy ? player.mapRun : null, buffs = [], debuffs = [];
-    if (run) buffs.push({ g: "power", name: "Monster Power", text: `+${mapRunPowerPercent(run).toLocaleString()}% Life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% Damage, from the map's tier, modifiers, Infinite rank and Tomes.` });
+    if (run) buffs.push({ g: "power", name: "Monster Power", text: `+${mapRunPowerPercent(run).toLocaleString()}% Life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% Damage, from the map's tier, modifiers, Ruin and Tomes.` });
     else {
         const zone = zones[foe.zoneKey] || {}, torment = tormentMonsterPower(foe.level),
             life = Math.round(((zone.packLife || 1) * torment - 1) * 100), damage = Math.round(((zone.packDamage || 1) * torment - 1) * 100);
@@ -147,10 +148,11 @@ function recapAttackerSnapshot(foe) {
     if (stacks("rend")) add("rend", "wound", "", `Rend ×${stacks("rend")}`);
     if (stacks("wither")) add("wither", "chaos", "chaos", `Wither ×${stacks("wither")}`);
     [["ignite", "fire", "Burning"], ["poison", "chaos", "Poison"], ["drain", "chaos", "Drained"], ["bleed", "wound", "Bleeding"]].forEach(([kind, g, name]) => {
-        const list = dots(kind);
-        if (list.length) add(kind, g, g === "wound" ? "physical" : g, `${name}${list.length > 1 ? ` ×${list.length}` : ""}`)
+        const count = dots(kind).reduce((sum, dot) => sum + dotStacks(dot), 0);
+        if (count) add(kind, g, g === "wound" ? "physical" : g, `${name}${count > 1 ? ` ×${count}` : ""}`)
     });
-    if (foe.aftershock) add("aftershock", "lightning", "lightning", "Aftershock");
+    const shockKw = aftershockKw(foe);
+    if (foe.aftershocks?.length) add("aftershock", shockKw === "physical" ? "wound" : shockKw, shockKw === "physical" ? "" : shockKw, `Aftershock${foe.aftershocks.length > 1 ? ` ×${foe.aftershocks.length}` : ""}`);
     return { name: foe.name, base: foe.rarity === "Rare" ? foe.baseName || "" : "", rarity: (foe.rarity || "Normal").toLowerCase(), level: foe.level, buffs, debuffs }
 }
 

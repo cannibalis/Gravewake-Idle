@@ -695,12 +695,16 @@ function rollBaseStat(key, value, level, hands, unique = false, defenceRoll = Ma
     return mod
 }
 
+// Base definition keys that describe the base rather than roll as a base stat.
+const BASE_META_KEYS = ["name", "type", "classes", "hands", "dropWeight", "level", "favours", "casterMods", "requires"];
+const baseStatKeys = def => Object.keys(def).filter(key => !BASE_META_KEYS.includes(key));
+
 function makeItem(slot, rarity = "Normal", zoneLevel = 1, forcedBaseName = null, chaseWeight = 1, tierFor = tierForLevel) {
     const definition = (forcedBaseName && equipmentBases[slot].find(def => def.name === forcedBaseName)) || pickBase(slot, zoneLevel);
     
     const base = [], defenceRoll = Math.random();
     for (let key in definition) {
-        if (definition.hasOwnProperty(key) && !["name", "type", "classes", "hands", "dropWeight", "level", "favours", "casterMods", "requires"].includes(key)) {
+        if (definition.hasOwnProperty(key) && !BASE_META_KEYS.includes(key)) {
             const mod = rollBaseStat(key, definition[key], zoneLevel, definition.hands, false, defenceRoll);
 
             if (mod.value !== undefined) {
@@ -765,15 +769,18 @@ function scaleBaseStat(key, value, zoneLevel, hands = 1, unique = false) {
 // among those whose level the item level reaches. minTier / maxTier limit its tier; slots limits it to those item slots;
 // weight(tier) overrides the tier odds; slotWeight(slot) multiplies a slot's odds. Unique jewels are HEIRLOOM_UNIQUE_WEIGHT as likely as other uniques, chase Heirlooms CHASE_HEIRLOOM_WEIGHT.
 // Map uniques (legendary: inMap) can instead be a Legendary Unique, LEGENDARY_UNIQUE_CHANCE each; a number for legendary is
-// the chance of any Legendary instead (a Treasure's legendaryChance).
-function makeUnique(itemLevel = player.level, inMap = Boolean(player?.mapRun), { minTier = 0, maxTier = 9, slots = null, tierFor = tierForLevel, weight = tier => uniqueTierWeight(tier, inMap), anyClass = false, slotWeight = () => 1, legendary = inMap } = {}) {
+// the chance of any Legendary instead (a Treasure's legendaryChance). keyWeight(key) multiplies one Unique's odds within its tier, Legendaries too (Chero's Treasures).
+function makeUnique(itemLevel = player.level, inMap = Boolean(player?.mapRun), { minTier = 0, maxTier = 9, slots = null, tierFor = tierForLevel, weight = tier => uniqueTierWeight(tier, inMap), anyClass = false, slotWeight = () => 1, legendary = inMap, keyWeight = () => 1 } = {}) {
     const legendaries = legendary ? Object.keys(uniqueDefs).filter(key => uniqueDefs[key].legendary && (!slots || slots.includes(uniqueDefs[key].slot))) : [];
-    if (legendaries.length && Math.random() < (typeof legendary === "number" ? legendary : LEGENDARY_UNIQUE_CHANCE * legendaries.length)) return buildUnique(legendaries[roll(0, legendaries.length - 1)], itemLevel, tierFor);
+    if (legendaries.length && Math.random() < (typeof legendary === "number" ? legendary : LEGENDARY_UNIQUE_CHANCE * legendaries.length)) {
+        let pick = Math.random() * legendaries.reduce((sum, key) => sum + keyWeight(key), 0);
+        return buildUnique(legendaries.find(key => (pick -= keyWeight(key)) < 0) || legendaries[legendaries.length - 1], itemLevel, tierFor)
+    }
     const choices = Object.entries(uniqueDefs).filter(([, def]) => !def.depths && !def.legendary && (anyClass || def.classes.includes(player.classKey)) && def.tier >= minTier && def.tier <= maxTier && (def.level ?? 1) <= itemLevel && (!slots || slots.includes(def.slot))),
-        uniqueWeight = def => weight(def.tier) * slotWeight(def.slot) * (def.chase ? CHASE_HEIRLOOM_WEIGHT : def.slot === "heirloom" ? HEIRLOOM_UNIQUE_WEIGHT : 1),
-        total = choices.reduce((sum, [, def]) => sum + uniqueWeight(def), 0);
+        uniqueWeight = (key, def) => weight(def.tier) * slotWeight(def.slot) * keyWeight(key) * (def.chase ? CHASE_HEIRLOOM_WEIGHT : def.slot === "heirloom" ? HEIRLOOM_UNIQUE_WEIGHT : 1),
+        total = choices.reduce((sum, [key, def]) => sum + uniqueWeight(key, def), 0);
     let pick = Math.random() * total;
-    const [key] = choices.find(([, entry]) => (pick -= uniqueWeight(entry)) < 0) || choices[choices.length - 1];
+    const [key] = choices.find(([key, entry]) => (pick -= uniqueWeight(key, entry)) < 0) || choices[choices.length - 1];
     return buildUnique(key, itemLevel, tierFor)
 }
 
@@ -879,7 +886,7 @@ function uniqueEffectLines(item) {
     if (!def) return [];
     const show = (value, mode) => {
         const shown = mode === "%" ? value * 100 : mode === "%more" ? (value - 1) * 100 : mode === "%less" ? (1 - value) * 100 : value;
-        return String(Number(shown.toFixed(1)))
+        return String(Number(shown.toFixed(Math.abs(shown) < 1 && shown ? 2 : 1))) // two decimals for tiny shares (0.03%)
     };
     // Abyssal Eye: its rolled lines, each named by the Aura it needs.
     const auraLines = def.auraLines ? (item.auraLines || []).map(line => {
@@ -984,12 +991,13 @@ function esRechargeFaster() { return (treeLifeToEs() ? getPassiveStats().lifePct
 
 // Share of maximum Energy Shield recovered per second (gameTick): recharge plus the Cult's
 // regeneration. Drowned Warden's Shield reads it unhit and adds esRegenIncreased (with another Depths Unique).
-function esRecoveryRate(hit = false) {
+function esRecoveryRate(hit = false, shattered = false) {
     // Void Shell: no recharge (the Cult's regeneration still works).
     // Raise Army reserving from Energy Shield (Eldritch Battery) makes it recharge half as fast.
     const recharge = getReservation().es > 0 ? MINION_ES_RESERVED_RECHARGE : 1;
     // Item slow-downs multiply as "less", so recharge never goes below zero (Bone-Lattice Wraps: less while being Hit).
-    return ((hit ? esRechargeWhileHit() * uniqueStat("esRechargeHitLess") : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster() + uniqueStat("esRechargeFaster")) * uniqueStat("esRechargeLess") * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.cult * townUpgrades.cult.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
+    // A shattering Depths slam stops the recharge part for a few seconds.
+    return ((shattered ? 0 : 1) * (hit ? esRechargeWhileHit() * uniqueStat("esRechargeHitLess") : ENERGY_SHIELD_FAST_RECHARGE) * recharge * (brillianceRank("brl_eldritchBattery") ? 1.2 : 1) * (1 + esRechargeFaster() + uniqueStat("esRechargeFaster")) * uniqueStat("esRechargeLess") * (1 - mapModTotal("playerEsRecharge") / 100) + player.town.cult * townUpgrades.cult.esRegenPct) * (1 + uniqueStat("esRegenIncreased"))
 }
 
 // Energy Shield: gear + passives, increased by 1% for every INT_PER_ES_PERCENT Intelligence.
@@ -1190,7 +1198,7 @@ function ailmentTooltip(key) {
         drain: "Drained: takes Chaos damage over time.",
         wither: "Withered: takes 5% more damage per stack.",
         rend: "Rended: takes 6% more Physical damage per stack.",
-        aftershock: "Aftershock: part of the hit erupts again as Physical damage a few seconds later."
+        aftershock: "Aftershock: part of the hit erupts again a few seconds later, as the same damage."
     }[key] || ""
 }
 
@@ -1304,10 +1312,10 @@ function mapModTier(mapTier, mindscape = false) {
 function mapModValue(key, tier, rollFraction) {
     const def = mapModDefs[key],
         [min, max] = def.tiers[clamp(tierOrder.indexOf(tier), 0, def.tiers.length - 1)],
-        value = (min + rollFraction * (max - min)) * (def.mindscape ? 1 + MINDSCAPE_MOD_GROWTH * getInfiniteRank() : 1);
+        value = (min + rollFraction * (max - min)) * (def.mindscape ? 1 + MINDSCAPE_MOD_GROWTH * infiniteRunRank() : 1);
     return Math.round(Math.min(value, def.ceiling ?? Infinity))
 }
-// A Mindscape's mods at your Infinite rank now.
+// A Mindscape's mods at the Infinite rank you run at now.
 function refreshMindscapeMods(item) {
     if (item?.mindscape) item.mods.forEach(mod => { if (mapModDefs[mod.key] && Number.isFinite(mod.roll)) mod.value = mapModValue(mod.key, mod.tier, mod.roll) })
 }

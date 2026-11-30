@@ -57,6 +57,7 @@ const pickLine = lines => lines[Math.floor(Math.random() * lines.length)];
 const monsterBarkLines = foe => foe && monsterBarks[monsterBarkKinds[foe.baseName || foe.name.replace(/ Pack$/, "")]];
 
 function showBark(id, lines) {
+    if (!setting("barks")) return;
     if (bgBark(id, lines)) return;
     const bubble = el(id);
     bubble.textContent = pickLine(lines);

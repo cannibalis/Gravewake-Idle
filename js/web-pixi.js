@@ -63,9 +63,9 @@ function pixiMix(a, b, p) {
     return channel(16) | channel(8) | channel(0)
 }
 
-// Motion settings: the Battleground's Reduce Motion / Reduce Effects, or the system's reduced motion.
-const pixiStill = () => Boolean(bg?.prefs?.motion) || matchMedia("(prefers-reduced-motion: reduce)").matches,
-    pixiNoEffects = () => Boolean(bg?.prefs?.effects);
+// Motion settings: Settings > Reduce motion / Reduce effects.
+const pixiStill = () => Boolean(setting("reduceMotion")),
+    pixiNoEffects = () => Boolean(setting("reduceEffects"));
 const easeInOut = p => (1 - Math.cos(Math.PI * p)) / 2;
 
 // The look of every node, edge and label (it was CSS on the SVG). edge = the main screen's gold hairline (--rule) as drawn on the page.

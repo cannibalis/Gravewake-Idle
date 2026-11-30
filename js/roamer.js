@@ -37,6 +37,7 @@ const isReadOnlyItem = item => isCompanyItem(item) || (Boolean(item) && (roamerI
 
 function updateRoamerModal() {
     const offer = player?.roamer?.offer || [];
+    if (offer.length && el("roamerModal").hidden && handsBusy()) return whenHandsFree(updateRoamerModal);
     el("roamerModal").hidden = !offer.length;
     if (!offer.length) return;
     el("roamerGrid").innerHTML = offer.map(item => `<div class="bench-tile roamer-tile" data-roamer-pick="${item.id}">${renderItemTile(item, true)}${upgradeEstimateHtml(item)}</div>`).join("");

@@ -85,41 +85,41 @@ function bgInit() {
     [bg.canvas, bg.topCanvas].forEach(canvas => canvas.addEventListener("contextrestored", bgFreshCanvases));
     el("bgMinButton").addEventListener("click", () => bgSet("min", !bg.prefs.min));
     el("bgMaxButton").addEventListener("click", () => bgSet("max", !bg.prefs.max));
-    el("bgSettingsButton").addEventListener("click", () => el("bgSettings").hidden = !el("bgSettings").hidden);
+    el("bgSettingsButton").addEventListener("click", () => openSettings("Battleground"));
     const setMore = open => { el("bgMore").hidden = !open; el("bgMoreButton").setAttribute("aria-expanded", open) };
     el("bgMoreButton").addEventListener("click", () => setMore(el("bgMore").hidden));
     el("bgMore").addEventListener("click", () => setMore(false));
     document.addEventListener("click", event => { if (!event.target.closest("#bgMore, #bgMoreButton")) setMore(false) });
-    el("bgSettings").addEventListener("change", event => bgSet(event.target.name, event.target.checked));
-    document.addEventListener("click", event => { if (!event.target.closest("#bgSettings, #bgSettingsButton")) el("bgSettings").hidden = true });
+    onSetting(key => { if (["reduceMotion", "reduceEffects", "uncapped", "showFps", "bgOff"].includes(key)) bgApply() });
     document.addEventListener("keydown", event => { if (event.key === "Escape" && bg.prefs.max) bgSet("max", false) });
     bgApply()
 }
 if (hasRealPage()) document.addEventListener("DOMContentLoaded", bgInit);
 
+// bg.prefs holds Minimize / Maximize; the stage's settings (Reduce effects, Screen shake...) are in Settings (js/settings.js).
 function bgSet(key, value) {
     bg.prefs[key] = value;
     try { localStorage.setItem(BG_PREFS, JSON.stringify(bg.prefs)) } catch {}
     bgApply()
 }
 
-const bgOn = () => Boolean(bg.canvas) && !bg.noGL && !bg.prefs.off && !bg.prefs.min;
+const bgOn = () => Boolean(bg.canvas) && !bg.noGL && !setting("bgOff") && !bg.prefs.min;
 const bgDrawing = () => bgOn() && bg.seen && !document.hidden && Boolean(bgGl.renderer);
 
 function bgApply() {
     const on = bgOn();
     el("combatView").classList.toggle("bg-max", on && Boolean(bg.prefs.max));
+    if (typeof syncPageState === "function") syncPageState(); // events.js
     document.querySelector(".battle-column").classList.toggle("bg-live", on);
     el("bgStage").classList.toggle("bg-collapsed", !on);
     el("bgMinButton").textContent = bg.prefs.min ? "Show Battleground" : "Minimize";
-    el("bgMinButton").hidden = Boolean(bg.prefs.off) || bg.noGL;
+    el("bgMinButton").hidden = Boolean(setting("bgOff")) || bg.noGL;
     el("bgMoreButton").hidden = bg.noGL;
     el("bgNoGL").hidden = !bg.noGL;
     el("bgMaxButton").hidden = !on;
     el("bgMaxButton").textContent = bg.prefs.max ? "Restore" : "Maximize";
     // Restore / Show Battleground sit beside Speed Up while they apply, so the way back is never hidden in the menu.
     [["bgMaxButton", bg.prefs.max], ["bgMinButton", bg.prefs.min]].forEach(([id, out]) => (out ? el("bgMoreButton").parentNode : el("bgMore")).insertBefore(el(id), out ? el("bgMoreButton") : null));
-    el("bgSettings").querySelectorAll("input").forEach(box => box.checked = Boolean(bg.prefs[box.name]));
     bg.backdropKey = "";
     bgReset();
     bgWake();
@@ -179,7 +179,7 @@ function bgSchedule(fn) {
 }
 const bgSwingDur = () => clamp(getSkillInterval(getSkillStats(player.skill)) / gameSpeed * .85, 110, 380);
 const bgDeathDur = () => clamp(bg.killGap * .4, 180, 480);
-const bgWalkDur = () => bg.prefs.motion ? 200 : clamp(bg.killGap * .3, 140, 520);
+const bgWalkDur = () => setting("reduceMotion") ? 200 : clamp(bg.killGap * .3, 140, 520);
 
 // ----- Layout -----
 const bgGround = () => bg.h - BG_FLOOR;
@@ -212,7 +212,7 @@ function bgSpot(view, i) {
     const single = view.members.length === 1,
         [dx, dy] = single ? [24, 0] : BG_PACK_SPOTS[i] || [i * 30, 0],
         s = view.art.scale,
-        enter = view.state === "waiting" ? 0 : bg.prefs.motion ? 1 : bgEase(clamp((bg.now - view.enterAt) / bgWalkDur(), 0, 1));
+        enter = view.state === "waiting" ? 0 : setting("reduceMotion") ? 1 : bgEase(clamp((bg.now - view.enterAt) / bgWalkDur(), 0, 1));
     return { x: bgPackX() + dx * Math.min(1.25, s) + (1 - enter) * (bg.w - bgPackX() + 60), y: bgGround() + dy * .65, enter }
 }
 const bgCenter = view => { const spots = view.members.map((m, i) => bgSpot(view, i)); return { x: spots.reduce((s, p) => s + p.x, 0) / spots.length, y: bgGround() } };
@@ -316,7 +316,7 @@ function bgCast(look, view, hit, crit, land, bolt = 0) {
         impact = () => {
             land();
             if (look.hit) bgFx(look.hit, e);
-            if (look.shake && !bg.prefs.motion && !bg.prefs.noShake) bg.shake = { at: bg.now, mag: look.shake * e.s }
+            if (look.shake && !setting("reduceMotion") && setting("screenShake") > 0) bg.shake = { at: bg.now, mag: look.shake * e.s * setting("screenShake") }
         };
     if (look.cast) { bgFx(look.cast, e); return bgLater(look.lead || 0, impact) }
     if (!look.shot) return impact();
@@ -329,7 +329,7 @@ function bgFx(name, e) {
     if (bg.fx.length >= BG_MAX_FX) bg.fx.shift();
     const fx = { ...e, def, start: bg.now, seed: 1 + Math.floor(Math.random() * 1e6) };
     bg.fx.push(fx);
-    if (def.burst && !bg.prefs.effects) def.burst(fx, bgParticle)
+    if (def.burst && !setting("reduceEffects")) def.burst(fx, bgParticle)
 }
 
 function bgPackWords(view, life, struck, text, kind) {
@@ -348,7 +348,7 @@ function bgMonsterStrike(view, land) {
         member.anim = { kind: "cast", start: bg.now, dur };
         return bgLater(dur * .4, () => { const spot = bgSpot(view, i); bgShot({ x: spot.x - 12, y: spot.y - view.art.h * .7 }, bgHeroChest, "orb", view.art.glow, land) })
     }
-    const leap = bgHeroStyle() !== "melee" && !bg.prefs.motion;
+    const leap = bgHeroStyle() !== "melee" && !setting("reduceMotion");
     member.anim = { kind: leap ? "leap" : "lunge", start: bg.now, dur: leap ? dur * 1.25 : dur };
     bgLater(member.anim.dur * .5, land)
 }
@@ -394,7 +394,7 @@ function bgShot(from, to, kind, color, done, look = {}) {
 }
 
 function bgParticle(x, y, color, { vx = 0, vy = -20, life = 600, size = 1.6, gravity = 0, spread = 30 } = {}) {
-    if (bg.prefs.effects || bg.parts.length >= BG_MAX_PARTS) return;
+    if (setting("reduceEffects") || bg.parts.length >= BG_MAX_PARTS) return;
     bg.parts.push({ x, y, vx: vx + (Math.random() - .5) * spread, vy: vy + (Math.random() - .5) * spread, born: bg.now, life, color, size, gravity })
 }
 
@@ -416,6 +416,7 @@ function bgText(x, y, text, kind) {
         hit: ["#ffe14d", 12, 900], crit: ["#ffd000", 16, 1100], dot: ["#ffa24a", 9.5, 800], word: ["#d9d4cc", 9.5, 800],
         taken: ["#ff7262", 12, 1000], takenCrit: ["#ff4a3a", 15, 1100], heal: ["#7be08a", 10.5, 900], es: ["#8fe3e8", 10.5, 900], gold: ["#f2c14e", 11, 1100]
     }[kind];
+    if (!damageNumberShown(kind)) return; // Settings > Damage numbers
     // Numbers landing close together stack upwards instead of on top of each other.
     const near = ["hit", "crit", "dot"].includes(kind) ? bg.floats.filter(f => f.kind === kind && bg.now - f.born < 260 && Math.abs(f.x - x) < 40).length : 0;
     bg.floats.push({ x: x + (Math.random() - .5) * 22, y: y - near * 11, parts: bgParts(text, style[0]), size: style[1], dur: style[2], born: bg.now, kind });
@@ -472,8 +473,8 @@ function bgFrame(t) {
     if (!bgDrawing()) return bgReset();
     bg.frame = requestAnimationFrame(bgFrame);
     const gap = t - bg.last;
-    if (!bg.prefs.uncapped && gap < BG_FRAME - 1) return;
-    bg.last = bg.prefs.uncapped || gap > BG_FRAME * 2 ? t : bg.last + BG_FRAME;
+    if (!setting("uncapped") && gap < BG_FRAME - 1) return;
+    bg.last = setting("uncapped") || gap > BG_FRAME * 2 ? t : bg.last + BG_FRAME;
     const start = performance.now();
     if (canvasLost(bg.canvas) || canvasLost(bg.topCanvas) || canvasLost(bg.backdrop) || bgGlLost()) bgFreshCanvases();
     bg.now = t;
@@ -565,7 +566,7 @@ function bgBuffBar() {
 
 // Ailments and buffs that shed particles: a few per second, never a storm.
 function bgStatusFx() {
-    if (bg.prefs.effects || Math.random() > .35) return;
+    if (setting("reduceEffects") || Math.random() > .35) return;
     const view = enemy && bg.packs.find(v => v.foe === enemy && v.state === "alive");
     if (view) {
         const dots = kind => enemy.dots?.some(dot => dot.kind === kind);
@@ -621,7 +622,7 @@ function bgDraw() {
     bg.drops.forEach(d => bgArt.dropLabel(top, d, bgDropPos(d), now, placed));
     bgDrawBark();
     bgDrawOverlay();
-    if (bg.prefs.fps && bg.fps.text) {
+    if (setting("showFps") && bg.fps.text) {
         top.setTransform(k, 0, 0, k, 0, 0);
         top.font = "9px Georgia, serif";
         top.textAlign = "right";
@@ -652,7 +653,7 @@ function bgBackdrop() {
 
 function bgDropPos(d) {
     const p = clamp((bg.now - d.born) / 450, 0, 1);
-    if (p >= 1 || bg.prefs.motion) return { x: d.x, y: d.y, landed: p >= 1, alpha: bg.prefs.motion ? p : 1 };
+    if (p >= 1 || setting("reduceMotion")) return { x: d.x, y: d.y, landed: p >= 1, alpha: setting("reduceMotion") ? p : 1 };
     return { x: d.ox + (d.x - d.ox) * p, y: d.oy + (d.y - d.oy) * p - Math.sin(Math.PI * p) * 46, landed: false, alpha: 1, spin: p }
 }
 
@@ -681,7 +682,7 @@ function bgShadow(x, y, rx, alpha = .35) {
 
 function bgDrawMember(view, i) {
     const m = view.members[i], spot = bgSpot(view, i), now = bg.now, art = view.art, current = view.foe === enemy;
-    let x = spot.x, y = spot.y, alpha = bg.prefs.motion ? spot.enter : 1, rot = 0, atk = -1;
+    let x = spot.x, y = spot.y, alpha = setting("reduceMotion") ? spot.enter : 1, rot = 0, atk = -1;
     if (view.state === "waiting") return;
     if (m.dead) {
         const p = (now - m.dieAt) / bgDeathDur();
@@ -727,16 +728,16 @@ function bgDrawHero() {
     if (hero.anim) {
         const p = (now - hero.anim.start) / hero.anim.dur;
         if (p >= 1) hero.anim = null;
-        else { atk = p; if (style === "melee" && !bg.prefs.motion) dx = 14 * Math.sin(Math.PI * p) }
+        else { atk = p; if (style === "melee" && !setting("reduceMotion")) dx = 14 * Math.sin(Math.PI * p) }
     }
     if (bg.death) { const p = clamp((now - bg.death) / 700, 0, 1); rot = -p * 1.35; alpha = 1 - p * .55 }
     const x = hero.x + dx;
-    bgArt.heroAura(bg.ctx, x, ground, now, bg.prefs.effects);
+    bgArt.heroAura(bg.ctx, x, ground, now, setting("reduceEffects"));
     bgShadow(x, ground, 14);
     const weapon = getEquippedItem("weapon"), off = getEquippedItem("offhand"),
         tint = now - hero.hurt < 120 ? ["#ff3b30", .35] : null;
     bgSprite(ctx => bgArt.hero(ctx, { cls: player.classKey, weapon: weapon?.type, off: off?.type, uniqueWeapon: weapon?.uniqueKey, uniqueOff: off?.uniqueKey, path: player.brilliancePath, style, atk, t: now / 1000, color: hero.anim?.color }), x, ground, { tint, alpha, rot, h: 74 });
-    if (!bg.prefs.effects && !bg.death) bgArt.charges(bg.top, x, ground - 36, now, Object.keys(BG_CHARGES).map(key => [BG_CHARGES[key], Math.min(buffStacks(key), 8)]), player.brilliancePath === "lich" ? BG_CHARGES.power : null);
+    if (!setting("reduceEffects") && !bg.death) bgArt.charges(bg.top, x, ground - 36, now, Object.keys(BG_CHARGES).map(key => [BG_CHARGES[key], Math.min(buffStacks(key), 8)]), player.brilliancePath === "lich" ? BG_CHARGES.power : null);
     if (bg.levelUp && now - bg.levelUp < 1600) bgArt.levelUp(bg.top, x, ground, (now - bg.levelUp) / 1600)
 }
 
@@ -745,7 +746,7 @@ function bgDrawMinion(n, spot) {
     let x = spot.x, atk = -1;
     if (strike && bg.now - strike.start < strike.dur) {
         atk = (bg.now - strike.start) / strike.dur;
-        if (!strike.ranged && !bg.prefs.motion) x += (bgPackX() - 30 - spot.x) * Math.sin(Math.PI * atk) * (n < 3 ? 1 : .3)
+        if (!strike.ranged && !setting("reduceMotion")) x += (bgPackX() - 30 - spot.x) * Math.sin(Math.PI * atk) * (n < 3 ? 1 : .3)
     }
     bgShadow(x, spot.y, 7, .3);
     bgSprite(ctx => bgArt.minion(ctx, army.type, army.element, { t: bg.now / 1000 + n * .7, atk }), x, spot.y, { scale: .55, h: 52 })
@@ -759,7 +760,7 @@ function bgDrawShots() {
         const to = shot.to(), x = shot.from.x + (to.x - shot.from.x) * p,
             y = shot.from.y + (to.y - shot.from.y) * p - Math.sin(Math.PI * p) * (shot.kind.endsWith("rrow") ? 10 : 4) + Math.sin(p * 17 + shot.seed) * shot.wobble * Math.sin(Math.PI * p);
         if (shot.trail) bgParticle(x, y, shot.trail, { vy: -6, spread: 16, life: 280, size: 1.5 });
-        bgArt.shot(ctx, shot.kind, x, y, Math.atan2(to.y - shot.from.y, to.x - shot.from.x), shot.color, bg.prefs.effects, bg.now / 1000);
+        bgArt.shot(ctx, shot.kind, x, y, Math.atan2(to.y - shot.from.y, to.x - shot.from.x), shot.color, setting("reduceEffects"), bg.now / 1000);
         return true
     })
 }

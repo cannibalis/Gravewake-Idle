@@ -20,6 +20,7 @@ const DEPTHS_ENTRY_COST = 125, // Charge per entry: 25 Tier 10 maps
     DEPTHS_HUNT_MODS = 5, // Laak takes at most this many Rare monster mods
     DEPTHS_LAAK_LOGIC = .2, // Laak's chance per reward roll of Laak's Logic
     DEPTHS_SLAM_MORE = 2.5, // a slam's damage over a normal hit
+    DEPTHS_ES_SLAM_SECONDS = 4, // an "es" slam stops Energy Shield recharge this long
     DEPTHS_DRAIN = .1, // Drain: a boss heals this share of the damage it deals
     DEPTHS_REFLECT = .15, // Reflect Shell: share of your hit turned back on you...
     DEPTHS_REFLECT_MAX = .05, // ...at most this share of your maximum Life per hit, never lethal
@@ -35,7 +36,7 @@ const DEPTHS_ENTRY_COST = 125, // Charge per entry: 25 Tier 10 maps
     DEPTHS_ITEM_UNIQUE = .05; // a Depths Rare drop (Gaol, Forge) is a Unique instead this often, more with Item Rarity
 
 // Bosses. life / damage: over a Tier 10 Labyrinth boss. weight: odds in a board (1 if left out); sleep: boards
-// skipped after a kill. slam: what its slam ignores (armour, evasion, es) or "elemental" (50% more, as an element).
+// skipped after a kill. slam: what its slam ignores (armour, evasion, es = Energy Shield recharge) or "elemental" (50% more, as an element).
 // slots: its reward table's slot focus; unique: the Depths Unique it drops; fragment: its kills drop a Fragment.
 const depthsBosses = {
     arkea: { name: "Arkea, the Architect", type: "fire", pinnacle: true, fragment: true, weight: .15, sleep: 3, life: 3, damage: 1.4, elements: ["fire", "cold", "lightning"], mechanics: ["enrage", "reflect", "slam"], slam: "armour", unique: "labyrinthsLodestar", slots: ["heirloom", "amulet"] },
@@ -59,7 +60,7 @@ const DEPTHS_LAB_UBER = { life: 1.4, damage: 1.08 },
         ["cursed", "slam"], ["reflect", "slam"], ["slam", "theft"], ["drain", "theft"], ["warded", "enrage"]],
     DEPTHS_LAB_SLAMS = ["evasion", "armour", null, null, null, "es", "elemental", "es", null, null];
 const DEPTHS_MECHANIC_NAMES = { enrage: "Enrage", reflect: "Reflect Shell", slam: "Telegraphed Slam", shades: "Shades at 66% and 33%", drain: "Drain", theft: "Charge Theft", cursed: "Cursed Ground", warded: "Warded at 66% and 33%", hunter: "The Hunter's Logic", undying: "Undying", twice: "Attacks twice" };
-const DEPTHS_SLAM_NAMES = { armour: "ignores Armour", evasion: "can't be evaded", es: "bypasses Energy Shield", elemental: "deals 50% more, as an element" };
+const DEPTHS_SLAM_NAMES = { armour: "ignores Armour", evasion: "can't be evaded", es: "stops Energy Shield recharge", elemental: "deals 50% more, as an element" };
 // Shades: at each threshold, this many at this share of the boss's Life and damage.
 const DEPTHS_SHADE_PHASES = [{ at: .66, count: 2, share: .25 }, { at: .33, count: 3, share: .2 }];
 const DEPTHS_WARD_PHASES = [.66, .33];
@@ -73,7 +74,7 @@ const depthsEntries = () => Math.floor(player.depths.charge / DEPTHS_ENTRY_COST)
 const depthsMaxCharge = () => DEPTHS_MAX_CHARGE + DEPTHS_ENTRY_COST * prestigeJuice("depthsEntries"),
     depthsMaxEntries = () => Math.floor(depthsMaxCharge() / DEPTHS_ENTRY_COST),
     depthsRerollGold = () => prestigeJuice("freeRedraw") ? 0 : DEPTHS_REROLL_GOLD;
-const depthsRank = () => getInfiniteRank();
+const depthsRank = () => infiniteRunRank();
 const depthsPinnacleOpen = () => player.depths.pinnacle >= DEPTHS_PINNACLE_POINTS;
 
 function defaultDepths() { return { charge: 0, board: null, sleeps: {}, lastKilled: null, attuned: null, killed: {}, treasures: [], souls: {}, fragments: {}, keys: {}, ubers: {}, pinnacle: 0, carry: null } }
@@ -415,25 +416,27 @@ function descendDepths() {
     Object.assign(depthsUi, { selected: null, anchor: null, picking: null, open: false });
     codexFlag("depths");
     dropStolenMods();
+    player.pendingAilments = null; // carried ailments never follow you out
     player.zone = "wastes";
     player.attackMeter = 0;
     freshForRun();
     enemy = createEnemy();
     player.combatActive = true;
-    showTab("combat");
+    showStage();
     renderAll()
 }
 
 // ----- Monsters and bosses -----
 const depthsStage = run => run.depths.stages[run.depths.stage];
 
-// Room monsters are Tier 10 monsters on the Depths' own linear curve (depthsMonsterPower), scaled with your Infinite Tier rank.
+// Room monsters are Tier 10 monsters on the Depths' own linear curve (depthsMonsterPower), scaled with your Infinite Tier rank:
+// Life on the Infinite Life curve, damage on the slower Infinite damage curve, as in Infinite maps.
 function depthsMonsterBase() {
     const wastes = zones.wastes,
-        rank = infiniteEnemyMore();
+        rank = depthsRank();
     return {
-        hp: wastes.hp * ZONE_MONSTER_LIFE * (1 + (wastes.max - wastes.min) * .12) * depthsMonsterPower(MAX_MAP_TIER) * rank,
-        hit: enemyHitAt("wastes", MAX_LEVEL) * depthsMonsterPower(MAX_MAP_TIER, "damage") * rank,
+        hp: wastes.hp * ZONE_MONSTER_LIFE * (1 + (wastes.max - wastes.min) * .12) * depthsMonsterPower(MAX_MAP_TIER) * infiniteEnemyMore(rank),
+        hit: enemyHitAt("wastes", MAX_LEVEL) * depthsMonsterPower(MAX_MAP_TIER, "damage") * infiniteEnemyDamageMore(rank),
         level: MAX_LEVEL + MAX_MAP_TIER
     }
 }
@@ -837,6 +840,7 @@ function takeDepthsTreasure(index, choice) {
 function completeDepths(run) {
     player.mapRun = null;
     dropStolenMods();
+    player.pendingAilments = null; // carried ailments never follow you out
     player.combatActive = false;
     player.attackMeter = 0;
     enemy = null;
@@ -859,6 +863,7 @@ function depthsDeath() {
         showToast(`<span class="toast-label">Labyrinth Depths</span><b>Run lost</b><small>Hardcore: the Depths take the run, not your life</small>`, "failed");
         player.mapRun = null;
         dropStolenMods();
+        player.pendingAilments = null; // carried ailments never follow you out
         return
     }
     run.kills -= dr.stageKills;

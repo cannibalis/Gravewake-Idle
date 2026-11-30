@@ -359,15 +359,15 @@ const PRESTIGE_ATOMS = {
     tithe: { wing: 2, shrine: true, juice: { freeRedraw: 1 }, round: 0, text: () => "Labyrinth Depths hand redraws cost no Gold" },
     // Omen-only lines (band 0-1 Omens always carry one; Shrine Omens are these lines alone)
     omenCrit: { wing: 0, omenOnly: true, stats: { critMulti: .02, crit: .1 }, units: [10], text: v => `+${pgPct(v.critMulti)}% to Critical Damage\n+${+v.crit.toFixed(1)}% to Critical Chance` },
-    omenHoly: { wing: 2, shrine: true, juice: { rewardHoly: 1 }, round: 0, text: () => "Holy Rares from Infinite rank rewards roll 1 extra Holy mod" },
-    omenUnique: { wing: 2, shrine: true, juice: { rewardUniqueTier: 1 }, round: 0, text: () => "Uniques from Infinite rank rewards are Tier 0 to 2" },
-    omenTreasure: { wing: 2, shrine: true, juice: { rewardTreasure: 1 }, round: 0, text: () => "Treasure from Infinite rank rewards drops 1 extra Treasure" },
+    omenHoly: { wing: 2, shrine: true, juice: { rewardHoly: 1 }, round: 0, text: () => "Holy Rares from Ruin rewards roll 1 extra Holy mod" },
+    omenUnique: { wing: 2, shrine: true, juice: { rewardUniqueTier: 1 }, round: 0, text: () => "Uniques from Ruin rewards are Tier 0 to 2" },
+    omenTreasure: { wing: 2, shrine: true, juice: { rewardTreasure: 1 }, round: 0, text: () => "Treasure from Ruin rewards drops 1 extra Treasure" },
     // Vocations (activity damage: Maps, Labyrinth and Depths bosses, the Depths)
     vMaps: { wing: 0, vocation: true, stats: { mapDamage: .01 }, text: v => pgSigned(v.mapDamage, "Damage in Maps") },
     vBoss: { wing: 0, vocation: true, stats: { bossDamage: .01 }, text: v => pgSigned(v.bossDamage, "Damage against Labyrinth and Depths bosses") },
     vDepths: { wing: 0, vocation: true, stats: { depthsDamage: .01 }, text: v => pgSigned(v.depthsDamage, "Damage in the Labyrinth Depths") },
     vEnrage: { wing: 0, vocation: true, stats: { bossEnrageDelay: 1 }, round: 0, text: v => `Labyrinth and Depths bosses enrage ${v.bossEnrageDelay} seconds later` },
-    vBossRank: { wing: 0, vocation: true, stats: { bossRankKills: 1 }, round: 0, text: v => `Depths and Mindscape boss kills count as ${v.bossRankKills} packs toward Infinite rank` },
+    vBossRank: { wing: 0, vocation: true, stats: { bossRankKills: 1 }, round: 0, text: v => `Depths and Mindscape boss kills count as ${v.bossRankKills} packs toward Ruin rank` },
     vFill: { wing: 2, vocation: true, juice: { depthsFill: 1 }, text: v => `Labyrinth Depths Charge fills ${pgPct(v.depthsFill)}% faster` }
 };
 const PRESTIGE_JUICE_KEYS = ["tomeSave", "depthsFill", "roamerSooner", "roamerOffers", "depthsEntries", "freeRedraw", "rewardHoly", "rewardUniqueTier", "rewardTreasure"];
@@ -673,7 +673,7 @@ function prestigeClickNode(id) {
         if (through != null && through !== false) { prestigeVocPick = through; return renderPrestige() }
         return
     }
-    if (path.length > prestigeDraftFree()) return notice(prestigeDraftFree() > 0 ? `That path needs ${path.length} points; you have ${prestigeDraftFree()}.` : `No Prestige points left. The next comes at Infinite rank ${prestigeNextPointRank()}.`);
+    if (path.length > prestigeDraftFree()) return notice(prestigeDraftFree() > 0 ? `That path needs ${path.length} points; you have ${prestigeDraftFree()}.` : `No Prestige points left. The next comes at Ruin ${prestigeNextPointRank()}.`);
     path.forEach(n => player.prestige.alloc[n] ? d.refund.delete(n) : d.add.add(n));
     renderPrestige()
 }
@@ -759,7 +759,7 @@ const PV_SPAN = 6.0; // board units from the centre to the top edge at the furth
 const PV_HOME_Y = -1.3; // the home view sits a little above Survivor's Mark so the top Keystone stays on screen
 const PV_ZOOM_STEPS = [1, 1.3, 1.7, 2.2];
 function setPrestigeOpen(open) {
-    if (open && !prestigeUnlocked()) return notice(infiniteUnlocked() ? "Prestige opens at Infinite rank 1." : "Prestige opens with Infinite Tier, after the Tier 10 boss.");
+    if (open && !prestigeUnlocked()) return notice(infiniteUnlocked() ? "Prestige opens at Ruin 1." : "Prestige opens with Ruin, after the Tier 10 boss.");
     prestigeOpen = open;
     if (open && !expeditionShowsLabyrinth()) showLabyrinth();
     if (!open) { prestigeMax = false; prestigeHover = null; prestigeDraft = null; prestigeRespecMode = false }
@@ -768,7 +768,7 @@ function setPrestigeOpen(open) {
 function prestigeLinkHtml() {
     if (!infiniteUnlocked()) return "";
     const free = prestigePointsFree(), open = prestigeUnlocked();
-    return `<button class="service-link prestige-link${prestigeOpen ? " active" : ""}" data-prestige="toggle" aria-keyshortcuts="T" ${open ? "" : `aria-disabled="true" data-tip="Reach Infinite rank 1."`}>${townGlyph("prestige")}Prestige${free ? `<span class="prestige-badge">${free}</span>` : ""}<kbd>(T)</kbd></button>`
+    return `<button class="service-link prestige-link${prestigeOpen ? " active" : ""}" data-prestige="toggle" aria-keyshortcuts="${hotkeyLabel("prestige")}" ${open ? "" : `aria-disabled="true" data-tip="Reach Ruin 1."`}>${townGlyph("prestige")}Prestige${free ? `<span class="prestige-badge">${free}</span>` : ""}<kbd>(${hotkeyLabel("prestige")})</kbd></button>`
 }
 // How far the view may pan: a little past your furthest held node (at least the first ring).
 function prestigeReach() {
@@ -799,7 +799,7 @@ function prestigeCardHtml(id) {
         if (prestigeUber(uber)) return `<h4>${def.title}</h4><div class="tag">Keystone · ${wing.name} · ${wing.keystone}</div><p class="voc">${def.lines.map(escapeHtml).join("<br>")}</p><div class="f">Awakened when you slew ${wing.keystone}.</div>`;
         return `<h4>${def.title}</h4><div class="tag">Keystone · ${wing.name}</div><p class="voc">${def.lines.map(escapeHtml).join("<br>")}</p><div class="f">Sealed. Slay ${wing.keystone} in the Labyrinth Depths to awaken it.</div>`
     }
-    if (id === 0) return `<h4>Survivor's Mark</h4><div class="tag">Prestige</div><p>Every Prestige path starts here.</p><div class="f">${prestigePointsTotal()} points from Infinite rank ${getInfiniteRank()}.</div>`;
+    if (id === 0) return `<h4>Survivor's Mark</h4><div class="tag">Prestige</div><p>Every Prestige path starts here.</p><div class="f">${prestigePointsTotal()} points from Ruin ${getInfiniteRank()}.</div>`;
     const d = prestigeDraftLive(), heldSnap = player.prestige.alloc[id],
         pendVoc = d.vocationNode === id && d.vocation ? prestigeSnapshot(id) : null, content = prestigeNodeContent(board, id),
         held = pendVoc || (heldSnap?.calling ? { ...heldSnap, lines: content.lines, voc: content.voc } : heldSnap), c = held || content, wing = PRESTIGE_WINGS[c.wing].name,
@@ -811,7 +811,7 @@ function prestigeCardHtml(id) {
         foot = d.add.has(id) ? "Pending. Apply to allocate. Click to take it back."
             : d.refund.has(id) ? `Marked for refund: ${formatCount(PRESTIGE_REFUND_GOLD)} gold on Apply. Click to keep it.`
             : held ? (prestigeRespecMode ? `Allocated. Click to mark for refund: ${formatCount(PRESTIGE_REFUND_GOLD)} gold${prestigeRefundable(id) ? "" : ", with the nodes beyond it"}.` : "Allocated. Press Respec to refund.")
-            : prestigeCanTake(id) ? (free > 0 ? "Click to allocate." : `Requires a point. Next at Infinite rank ${prestigeNextPointRank()}.`)
+            : prestigeCanTake(id) ? (free > 0 ? "Click to allocate." : `Requires a point. Next at Ruin ${prestigeNextPointRank()}.`)
             : free > 0 ? "Click to take the path to it." : "Not connected yet.";
     const body = c.socket ? Object.values(PRESTIGE_VOCATIONS).map(v => `<p class="voc"><b>${v.name} · ${v.what}</b><br>${prestigeLineHtml(v.lines())}</p>`).join("") + `<p class="note">One per Survivor. The other sockets become Callings of it.</p>`
         : `<p>${prestigeLineHtml(c.lines)}</p>${node.shrine != null ? `<p class="note">One per board.</p>` : c.vocation ? `<p class="note">Changing Vocation costs ${formatCount(PRESTIGE_VOCATION_GOLD)} gold.</p>` : ""}`;
@@ -832,12 +832,14 @@ function renderPrestige() {
     if (!show) { prestigeDraft = null; prestigeRespecMode = false; if (view) view.hidden = true; return }
     if (!view) {
         lab.insertAdjacentHTML("beforeend", `<div id="prestigeView" class="prestige-view">`
-            + `<div class="pv-bar"><strong>Prestige</strong><span id="prestigeRank"></span><span id="prestigePoints"></span><span id="prestigeNext"></span><span class="sp"></span>`
-            + `<button type="button" data-prestige="mode" id="prestigeModeButton" class="web-respec" aria-pressed="false">Respec</button><button type="button" data-prestige="respec" id="prestigeRespecButton"></button><button type="button" data-prestige="reroll" id="prestigeRerollButton"></button></div>`
+            + // The Passive Tree's bar: progress and points left, search in the middle, actions and Close right.
+            `<div class="pv-bar"><div class="pv-bar-side"><strong>Prestige</strong><span id="prestigeRank"></span><span id="prestigeNext" class="pv-next"></span><span id="prestigePoints" class="pv-points"></span></div>`
+            + `<div class="pv-bar-mid"><div class="pv-search"><input id="prestigeSearch" type="search" placeholder="Search nodes" spellcheck="false" autocomplete="off" aria-label="Search Prestige nodes" data-tip="Regex, or plain text. A leading ! keeps what doesn't match. Enter jumps to the next match."><span id="prestigeSearchCount"></span></div></div>`
+            + `<div class="pv-bar-side pv-bar-end"><button type="button" data-prestige="mode" id="prestigeModeButton" class="web-respec" aria-pressed="false">Respec</button><button type="button" data-prestige="respec" id="prestigeRespecButton"></button><button type="button" data-prestige="reroll" id="prestigeRerollButton"></button>`
+            + `<button type="button" class="pv-close" data-prestige="close" aria-keyshortcuts="Escape"><span aria-hidden="true">✕</span>Close <kbd>(Esc)</kbd></button></div></div>`
             + `<div class="pv-stage" id="prestigeStage"><svg id="prestigeSvg" class="pboard" role="img" aria-label="Prestige board"></svg>`
-            + `<div class="pv-search"><input id="prestigeSearch" type="search" placeholder="Search nodes" spellcheck="false" autocomplete="off" aria-label="Search Prestige nodes" data-tip="Regex, or plain text. A leading ! keeps what doesn't match. Enter jumps to the next match."><span id="prestigeSearchCount"></span></div>`
-            + `<div class="world-map-zoom pv-zoom"><button type="button" data-prestige-zoom="in" aria-label="Zoom in">+</button><button type="button" data-prestige-zoom="out" aria-label="Zoom out">−</button><button type="button" data-prestige-zoom="reset" data-tip="Back to Survivor's Mark">Centre</button><button type="button" data-prestige-zoom="max" id="prestigeMaxButton"></button></div>`
-            + `<div id="prestigePending" class="pv-pending" hidden><button type="button" data-prestige="apply" id="prestigeApplyButton" class="primary">Apply</button><button type="button" data-prestige="discard" id="prestigeDiscardButton">Discard</button></div><div id="prestigeTip" class="ptip" hidden></div><div id="prestigeVocPick" class="ptip pv-voc" hidden></div><button type="button" class="pv-back" data-prestige="close">Back to Maps <kbd>(Esc)</kbd></button></div></div>`);
+            + `<div class="world-map-zoom pv-zoom"><button type="button" data-prestige-zoom="in" aria-label="Zoom in">+</button><button type="button" data-prestige-zoom="out" aria-label="Zoom out">−</button><button type="button" data-prestige-zoom="reset" data-tip="Back to Survivor's Mark">Center</button><button type="button" data-prestige-zoom="max" id="prestigeMaxButton"></button></div>`
+            + `<div id="prestigePending" class="pv-pending" hidden><button type="button" data-prestige="apply" id="prestigeApplyButton" class="primary">Apply</button><button type="button" data-prestige="discard" id="prestigeDiscardButton">Discard</button></div><div id="prestigeTip" class="ptip" hidden></div><div id="prestigeVocPick" class="ptip pv-voc" hidden></div></div></div>`);
         document.body.insertAdjacentHTML("beforeend", `<div id="prestigeBackdrop" class="world-map-backdrop prestige-backdrop" data-prestige="unmax" hidden></div>`);
         el("prestigeBackdrop").addEventListener("click", () => { prestigeMax = false; renderPrestige() });
         view = el("prestigeView");
@@ -854,8 +856,8 @@ function renderPrestige() {
     el("prestigeBackdrop").hidden = !prestigeMax;
     if (prestigeMax) view.style.setProperty("--pv-top", `${Math.max(16, layoutRect(el("game").querySelector(".hero-bar")).bottom + 8)}px`);
     const total = prestigePointsTotal(), spent = prestigeEffective().size, free = Math.max(0, total - spent), respec = prestigeRespecCost(), locked = prestigeLocked(), changes = prestigeDraftChanges();
-    el("prestigeRank").textContent = `Infinite rank ${getInfiniteRank()}`;
-    el("prestigePoints").innerHTML = `<b>${spent}</b> / ${total} points spent${free ? ` · <span class="unspent">${free} unspent</span>` : ""}${changes ? ` · <span class="pend">${changes} pending</span>` : ""}`;
+    el("prestigeRank").textContent = `Ruin ${getInfiniteRank()}`;
+    el("prestigePoints").innerHTML = `<b>${spent}</b> / ${total} points${free ? ` · <span class="unspent">${free} unspent</span>` : ""}${changes ? ` · <span class="pend">${changes} pending</span>` : ""}`;
     const mode = el("prestigeModeButton");
     mode.setAttribute("aria-pressed", prestigeRespecMode);
     mode.dataset.tip = `Respec: click nodes you hold to mark them, and every node that depends on them, for refund, then Apply. ${formatCount(PRESTIGE_REFUND_GOLD)} gold per node.`;
@@ -871,7 +873,11 @@ function renderPrestige() {
         discard.classList.toggle("confirming", armed);
         discard.dataset.tip = "Drop every change you haven't applied. Click twice, or press Backspace twice."
     }
-    el("prestigeNext").innerHTML = `Next point at rank <b>${prestigeNextPointRank()}</b>`;
+    // Next point: a short track over the Ruin ranks since the last point, the rank it lands at, the packs left in its tip.
+    const next = prestigeNextPointRank(), from = Math.max(0, next - PRESTIGE_RANKS_PER_POINT), kills = player.infiniteKills || 0,
+        fill = Math.min(1, Math.max(0, (kills / INFINITE_KILLS_PER_RANK - from) / (next - from))), packs = Math.max(0, next * INFINITE_KILLS_PER_RANK - kills);
+    el("prestigeNext").innerHTML = `<span class="pv-track"><span style="width:${(fill * 100).toFixed(1)}%"></span></span>rank <b>${next}</b>`;
+    el("prestigeNext").dataset.tip = `Next Prestige point at Ruin ${next}: ${packs.toLocaleString()} more packs at your peak.`;
     const rb = el("prestigeRespecButton");
     rb.innerHTML = `Respec All <b>${formatCount(respec)} gold</b>`;
     rb.disabled = !prestigePointsSpent() || player.gold < respec || Boolean(locked);

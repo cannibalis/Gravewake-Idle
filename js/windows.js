@@ -776,7 +776,7 @@ function renderInventory() {
     setHtml("currencyList", `<div class="loot-row loot-gold"><span>Gold</span><b>${player.gold.toLocaleString()}</b></div>` + renderMoteGrid());
     const treasures = Object.keys(treasureDefs).filter(key => player.treasures[key] > 0);
     setHtml("treasureList", !treasures.length ? `<p class="loot-hint">None yet. Monsters rarely drop coin purses, Motebags and relic boxes.</p>` :
-        treasures.map(key => `<div class="loot-row loot-treasure" data-treasure="${key}" data-tip="${escapeHtml(`${treasureDefs[key].flavor}\nRight-click to open.`)}"><span>${treasureIcon(key)}${escapeHtml(treasureDefs[key].name)}</span><b>${formatCount(player.treasures[key])}</b></div>`).join("") +
+        treasures.map(key => `<div class="loot-row loot-treasure${treasureDefs[key].chero ? ` ${key}` : ""}" data-treasure="${key}" data-tip="${escapeHtml(`${treasureDefs[key].flavor}\nRight-click to open.`)}"><span>${treasureIcon(key)}${escapeHtml(treasureDefs[key].name)}</span><b>${formatCount(player.treasures[key])}</b></div>`).join("") +
         `<p class="loot-hint">Right-click a Treasure to open it, Shift-right-click to open them all.</p>`);
     renderItemTooltip()
 }
@@ -1148,7 +1148,30 @@ function renderMerchant() {
         }
         return `<div class="mm-row">${moteIconHtml(type, "mm-ico")}<span class="mm-who" data-tip="${escapeHtml(MOTE_BLURBS[type] || "")}"><span class="mm-name cur-${type} cur-text">${currencyNames[type]}</span><span class="mm-held">${formatCount(player.currencies[type])} held</span></span>${buy}${mutate}</div>`
     }).join(""));
-    setHtml("merchantNote", merchantNote)
+    setHtml("merchantNote", merchantNote);
+    renderChero()
+}
+
+// Under the Table: Chero's three Treasures beside the Merchant, from Ruin 1. Each cost reads held / cost, held in red when short.
+// The rarity line's tooltip gives the odds; the Gold cost's tells Collection and Prize follow Ruin rank.
+function renderChero() {
+    const panel = el("cheroPanel"), open = cheroOpen();
+    panel.hidden = !open;
+    el("merchantModal").querySelector(".mm-card").classList.toggle("joined", open);
+    if (!open) return;
+    setHtml("cheroRank", `Ruin ${getInfiniteRank()}`);
+    const short = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}m` : n >= 1e4 ? `${+(n / 1e3).toFixed(1)}k` : n.toLocaleString();
+    setHtml("cheroList", Object.entries(CHERO_OFFERS).map(([key, offer]) => {
+        const def = treasureDefs[key], price = cheroPrice(key), can = cheroAffordable(key), armed = armedButton === `chero:${key}`,
+            odds = offer.odds.map(([word, tier]) => `${word} ${+(tier === "legendary" ? def.legendaryChance * 100 : def.tierOdds[tier]).toFixed(1)}%`).join("\n"),
+            costs = Object.entries(price).map(([type, n]) => {
+                const held = cheroHeld(type), tip = type === "gold" ? `${n.toLocaleString()} gold${offer.scales ? "\nCost scales with Ruin rank." : ""}` : `${n.toLocaleString()} ${currencyNames[type]}s`;
+                return `<span class="utt-chip" data-tip="${tip}">${type === "gold" ? goldIcon() : moteIconHtml(type, "mm-ico s")}<em><span class="${held >= n ? "ok" : "lack"}">${short(held)}</span><i>/</i>${short(n)}</em></span>`
+            }).join("");
+        return `<div class="utt-sec ${key}"><div class="utt-main"><div class="utt-sock">${treasureIcon(key, "utt-glyph")}</div><div class="utt-name">${def.name}</div>`
+            + `<div class="utt-gives" data-tip="${odds}">${offer.rarity}</div>`
+            + `<button class="vd-buy${armed ? " confirming" : ""}" data-buy-chero="${key}" ${can ? "" : "disabled"}>${armed ? "Confirm?" : "Purchase"}</button></div><div class="utt-cost">${costs}</div></div>`
+    }).join(""))
 }
 
 function renderTown() {
@@ -1283,6 +1306,7 @@ function worldZoneFactsHtml(key) {
         + fact("Monster power", `${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1)).toLocaleString()}–${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1) * (1 + top * .12)).toLocaleString()} Life · ${Math.floor(zone.damage * (zone.packDamage || 1))}–${Math.floor(zone.damage * (zone.packDamage || 1) * (1 + top * .08))} damage`)
         + fact("Scaling", "+12% Life and +8% damage per level above the first")
         + fact("Resistances", zone.resPenalty ? `−${zone.resPenalty}% elemental${zone.chaosPenalty ? `, −${zone.chaosPenalty}% Chaos` : ""} while you fight here` : "No penalty")
+        + (zone.max < MAX_LEVEL ? fact("Experience", outleveledXpScale(key) < 1 ? `${Math.round(outleveledXpScale(key) * 100)}% (outleveled)` : `Full until level ${zone.max + OUTLEVELED_XP_GRACE}, then falls sharply`) : "")
         + fact("Dying", zone.deathXpLoss ? `Lose ${Math.round(zone.deathXpLoss * 100)}% of a level's experience and 8% of your gold` : "Lose 8% of your gold")
         + fact("Example enemy", `${info.enemy} <span class="dmg-${foeType}">(${damageTypeNames[foeType]})</span>`)
         + fact("Example loot", info.loot)
@@ -1290,12 +1314,12 @@ function worldZoneFactsHtml(key) {
 const worldZoneKicker = key => `Zone ${Object.keys(zones).indexOf(key) + 1} · Levels ${zones[key].min}–${zones[key].max}`;
 
 // In Zones, the map always shows a small version of the zone card on top: your current zone, or the zone you clicked.
-// Your current zone's Begin Combat and a boss's Fight hang under the strip; another zone's sits in the strip and the hanging one goes.
+// Begin Combat (any zone, or its lock text) and a boss's Fight always hang under the strip, in one place.
 function worldZoneStripHtml(key) {
     if (gateBosses[key]) return `<div class="zone-strip gate-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span></div>`
         + `<div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "zone-strip-go")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
     const zone = zones[key], locked = !zoneOpen(key),
-        action = key === player.zone ? `<button class="primary zone-strip-go" data-begin-zone="${key}">Begin Combat</button>` : locked ? `<button class="zone-strip-begin" disabled>${zoneLockText(key)}</button>` : `<button class="primary zone-strip-begin" data-begin-zone="${key}">Begin Combat</button>`;
+        action = locked ? `<button class="zone-strip-go" disabled>${zoneLockText(key)}</button>` : `<button class="primary zone-strip-go" data-begin-zone="${key}">Begin Combat</button>`;
     return `<div class="zone-strip" data-zone-theme="${key}"><div class="zone-strip-name"><h3>${zone.name.split(": ")[1]}</h3><span class="tile-kicker">${worldZoneKicker(key)}</span></div>`
         + `<div class="zone-facts">${worldZoneFactsHtml(key)}</div>${action}${worldCard === key ? `<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button>` : ""}</div>`
 }
@@ -1357,10 +1381,10 @@ const TOWN_GLYPHS = {
     bench: '<path d="M4.5 9.5l5-5 3.2 3.2-1.4 1.4 1.4 1.4-2.1 2.1-1.4-1.4-1.6 1.6z"/><path d="M10.8 11.8l8.6 8.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M2 21h9v1.4H2z"/>'
 };
 const townGlyph = key => `<svg class="town-glyph" viewBox="0 0 24 24" aria-hidden="true">${TOWN_GLYPHS[key]}</svg>`;
-// Vendor / Mote Merchant / Crafting Bench as baked gold links; the Labyrinth header uses the same row.
+// Vendor / Mote Merchant / Crafting Bench as baked gold links, in the service band over the Zone map and the Labyrinth.
 function serviceLinksHtml() {
-    return [["vendor", 'data-open-window="vendorModal"', "Vendor", "V"], ["merchant", 'data-open-window="merchantModal"', "Mote Merchant", "B"], ["bench", "data-open-bench", "Crafting Bench", "G"]]
-        .map(([key, open, name, hotkey]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkey}">${townGlyph(key)}${name}<kbd>(${hotkey})</kbd></button>`).join("")
+    return [["vendor", 'data-open-window="vendorModal"', "Vendor"], ["merchant", 'data-open-window="merchantModal"', "Mote Merchant"], ["bench", "data-open-bench", "Crafting Bench"]]
+        .map(([key, open, name]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkeyLabel(key)}">${townGlyph(key)}${name}<kbd>(${hotkeyLabel(key)})</kbd></button>`).join("")
 }
 function townBarHtml() {
     const top = Math.max(...Object.keys(townUpgrades).map(key => player.town[key])),
@@ -1386,14 +1410,14 @@ function townBarHtml() {
     return `<div class="town-bar-group"><span class="tile-kicker">Tarefall</span>${townGoldHtml()}</div>`
         + (townUpgradesHidden() ? `<button class="town-upgrades-show" data-town-upgrades-toggle data-tip="Show Town Upgrades" aria-label="Show Town Upgrades"></button>`
             : `<div class="town-bar-upgrades"><div class="town-upgrades-title">Town Upgrades<button class="town-upgrades-hide" data-town-upgrades-toggle data-tip="Hide" aria-label="Hide Town Upgrades"></button></div>${Object.keys(townUpgrades).map(upgrade).join("")}</div>`)
-        + `<div class="town-bar-group town-bar-services">${serviceLinksHtml()}</div>`
 }
 
 function renderExpedition() {
     const labShown = expeditionShowsLabyrinth();
-    // The Labyrinth's links add Prestige (T) once Infinite Tier is open; redrawn when its badge or state changes.
+    // The service band adds Prestige (T) once Infinite Tier is open; redrawn when its badge or state changes.
     const linksKey = [infiniteUnlocked(), prestigeUnlocked(), prestigePointsFree(), prestigeOpen].join();
-    if (el("labServices").dataset.key !== linksKey) { el("labServices").innerHTML = serviceLinksHtml() + prestigeLinkHtml(); el("labServices").dataset.key = linksKey }
+    if (el("svcLinks").dataset.key !== linksKey) { el("svcLinks").innerHTML = serviceLinksHtml() + prestigeLinkHtml(); el("svcLinks").dataset.key = linksKey }
+    el("seeWorldMapButton").hidden = !labShown;
     el("seeWorldMapButton").disabled = Boolean(player.mapRun);
     el("seeWorldMapButton").dataset.tip = player.mapRun ? "Finish or abandon your map first" : "";
     if (labShown) worldMapOpen = false;
@@ -1906,7 +1930,7 @@ function drawPassiveTree(changes) {
     const respecButton = el("passiveRespecButton");
     respecButton.setAttribute("aria-pressed", passiveRespecMode);
     respecButton.dataset.tip = `Respec: refunds ${refundCost ? `cost ${refundCost.toLocaleString()} gold per point` : "are free until level 10"}. Click passive or Brilliance nodes you hold to mark them, and every node that depends on them, for refund, then Apply.`;
-    setHtml("webControls", `<button type="button" data-web-zoom="in" aria-label="Zoom in">+</button><button type="button" data-web-zoom="out" aria-label="Zoom out">−</button><button type="button" data-web-zoom="reset" data-tip="Back to the home view, centred on the Heart">Centre</button>`
+    setHtml("webControls", `<button type="button" data-web-zoom="in" aria-label="Zoom in">+</button><button type="button" data-web-zoom="out" aria-label="Zoom out">−</button><button type="button" data-web-zoom="reset" data-tip="Back to the home view, centred on the Heart">Center</button>`
         + (webOpen ? `<button type="button" data-web-zoom="close">Minimize</button>` : `<button type="button" data-web-zoom="open">Maximize</button>`));
     setHtml("passiveBottom", `<details class="tree-bonuses"><summary>Total bonuses from your passive tree</summary>${bonuses ? `<ul>${bonuses}</ul>` : `<p class="tiny">No points allocated yet.</p>`}</details>`);
     el("passiveView").querySelector(".content-panel").classList.toggle("web-open", webOpen);
@@ -1992,10 +2016,10 @@ function setWebOpen(open) {
 function renderInfiniteBar() {
     const rank = getInfiniteRank(),
         into = player.infiniteKills % INFINITE_KILLS_PER_RANK,
-        tip = `×${formatNumber(infiniteMore())} more Life, Energy Shield, Armour, Evasion and Damage · +${INFINITE_RANK_YIELD * rank}% Quantity and Rarity in Infinite maps · Next reward at rank ${(Math.floor(rank / INFINITE_REWARD_EVERY) + 1) * INFINITE_REWARD_EVERY} · Level Milestones +${Math.round(milestoneBonus() * 100)}%\nEach rank: +${Math.round(INFINITE_RANK_MORE * 100)}% more Life, Energy Shield, Armour, Evasion and Damage, and +${INFINITE_RANK_YIELD}% Item Quantity and Rarity in Infinite maps. Every ${INFINITE_REWARD_EVERY} ranks: a reward. Infinite monsters scale too, but slower.`;
-    return `<div class="web-infinite-body" data-tip="${escapeHtml(tip)}"><b>Infinite Tier · Rank ${rank}</b>`
+        tip = `×${formatNumber(infiniteMore())} more Life, Energy Shield, Armour, Evasion and Damage · +${INFINITE_RANK_YIELD * rank}% Quantity and Rarity in Ruin maps · Next reward at Ruin ${(Math.floor(rank / INFINITE_REWARD_EVERY) + 1) * INFINITE_REWARD_EVERY} · Level Milestones +${Math.round(milestoneBonus() * 100)}%\nEach rank: +${Math.round(INFINITE_RANK_MORE * 100)}% more Life, Energy Shield, Armour, Evasion and Damage, and +${INFINITE_RANK_YIELD}% Item Quantity and Rarity in Ruin maps. Every ${INFINITE_REWARD_EVERY} ranks: a reward. Ruin monsters scale too, but slower.`;
+    return `<div class="web-infinite-body" data-tip="${escapeHtml(tip)}"><b>Ruin ${rank}</b>`
         + `<span class="web-infinite-track"><span style="width:${(into / INFINITE_KILLS_PER_RANK * 100).toFixed(1)}%"></span></span>`
-        + `<span>${(INFINITE_KILLS_PER_RANK - into).toLocaleString()} packs to rank ${rank + 1}</span></div>`
+        + `<span>${infiniteAtPeak() ? `${(INFINITE_KILLS_PER_RANK - into).toLocaleString()} packs to Ruin ${rank + 1}` : `Held at Ruin ${infiniteRunRank()}`}</span></div>`
 }
 
 // Passive search: outlines every web and Brilliance node whose name or text contains the query (any case).
@@ -2120,6 +2144,7 @@ function closePathPicker() {
 // Shows the "keep or discard" modal for the first queued item, or hides it when the queue is empty.
 function updateLootModal() {
     const incoming = lootQueue[0];
+    if (incoming && el("fullInventoryModal").hidden && handsBusy()) return whenHandsFree(updateLootModal);
     el("fullInventoryModal").hidden = !incoming;
     if (!incoming) return;
     const waiting = lootQueue.length - 1, armed = armedButton === "discard:incoming";
@@ -2216,6 +2241,7 @@ function renderAll() {
     renderCompany();
     renderCodexButton();
     renderCodex();
+    if (confirmRun && player.mapRun !== confirmRun) closeConfirmPopup(false); // a map's own question goes when the map does
     if (!el("passiveView").hidden) renderPassiveTree();
     updateHints()
 }

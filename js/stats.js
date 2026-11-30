@@ -359,18 +359,21 @@ function pruneMasteries() { player.masteries = sanitizeMasteries(player.masterie
 function computePassiveStats() {
     const stats = Object.fromEntries(Object.keys(passiveStatLabels).map(key => [key, 0])),
         nodes = getClassTree().nodes,
-        // Atanhoa Clasp doubles every passive bonus, but not the downsides (negative values, or a penalty stat) or Keystones.
+        // Atanhoa Clasp doubles every numeric passive bonus, Keystones included, but not the downsides (negative values,
+        // or a penalty stat) or on/off flags (Chaos Inoculation, Blood Magic).
         passiveMore = 1 + uniqueStat("passiveMore"),
-        isUpside = (stat, value) => value > 0 && !PASSIVE_PENALTY_STATS.includes(stat);
+        isUpside = (stat, value) => value > 0 && !PASSIVE_PENALTY_STATS.includes(stat) && passiveStatLabels[stat]?.kind !== "flag";
     Object.entries(player.passives).forEach(([key, rank]) => {
         const node = nodes[key];
         if (!node || !(rank > 0)) return;
-        Object.entries(node.stats).forEach(([stat, value]) => stats[stat] = (stats[stat] || 0) + value * rank * (isUpside(stat, value) && node.kind !== "keystone" ? passiveMore : 1))
+        Object.entries(node.stats).forEach(([stat, value]) => stats[stat] = (stats[stat] || 0) + value * rank * (isUpside(stat, value) ? passiveMore : 1))
     });
     Object.keys(player.masteries || {}).forEach(key => {
         const index = masteryChoice(key), effect = index !== undefined && passiveMasteries[nodes[key].mastery].effects[index];
         if (effect) Object.entries(effect).forEach(([stat, value]) => stats[stat] = (stats[stat] || 0) + value * (isUpside(stat, value) ? passiveMore : 1))
     });
+    // Engine caps still hold after the Clasp: Recoup is at most RECOUP_MAX.
+    stats.recoup = Math.min(stats.recoup, RECOUP_MAX);
     // Brilliance home and pathing nodes add their small stats here (Atanhoa Clasp doesn't double them).
     Object.keys(player.brilliance || {}).forEach(key => {
         const node = getBrillianceNodes()[key];
@@ -402,6 +405,10 @@ function milestoneBonus() { return getMilestones() * MILESTONE_BONUS }
 // infiniteMore() multiplies Life, ES, Armour, Evasion and Damage everywhere, infiniteEnemyMore() Infinite monsters.
 function infiniteUnlocked() { return Boolean(player?.labyrinth?.bossesDefeated.includes(MAX_MAP_TIER)) }
 function getInfiniteRank() { return Math.floor((player?.infiniteKills || 0) / INFINITE_KILLS_PER_RANK) }
+// The rank Infinite maps, Mindscapes and the Depths run at: your peak (getInfiniteRank), or lower while held there
+// (player.infiniteHold). Your own bonus, Prestige points and rank rewards always follow the peak; packs only count at it.
+function infiniteRunRank() { const peak = getInfiniteRank(), hold = player?.infiniteHold; return Number.isInteger(hold) ? Math.min(hold, peak) : peak }
+function infiniteAtPeak() { return infiniteRunRank() === getInfiniteRank() }
 // rank: another rank than yours (a Mindscape's monsters scale as rank + MINDSCAPE_RANK_STEP).
 function infiniteMore(rank = getInfiniteRank()) { return 1 + INFINITE_RANK_MORE * rank }
 function infiniteEnemyMore(rank = getInfiniteRank()) { return infiniteMore(rank) ** INFINITE_ENEMY_EXPONENT * INFINITE_ENEMY_GROWTH ** rank }
@@ -682,11 +689,11 @@ const unflinchingCap = lost => getPassiveStats().unflinching > 0 ? Math.min(lost
 const usingBow = () => getEquippedItem("weapon")?.type === "Bow";
 function hasChaosInoculation() { return getPassiveStats().chaosInoculation > 0 }
 // Life states, shared by every "while at Full Life" / "while on Low Life" effect. Full Life: Life is at its cap
-// (reserved Life excluded). Low Life: below LOW_LIFE of maximum Life, reserved Life counting as missing.
+// (reserved Life excluded). Low Life: LOW_LIFE of maximum Life or less, reserved Life counting as missing.
 // Chaos Inoculation (1 Life) is always at Full Life and never on Low Life.
 const LOW_LIFE = .5;
 const atFullLife = () => player.hp >= getLifeCap();
-const onLowLife = () => player.hp < getMaxHp() * LOW_LIFE;
+const onLowLife = () => player.hp <= getMaxHp() * LOW_LIFE;
 
 // Multiplier on skill costs from Path downsides.
 function brillianceCostMore() { return (1) * (1 + brillianceValue("brl_ancientLeylines", "cost")) * (1 + brillianceValue("brl_entropicBloom", "cost")) }
@@ -824,11 +831,16 @@ function armySkill(skill, mastered) {
 function reservationEfficiency() { return Math.max(0, (getGearStats().reservationEff || 0) + (usingArmy() && skillsMastered() ? MINION_MASTERED_EFFICIENCY : 0)) }
 
 // Share of maximum Mana an army of `count` reserves (never more than 100%).
-const armyReservePct = (count, efficiency = reservationEfficiency()) => (MINION_RESERVE_BASE + MINION_RESERVE_EACH * count) / (1 + efficiency);
+// Grimrot's Mindgraft: minions reserve nothing and cost no upkeep, and you can raise MINDGRAFT_MINIONS of them.
+const MINDGRAFT_MINIONS = 20;
+const armyReservePct = (count, efficiency = reservationEfficiency()) => uniqueStat("minionFree") ? 0 : (MINION_RESERVE_BASE + MINION_RESERVE_EACH * count) / (1 + efficiency);
+// Minions fighting right now (0 without Raise Army): Grimrot's Mindgraft's Spell Damage and Cast Speed count them.
+const activeMinions = () => usingArmy() ? armyFighting() : 0;
 
 // The most minions you can actually use: the reservation (with your aura's) stays within 100% of maximum Mana and, without
 // Eldritch Battery, leaves enough Mana to pay one second of their upkeep plus one cast (Rune of Sacrifice's cost). Always at least 1.
 function minionCap() {
+    if (uniqueStat("minionFree")) return MINDGRAFT_MINIONS; // Grimrot's Mindgraft: a flat cap, no Mana needed
     if (getTotalMana() <= 0) return 1; // no Mana (Blood Magic): a single minion
     const efficiency = reservationEfficiency(),
         total = getTotalMana(),
@@ -849,6 +861,7 @@ const armyCount = () => clamp(Math.floor(armyState().count) || 1, 1, minionCap()
 
 // Mana each minion costs per second while you fight: MINION_UPKEEP_PCT of total maximum Mana (Mana cost reductions and cost increases apply).
 function armyUpkeepEach() {
+    if (uniqueStat("minionFree")) return 0;
     return MINION_UPKEEP_PCT * getTotalMana() * (1 - Math.min(.5, getPassiveStats().manaCostReduction + getGearStats().manaCostReduction + runeStat("manaCost"))) * brillianceCostMore()
 }
 
@@ -915,8 +928,9 @@ const auraHeld = key => heldAuras().includes(key);
 // Ossuary Mantle: Discipline has no effect on its wearer.
 const auraStat = key => heldAuras().reduce((sum, aura) => sum + (aura === "discipline" && uniqueStat("noDiscipline") ? 0 : auraValue(aura, key)), 0);
 // Share an aura reserves after gear Mana Reservation Efficiency (Raise Army's level 40 mastery is for minions only).
+// Blood Magic: Life is reserved at the aura's full share, since Mana Reservation Efficiency never touches Life (PoE).
 // With no key: every Aura you hold together.
-const auraReservePct = key => key === undefined ? heldAuras().reduce((sum, aura) => sum + auraReservePct(aura), 0) : auras[key] ? Math.min(1, auras[key].reserve / (1 + Math.max(0, getGearStats().reservationEff || 0))) : 0;
+const auraReservePct = key => key === undefined ? heldAuras().reduce((sum, aura) => sum + auraReservePct(aura), 0) : auras[key] ? Math.min(1, auras[key].reserve / (1 + (usingBloodMagic() ? 0 : Math.max(0, getGearStats().reservationEff || 0)))) : 0;
 // Blood Magic reserves Life instead of Mana (see getLifeCap).
 const auraManaPct = () => usingBloodMagic() ? 0 : auraReservePct();
 const auraLifePct = () => usingBloodMagic() ? auraReservePct() : 0;
@@ -1039,7 +1053,7 @@ function attackSpeedMore() {
 // Increased Cast Speed, without Power Charges (the Witch's Power Charge chance scales from this).
 function castSpeedIncrease(sustained = false) {
     const gear = getGearStats();
-    return gear.castSpeed / 100 + getPassiveStats().castSpeed + uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + KNELL_SPEED * knellTolls(sustained) + .15 * hhStacks("hasty") + runeStat("speed")
+    return gear.castSpeed / 100 + getPassiveStats().castSpeed + uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + KNELL_SPEED * knellTolls(sustained) + .15 * hhStacks("hasty") + runeStat("speed") + uniqueStat("minionSpellSpeed") * activeMinions()
 }
 
 function getSkillInterval(skill = getSkillStats(player.skill), sustained = false) { return skill.cooldown / getSpeedMultiplier(skill, sustained) }
@@ -1117,7 +1131,7 @@ function rawCritChance(skill = getSkillStats(player.skill), sustained = false) {
     if (cannotCrit()) return 0;
     const passives = getPassiveStats(),
         spellMore = skill.type === "spell" ? 1 + passives.spellCritMore : 1; // Glass Cannon
-    return clamp((classes[player.classKey].crit + getGearStats().crit + getGearStats().surgeon + passives.crit + (skill.type === "spell" ? passives.spellCrit : 0) + uniqueStat("critFlat") + runeStat("crit") + 10 * hhStacks("deadeye") + (skill.effects?.critBonus || 0) + POWER_CRIT * powerCharges(sustained)) * spellMore, 0, 100)
+    return clamp((classes[player.classKey].crit + getGearStats().crit + getGearStats().surgeon + passives.crit + (skill.type === "spell" ? passives.spellCrit : 0) + uniqueStat("critFlat") + runeStat("crit") + 10 * hhStacks("deadeye") + (skill.effects?.critBonus || 0) + POWER_CRIT * powerCharges(sustained)) * spellMore * (1 + uniqueStat("critIncreased")), 0, 100)
 }
 
 // Hunter's Mark: Bow Attack crit chance above the cap becomes Critical Damage.
@@ -1132,7 +1146,8 @@ function getCritChance(skill = getSkillStats(player.skill), sustained = false) {
     // Rune of Ruin halves it.
     if (runeStat("critHalved")) chance /= 2;
     // The Rune of Fortune: Lucky (rolled twice, the better kept).
-    if (getPassiveStats().luckyCrit || runeStat("luckyCrit")) chance = Math.round(1000 * (1 - (1 - chance / 100) ** 2)) / 10;
+    // Hunter's Vigil: Lucky while at maximum Frenzy Charges.
+    if (getPassiveStats().luckyCrit || runeStat("luckyCrit") || (uniqueStat("frenzyLuckyCrit") && atMaxCharges(frenzyCharges(skill, sustained), maxFrenzyCharges(), sustained))) chance = Math.round(1000 * (1 - (1 - chance / 100) ** 2)) / 10;
     return chance
 }
 
@@ -1273,6 +1288,23 @@ function attributeAddedDamage(skill, split, average = false) {
     }, 0)
 }
 
+// War-God's Morningstar: Attacks gain STR_PHYS_ADDED Physical Damage per ATTR_ADDED_PER Strength. Minions gain nothing.
+const STR_PHYS_ADDED = [5, 10];
+function strPhysAttackDamage(average = false) {
+    if (!uniqueStat("strPhysAttack") || skills[player.skill]?.minion) return 0;
+    const steps = Math.floor(getAttribute("str") / ATTR_ADDED_PER) * uniqueStat("strPhysAttack");
+    return average ? steps * (STR_PHYS_ADDED[0] + STR_PHYS_ADDED[1]) / 2 : roll(steps * STR_PHYS_ADDED[0], steps * STR_PHYS_ADDED[1])
+}
+// Will of the Cosmos: overcapMore more Damage per OVERCAP_STEP% of Fire, Cold, Lightning and Chaos Resistance over their caps.
+const OVERCAP_STEP = 3;
+function overcapMore() {
+    if (!uniqueStat("overcapMore")) return 1;
+    const res = getResistances(), over = ["fire", "cold", "lightning", "chaos"].reduce((sum, type) => sum + Math.max(0, res.raw[type] - res.max[type]), 0);
+    return 1 + uniqueStat("overcapMore") * Math.floor(over / OVERCAP_STEP)
+}
+// A charge count at its maximum. Estimates hold average charges, so they count from half a charge short.
+const atMaxCharges = (count, max, sustained = false) => max > 0 && count >= max - (sustained ? .5 : 1e-9);
+
 // Rune of the Kindled Beam's full beam counts for roughly this share of damage in averaged estimates.
 const EXECUTE_SHARE = .35;
 
@@ -1298,13 +1330,13 @@ function calculateHitDamage(skill, mode = "roll", target = enemy) {
     const weaponRoll = average ? (base.minDamage + base.maxDamage) / 2 : roll(base.minDamage, base.maxDamage),
         hitBase = isSpell ?
             getSpellBase() + gear.spellDamage + passives.spellDamage + player.town.cult * townUpgrades.cult.damage + shockedKillDamage(average) + (skill.minionType ? getTotalMana() * minionTypes[skill.minionType].manaDamage : 0) + (skill.effects?.esDamage ? getMaxEs() * skill.effects.esDamage : 0) + runeAddedDamage() :
-            weaponRoll + gear.damage + passives.damage + player.town.blacksmith * townUpgrades.blacksmith.damage + uniqueStat("flatPhysAttack") + shockedKillDamage(average) + (uniqueStat("physPerArmour") ? Math.floor(getArmour() * uniqueStat("physPerArmour")) : 0) + (skill.effects?.armourDamage ? getArmour() * skill.effects.armourDamage : 0) + defenceDamage(skill) + runeAddedDamage() + addedChaos;
+            weaponRoll + gear.damage + passives.damage + player.town.blacksmith * townUpgrades.blacksmith.damage + uniqueStat("flatPhysAttack") + strPhysAttackDamage(average) + shockedKillDamage(average) + (uniqueStat("physPerArmour") ? Math.floor(getArmour() * uniqueStat("physPerArmour")) : 0) + (skill.effects?.armourDamage ? getArmour() * skill.effects.armourDamage : 0) + defenceDamage(skill) + runeAddedDamage() + addedChaos;
     const split = damageSplit(skill);
     let damage = (hitBase + attributeAddedDamage(skill, split, average) + statValue * skill.coefficient + skill.flat) * getSkillDamageScale(skill);
     if (!average) damage *= .86 + Math.random() * .28;
     // Reverberation Rod (with another Depths Unique): more Spell Damage per living member of the pack.
     const packMembers = target && !target.boss ? packBarLife(target).filter(life => life >= 1).length : 0;
-    let increased = (isSpell ? gear.spell + passives.spell + uniqueStat("spellIncreased") + uniqueStat("spellPerPackMember") * packMembers + uniqueStat("spellPerPower") * powerCharges(average) + uniqueStat("spellPerEs") * Math.floor(getMaxEs() / 400) : 0) + milestoneBonus() + passives.damageIncreased + runeStat("damage") + uniqueStat("damageIncreased") + gear.globalDamage / 100 + uniqueStat("globalDamage") + CHARGE_DAMAGE / 100 * chargeCount(skill, average);
+    let increased = (isSpell ? gear.spell + passives.spell + uniqueStat("spellIncreased") + uniqueStat("spellPerPackMember") * packMembers + uniqueStat("spellPerPower") * powerCharges(average) + uniqueStat("spellPerEs") * Math.floor(getMaxEs() / 400) + uniqueStat("minionSpellSpeed") * activeMinions() : 0) + milestoneBonus() + passives.damageIncreased + runeStat("damage") + uniqueStat("damageIncreased") + gear.globalDamage / 100 + uniqueStat("globalDamage") + CHARGE_DAMAGE / 100 * chargeCount(skill, average);
     if (!isSpell) increased += gear.attackDamage;
     increased += attributeKeystoneDamage();
     // Damage converted from Physical keeps Physical increases and adds its new type's (PoE 1 style).
@@ -1325,7 +1357,7 @@ function calculateHitDamage(skill, mode = "roll", target = enemy) {
         if (onLowLife()) increased += passives.lowLifeDamage + uniqueStat("lowLifeDamage");
         if (split.Chaos && buffStacks("brokenFaith")) increased += uniqueStat("brokenFaith") * split.Chaos;
     }
-    return damage * Math.max(0, 1 + increased) * uniqueHitMore(skill, average) * keystoneHitMore(skill, split, average) * (1 + (classes[player.classKey].damageMore || 0)) * (1 - mapModTotal("playerDamage") / 100) * uniqueStat("damageMore") * (1 + gear.twistedDamageMore / 100) * (isElementalSkill(skill) ? 1 + uniqueStat("elementalMore") : 1) * hhDamageMore() * (1 + KNELL_DAMAGE * knellTolls(average)) * (1 + uniqueStat("enduranceDamageMore") * enduranceCharges(average)) * (1 + uniqueStat("frenzyDamageMore") * frenzyCharges(skill, average)) * (skill.effects?.shieldMore && hasShield() ? 1 + skill.effects.shieldMore : 1) * (skill.effects?.blockMore ? 1 + skill.effects.blockMore * getBlockChance() : 1) * (skill.target ? 1 : 1 + SINGLE_TARGET_MORE) * statStackMore(skill) * (1 + physicalGain(skill)) * brillianceDamageMore(skill, split, target, average) * runeMoreFactor(skill, average, split) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore() * prestigeDamageMore()
+    return damage * Math.max(0, 1 + increased) * uniqueHitMore(skill, average) * keystoneHitMore(skill, split, average) * (1 + (classes[player.classKey].damageMore || 0)) * (1 - mapModTotal("playerDamage") / 100) * uniqueStat("damageMore") * (1 + gear.twistedDamageMore / 100) * (isElementalSkill(skill) ? 1 + uniqueStat("elementalMore") : 1) * hhDamageMore() * (1 + KNELL_DAMAGE * knellTolls(average)) * (1 + uniqueStat("enduranceDamageMore") * enduranceCharges(average)) * (skill.tags?.includes("Melee") ? 1 + uniqueStat("meleeEnduranceMore") * enduranceCharges(average) : 1) * overcapMore() * (1 + uniqueStat("frenzyDamageMore") * frenzyCharges(skill, average)) * (skill.effects?.shieldMore && hasShield() ? 1 + skill.effects.shieldMore : 1) * (skill.effects?.blockMore ? 1 + skill.effects.blockMore * getBlockChance() : 1) * (skill.target ? 1 : 1 + SINGLE_TARGET_MORE) * statStackMore(skill) * (1 + physicalGain(skill)) * brillianceDamageMore(skill, split, target, average) * runeMoreFactor(skill, average, split) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore() * prestigeDamageMore()
 }
 
 // Unique "more" damage on hits (New Uniques, 25 November 2026). Each reads one item, so copies never stack:
@@ -1397,7 +1429,9 @@ function repeatChance(skill) {
     const passives = getPassiveStats();
     return Math.min(MAX_REPEAT_CHANCE, (skill.type === "spell" ? passives.doubleCast + uniqueStat("foxEcho") + uniqueStat("novaRepeat") : passives.doubleStrike + (getEquippedItem("weapon")?.type === "Bow" ? passives.bowDoubleStrike : 0) + (skill.tags?.includes("Melee") ? passives.meleeDoubleStrike : 0)) + runeRepeat(skill) + (skill.minion ? brillianceValue("brl_boneCommander", "chance") : 0))
 }
-function extraHitChance(skill) { return repeatChance(skill) + (skill.type === "spell" ? 0 : twinArrowChance()) }
+function extraHitChance(skill, sustained = true) { return repeatChance(skill) + (skill.type === "spell" ? clutchRepeat(skill, sustained) : twinArrowChance()) }
+// Archmage's Clutch: at maximum Power Charges every Spell repeats once more (outside MAX_REPEAT_CHANCE).
+const clutchRepeat = (skill, sustained = false) => skill.type === "spell" && uniqueStat("maxPowerRepeat") && atMaxCharges(powerCharges(sustained), maxPowerCharges(), sustained) ? 1 : 0;
 
 // ----- Defences -----
 
@@ -1438,7 +1472,7 @@ function getArmour() {
     const fullLife = uniqueStat("fullLifeArmour") && atFullLife() ? uniqueStat("fullLifeArmour") : 0,
         gluttony = uniqueStat("regenToArmour") * getRawLifeRegen();
     // Iron Reflexes: your Evasion Rating counts as Armour too.
-    return (usingIronReflexes() ? getEvasion() : 0) + Math.max(0, Math.round((flat + gluttony) * (1 + strengthArmourPct() + passives.armourPct + gear.armourPct + runeStat("armourPct") + auraStat("armourPct") + fullLife + gear.globalDefences / 100 + uniqueStat("globalDefences")) * (1 - mapModTotal("playerArmour") / 100) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore()))
+    return (usingIronReflexes() ? getEvasion() : 0) + Math.max(0, Math.round((flat + gluttony) * (1 + strengthArmourPct() + passives.armourPct + gear.armourPct + runeStat("armourPct") + auraStat("armourPct") + fullLife + gear.globalDefences / 100 + uniqueStat("globalDefences") + uniqueStat("armourIncreased")) * (1 - mapModTotal("playerArmour") / 100) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore()))
 }
 
 // Resistances as totals (raw), after the zone penalty and cap (effective), and their caps.
@@ -1451,7 +1485,7 @@ function getResistances(zoneKey = player.zone) {
         // Elemental Sovereignty and Frenzied Hunt move the cap; Ancestral Ward holds it at 75%.
         uncapped = BASE_MAX_RES + passives.maxRes + gear.twistedMaxRes + uniqueStat("maxResAll") + brillianceValue("brl_elementalSovereignty", "max", false) - brillianceValue("brl_frenzied", "res", false),
         elementalCap = uncapped;
-    const bonus = uniqueStat("elementalResFlat") + runeStat("elementalRes") + auraStat("elementalRes") + ENDURANCE_RES * enduranceCharges() - brillianceValue("brl_elementalSovereignty", "res", false),
+    const bonus = uniqueStat("elementalResFlat") - uniqueStat("elementalResLoss") + runeStat("elementalRes") + auraStat("elementalRes") + ENDURANCE_RES * enduranceCharges() - brillianceValue("brl_elementalSovereignty", "res", false),
         raw = {
         fire: gear.fireRes + gear.elementalRes + passives.elementalRes + bonus,
         cold: gear.coldRes + gear.elementalRes + passives.elementalRes + bonus,
@@ -1557,16 +1591,20 @@ function getHitMultiplier(type, rawHit, zoneKey = player.zone, ignoreArmour = fa
     }
     else {
         taken = 1 - getResistances(zoneKey).effective[type] / 100;
-        if (type !== "chaos" && passives.armourVsElemental > 0) taken *= 1 - armourReduction(armour, rawHit) * passives.armourVsElemental;
+        // The Unbroken: all of your Armour.
+        const vsElemental = Math.min(1, passives.armourVsElemental + uniqueStat("armourVsElemental"));
+        if (type !== "chaos" && vsElemental > 0) taken *= 1 - armourReduction(armour, rawHit) * vsElemental;
         // Dran's Eye: increased Chaos Damage taken. Tarefall Bastion Girdle: Armour at half value (its own path, no physical reduction).
         if (type === "chaos") taken *= (1 + uniqueStat("chaosTaken")) * (1 - armourReduction(armour, rawHit) * uniqueStat("chaosArmour"))
     }
     // Damage Reduction, Brilliance, Fortify and Army Guard together leave at least HIT_TAKEN_FLOOR of a hit.
-    return Math.max(0, taken) * Math.max(HIT_TAKEN_FLOOR, (1 - getDamageReduction()) * brillianceHitTaken() * fortifyTaken() * armyGuardTaken()) * (unevadable ? 1 : 1 - grazeLess())
+    return Math.max(0, taken) * Math.max(HIT_TAKEN_FLOOR, (1 - getDamageReduction()) * brillianceHitTaken() * fortifyTaken() * armyGuardTaken()) * (unevadable ? 1 : 1 - grazeLess()) * (1 - absorbLess())
 }
 
 // Ranger: a hit that isn't evaded still deals less damage, by RANGER_GRAZE of the chance to Evade (counted up to GRAZE_EVADE_CAP).
 const grazeLess = () => uniqueStat("noGraze") ? 0 : (classes[player.classKey]?.graze || 0) * Math.min(getEvadeChance(), GRAZE_EVADE_CAP) / 100;
+// Witch: Absorb, less damage from every hit, fading as her whole pool (max Life + ES before reservation) grows.
+const absorbLess = () => { const absorb = classes[player.classKey]?.absorb || 0; return absorb && absorb * WITCH_ABSORB_POOL / (WITCH_ABSORB_POOL + getMaxHp() + getTotalEs()) };
 
 // Fortify: Marauder Melee hits without a shield grant it (with a shield, his Blocks do), for less damage taken from Hits.
 // The Rune of Fortitude gives any class a chance on Melee hits; it and Warpaint raise its effect.
@@ -1621,13 +1659,20 @@ function enemyHitAt(zoneKey, playerLevel) {
     return Math.floor(zone.damage * (1 + (level - zone.min) * .08))
 }
 
+// Campaign packs' extra hit damage (ZONE_PACK_DAMAGE_MORE), eased in over a zone's first ZONE_ENTRY_LEVELS levels.
+function zonePackDamageMore(zoneKey, playerLevel) {
+    const zone = zones[zoneKey],
+        ramp = Math.min(1, Math.max(0, (clamp(playerLevel, zone.min, zone.max) - zone.min) / ZONE_ENTRY_LEVELS));
+    return 1 + (ZONE_PACK_DAMAGE_MORE - 1) * ramp
+}
+
 // The monsters Effective Life is measured against: the open map's (its biome's monsters, hit size, crit
 // chance and extra elemental damage mods) or the zone's at your level, with uniques' and Tormented scaling.
 function ehpEnemies(zoneKey = player.zone) {
     const run = player.mapRun,
         zone = zones[run ? labyrinthBiomes[run.biome].zone : zoneKey],
         level = run ? MAX_LEVEL + run.tier : clamp(player.level, zone.min, zone.max),
-        hit = run ? Math.floor(enemyHitAt("wastes", MAX_LEVEL) * mapMonsterDamage(run)) : Math.floor(enemyHitAt(zoneKey, player.level) * ZONE_PACK_DAMAGE_MORE);
+        hit = run ? Math.floor(enemyHitAt("wastes", MAX_LEVEL) * mapMonsterDamage(run)) : Math.floor(enemyHitAt(zoneKey, player.level) * zonePackDamageMore(zoneKey, player.level));
     return {
         name: run ? run.name : zone.name.split(": ").pop(),
         types: zone.enemies.map(foe => foe.type),
@@ -1705,7 +1750,7 @@ function createZoneEnemy() {
         variance = .90 + Math.random() * .20,
         hp = Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1) * scale * variance),
         foe = zone.enemies[roll(0, zone.enemies.length - 1)];
-    return { name: foe.name, damageType: foe.type, zoneKey: player.zone, level, hp, maxHp: hp, damage: Math.floor(enemyHitAt(player.zone, player.level) * ZONE_PACK_DAMAGE_MORE * (zone.packDamage || 1)), crit: 5 }
+    return { name: foe.name, damageType: foe.type, zoneKey: player.zone, level, hp, maxHp: hp, damage: Math.floor(enemyHitAt(player.zone, player.level) * zonePackDamageMore(player.zone, player.level) * (zone.packDamage || 1)), crit: 5 }
 }
 
 // Damage type for an enemy name (used for saved enemies from before damage types existed).

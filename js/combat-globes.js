@@ -422,8 +422,8 @@
         col.insertAdjacentHTML("afterbegin", `<div class="gl-panel-head"><h3 class="gl-grip">Character</h3><span><button type="button" class="gl-ctl gl-lock" data-tip="Lock in place: clicks pass through. Hover the padlock to unlock.">${svg("M3.5 6.5h7v6h-7zM5 6.5V4.5a2 2 0 0 1 4 0v2")}</button><button type="button" class="gl-ctl gl-pop">Pop Out</button></span></div>`);
         col.insertAdjacentHTML("beforeend", `<div class="gl-panel-foot"><button type="button" class="gl-ctl gl-reattach">Reattach</button></div>`);
         q("#combatView .exile-column > .fighter").insertAdjacentHTML("afterbegin", `<button type="button" class="gl-ctl gl-mini-out" data-tip="Pop out Est. DPS and Effective Life">${svg("M8 2h4v4M12 2 7 7M10 9v3H2V4h3")}</button>`);
-        grid.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-hide" data-tip="Hide Panel (C)" aria-keyshortcuts="C">${svg("M8.5 3 4.5 7l4 4")}</button>`);
-        stage.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-show" data-tip="Character Panel (C)" aria-keyshortcuts="C">${svg("M5.5 3l4 4-4 4")}</button><div class="gl-top"></div>`
+        grid.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-hide" data-tip="Hide Panel (${hotkeyLabel("character")})" data-tip-key="Hide Panel ({key})" data-hotkey="character">${svg("M8.5 3 4.5 7l4 4")}</button>`);
+        stage.insertAdjacentHTML("beforeend", `<button type="button" class="gl-tab gl-show" data-tip="Character Panel (${hotkeyLabel("character")})" data-tip-key="Character Panel ({key})" data-hotkey="character">${svg("M5.5 3l4 4-4 4")}</button><div class="gl-top"></div>`
             + `<div class="gl-hud"><canvas class="gl-dock"></canvas><canvas class="gl-xp" data-tip=""></canvas><canvas class="gl-globe gl-life"></canvas><canvas class="gl-globe gl-mana"></canvas><div class="gl-val gl-life"></div><div class="gl-val gl-mana"></div></div>`
             + `<div class="gl-mini" hidden><div class="gl-mini-vals"></div><button type="button" class="gl-ctl gl-mini-in" data-tip="Put back in the panel">${svg("M3.5 3.5l7 7M10.5 3.5l-7 7")}</button></div><div class="gl-menu" hidden></div>`);
         el("combatView").append(q(".gl-mini")); // free of the Battleground: it can sit anywhere on the page
@@ -448,7 +448,7 @@
             const act = b.dataset.gl, p = prefs();
             if (act === "stats") { closeMenu(); openDetailedStats() }
             else if (act === "value") { closeMenu(); setPref({ hide: { ...p.hide, [gl.menuFor]: !p.hide[gl.menuFor] } }) }
-            else if (act === "res") { closeMenu(); delete gl.ease[gl.menuFor]; setPref({ hideRes: { ...p.hideRes, [gl.menuFor]: !hidesRes(gl.menuFor) } }) }
+            else if (act === "res") { closeMenu(); setSetting(RES_SETTING[gl.menuFor], !hidesRes(gl.menuFor)) }
             else { setPref({ scale: Math.round(clamp((p.scale || 1) + (act === "up" ? .05 : -.05), .75, 1.25) * 100) / 100 }); menuHtml() }
         });
         document.addEventListener("pointerdown", event => { if (!event.target.closest(".gl-menu")) closeMenu() });
@@ -497,7 +497,9 @@
     }
     // Hide Reservation (PoE): the globe fills to what you can use, leaving out the reserved stone. Mana always offers
     // it; Life only once something reserves Life (or it is already on).
-    const hidesRes = k => Boolean(prefs().hideRes?.[k]);
+    // Hide Reservation is Settings > Hide reserved Life / Mana, for every character; the globe's menu flips the same setting.
+    const RES_SETTING = { life: "hideResLife", mana: "hideResMana" }, hidesRes = k => Boolean(setting(RES_SETTING[k]));
+    onSetting(key => { if (Object.values(RES_SETTING).includes(key) && gl.built) { delete gl.ease.life; delete gl.ease.mana; values() } });
     const canHideRes = k => k === "mana" || hidesRes(k) || (gl.reserved?.[k] || 0) > 0;
     function unreserved(spec, k) {
         const f = spec.reservedFrac || 0;
@@ -579,7 +581,7 @@
         const zone = ZONE_LIGHT[player.mapRun ? "labyrinth" : player.zone] || ZONE_LIGHT.labyrinth;
         return {
             zone, ci, xp, xpKey: `${player.level}:${capped && infinite ? getInfiniteRank() : ""}`,
-            xpTip: infinite ? `Infinite Rank ${getInfiniteRank()}: ${(player.infiniteKills || 0) % INFINITE_KILLS_PER_RANK} / ${INFINITE_KILLS_PER_RANK} packs. ${formatBig(Math.round(perHour(infLog)))} packs per hour, ${formatNumber(perHour(infLog) / INFINITE_KILLS_PER_RANK)} Ranks per hour (last 10 minutes)` : capped ? "Experience: level cap" : `Experience: ${formatBig(player.xp)} / ${formatBig(player.xpNext)}. ${formatBig(Math.round(perHour(xpLog)))} XP per hour (last 10 minutes)`,
+            xpTip: infinite ? `Ruin ${getInfiniteRank()}: ${(player.infiniteKills || 0) % INFINITE_KILLS_PER_RANK} / ${INFINITE_KILLS_PER_RANK} packs. ${formatBig(Math.round(perHour(infLog)))} packs per hour, ${formatNumber(perHour(infLog) / INFINITE_KILLS_PER_RANK)} Ranks per hour (last 10 minutes)` : capped ? "Experience: level cap" : `Experience: ${formatBig(player.xp)} / ${formatBig(player.xpNext)}. ${formatBig(Math.round(perHour(xpLog)))} XP per hour (last 10 minutes)`,
             life: { kind: "life", ci, zone, level: ci ? (maxEs > 0 ? player.es / maxEs : 0) : player.hp / Math.max(1, maxHp), es: maxEs > 0 ? player.es / maxEs : 0, reservedFrac: ci ? 0 : auraLifePct() },
             mana: { kind: "mana", ci: false, zone, level: player.mana / Math.max(1, total), es: 0, reservedFrac: total > 0 ? res.mana / total : 0 },
             text: {
@@ -626,7 +628,7 @@
         if (!gl.on || !gl.g || !gl.values || document.hidden || el("combatView").hidden) return;
         if (now - gl.last < (gl.moving ? 15 : 48)) return wake();
         const dt = Math.min(.2, (now - gl.last) / 1000); gl.last = now;
-        const v = gl.values, t = now / 1000;
+        const v = gl.values, t = setting("reduceMotion") ? 0 : now / 1000; // Reduce motion stills the liquid
         gl.moving = false;
         if (gl.aim) gl.cursor = gl.cursor.map((c, i) => { // the glint glides after the cursor
             const a = gl.aim[i], f = 1 - Math.exp(-dt / .09), n = { x: c.x + (a.x - c.x) * f, y: c.y + (a.y - c.y) * f };

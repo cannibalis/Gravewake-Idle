@@ -286,8 +286,8 @@ function renderDepthsWindow() {
     if (sig === depthsUi.sig) return;
     depthsUi.sig = sig;
     Object.assign(root.style, { top: `${top}px`, height: `${height}px`, width: `${width}px`, left: `${Math.round((viewW() - width) / 2)}px` });
-    const strip = run ? `<span>Descended</span><span class="dia">◆</span><span>Room <b>${depthsRoomIndex(run)}</b> of ${depthsRoomCount(run)}</span><span class="dia">◆</span><span>Infinite rank <b>${depthsRank()}</b></span>`
-        : `<span>Hand <b>${view.board.hand.length}</b> room${view.board.hand.length === 1 ? "" : "s"}</span><span class="dia">◆</span><span>Infinite rank <b>${depthsRank()}</b></span><span class="dia">◆</span><span>${view.layout.band === "open" ? "An open board" : view.layout.band === "tight" ? "A tight board" : "A standard board"}</span>`;
+    const strip = run ? `<span>Descended</span><span class="dia">◆</span><span>Room <b>${depthsRoomIndex(run)}</b> of ${depthsRoomCount(run)}</span><span class="dia">◆</span><span>Ruin <b>${depthsRank()}</b></span>`
+        : `<span>Hand <b>${view.board.hand.length}</b> room${view.board.hand.length === 1 ? "" : "s"}</span><span class="dia">◆</span><span>Ruin <b>${depthsRank()}</b></span><span class="dia">◆</span><span>${view.layout.band === "open" ? "An open board" : view.layout.band === "tight" ? "A tight board" : "A standard board"}</span>`;
     root.innerHTML = `<div class="dw-top"><h3>Labyrinth Depths</h3><span class="sub">${run ? "The descent" : `${depthsEntries()} entr${depthsEntries() === 1 ? "y" : "ies"} stored`}</span><div class="strip">${strip}</div><button class="dw-x" data-depths="close" aria-label="Close">✕</button></div>
         <div class="dw-body"><div class="dw-side l">${dwLeft(view)}</div><div class="dw-centre">${dwBoardSvg(view, cell)}</div><div class="dw-side r">${dwRight(view)}</div></div>
         <div class="dw-tray" style="height:${trayH}px">${dwTray(view)}</div>`

@@ -138,7 +138,7 @@ const heroGoldSeen = { player: null, gold: 0 };
 let heroGoldPulse = null;
 function pulseHeroGold() {
     const node = el("heroGold");
-    if (!node.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!node.animate || setting("reduceMotion")) return;
     heroGoldPulse?.cancel();
     heroGoldPulse = node.animate([
         { transform: "scale(1)", textShadow: "0 0 0 rgba(241, 209, 138, 0)" },
@@ -153,7 +153,7 @@ function renderPlayer() {
         maxHp = getMaxHp(),
         maxMana = getMaxMana();
     const bonusLevels = getBonusLevels();
-    el("heroName").textContent = `${classTitle()} · Level ${player.level}${bonusLevels ? ` (+${bonusLevels})` : ""}${getInfiniteRank() > 0 ? ` · Infinite Rank ${getInfiniteRank()}` : ""}`;
+    el("heroName").textContent = `${classTitle()} · Level ${player.level}${bonusLevels ? ` (+${bonusLevels})` : ""}${getInfiniteRank() > 0 ? ` · Ruin ${getInfiniteRank()}` : ""}`;
     // Gold under the title on every screen (in full up to 9,999,999, then 12.3M; exact amount on hover).
     const gold = Math.floor(player.gold);
     setHtml("heroGold", `<span data-tip="${gold.toLocaleString("en-US")} gold"><b>${gold < 1e7 ? gold.toLocaleString("en-US") : formatBig(gold)}</b> gold</span>`);
@@ -185,7 +185,7 @@ function renderPlayer() {
     const capped = player.level === MAX_LEVEL, infinite = capped && infiniteUnlocked(),
         infInto = infinite ? (player.infiniteKills || 0) % INFINITE_KILLS_PER_RANK : 0;
     el("playerXpRow").hidden = capped && !infinite;
-    el("playerXpLabel").textContent = infinite ? `Infinite Rank ${getInfiniteRank()}` : "Experience";
+    el("playerXpLabel").textContent = infinite ? `Ruin ${getInfiniteRank()}` : "Experience";
     el("playerXpText").textContent = infinite ? `${infInto} / ${INFINITE_KILLS_PER_RANK} packs` : `${player.xp} / ${player.xpNext}`;
     el("playerHpBar").style.width = `${percent(player.hp,maxHp)}%`;
     const maxEs = getMaxEs();
@@ -282,13 +282,14 @@ function renderEnemy() {
     const type = enemy.damageType || "physical";
     const statuses = enemyStatusSummary();
     if (enemy.cleaved) statuses.push(`Cleaved ×${enemy.cleaved}`);
-    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Your Debuffs</span><span>${statuses.map(text => `<span class="kw-${ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${effectMarkup(escapeHtml(text))}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage), "", `One hit from this monster, before your defences`)}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life", "How much of each hit gets through your defences")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Infinite ×${formatNumber(Number(infiniteEnemyMore().toFixed(2)))} life, ×${formatNumber(Number(infiniteEnemyDamageMore().toFixed(2)))} damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Infinite rank and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
+    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Your Debuffs</span><span>${statuses.map(text => `<span class="kw-${text.startsWith("Aftershock") ? aftershockKw() : ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${effectMarkup(escapeHtml(text))}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage), "", `One hit from this monster, before your defences`)}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life", "How much of each hit gets through your defences")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Ruin ×${formatNumber(Number(infiniteEnemyMore(runInfiniteRank(run)).toFixed(2)))} life, ×${formatNumber(Number(infiniteEnemyDamageMore(runInfiniteRank(run)).toFixed(2)))} damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Ruin and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
 }
 
 // The enemy strip under the Battleground: figure-over-name tablets in two halves split by hairlines (see .el-* in styles.css).
 const tabletCell = (label, value, tint = "", title = "") => `<span class="el-tab${tint ? ` el-${tint}` : ""}"${title ? ` data-tip="${title}"` : ""}><b>${value}</b><em>${label}</em></span>`;
 // Muted colour of each debuff on the enemy, keyed by its first word (anything unlisted reads as physical).
-const ENEMY_STATUS_KW = { Frozen: "cold", Chilled: "cold", Shocked: "lightning", Aftershock: "lightning", Burning: "fire", Beam: "fire", Poison: "chaos", Wither: "chaos", Drained: "chaos" };
+// Aftershocks take their hit's damage type (aftershockKw).
+const ENEMY_STATUS_KW = { Frozen: "cold", Chilled: "cold", Shocked: "lightning", Burning: "fire", Beam: "fire", Poison: "chaos", Wither: "chaos", Drained: "chaos" };
 
 // Training Grounds results since you started: damage dealt per second of combat, average time to kill, falls.
 function trainingCells() {
@@ -385,7 +386,7 @@ function renderDetailedStats() {
         dr = getDamageReduction(),
         mom = passives.manaShield,
         lessTaken = (1 - dr) * .9 ** hhStacks("armoured"),
-        grazed = lessTaken * (1 - grazeLess()),
+        grazed = lessTaken * (1 - grazeLess()) * (1 - absorbLess()), // the class's own layer: Graze or Absorb
         bare = rawDamageToDeath(foes, () => 1),
         full = rawDamageToDeath(foes, ehpTaken),
         evade = getEvadeChance() / 100,
@@ -393,10 +394,10 @@ function renderDetailedStats() {
     steps.push(steps[4] / (1 - evade), steps[4] / ehpLanded());
     const ehp = getEffectiveHp(),
         esLeft = maxEs - full.spent.es >= 1 ? `; ${n(maxEs - full.spent.es)} Energy Shield is left when Life runs out, as part of each Chaos hit skips it` : "",
-        ehpDetail = from([["Life", bare.raw - bare.spent.es - bare.spent.mana], ["Energy Shield", bare.spent.es], ["Mana (Mind Over Matter)", bare.spent.mana], ["Damage Reduction", steps[1] - steps[0]], ["Graze", steps[2] - steps[1]], ["Resistances & immunities", steps[3] - steps[2]], ["Armour", steps[4] - steps[3]], ["Evasion", steps[5] - steps[4]], ["Block", steps[6] - steps[5]]]);
+        ehpDetail = from([["Life", bare.raw - bare.spent.es - bare.spent.mana], ["Energy Shield", bare.spent.es], ["Mana (Mind Over Matter)", bare.spent.mana], ["Damage Reduction", steps[1] - steps[0]], [classes[player.classKey].absorb ? "Absorb" : "Graze", steps[2] - steps[1]], ["Resistances & immunities", steps[3] - steps[2]], ["Armour", steps[4] - steps[3]], ["Evasion", steps[5] - steps[4]], ["Block", steps[6] - steps[5]]]);
 
     const res = getResistances(),
-        resBonus = uniqueStat("elementalResFlat") + runeStat("elementalRes") + ENDURANCE_RES * enduranceCharges(),
+        resBonus = uniqueStat("elementalResFlat") - uniqueStat("elementalResLoss") + runeStat("elementalRes") + ENDURANCE_RES * enduranceCharges(),
         resRow = (type, label, own) => type === "chaos" && hasChaosInoculation() ? row(`${label} Resistance`, "100%", "Immunity to Chaos Damage [Chaos Inoculation]", type) : row(`${label} Resistance`, `${res.effective[type]}%${res.raw[type] - (type === "chaos" ? res.chaosPenalty : res.penalty) !== res.effective[type] ? ` (${res.raw[type] - (type === "chaos" ? res.chaosPenalty : res.penalty)}%)` : ""}`, join(from([["Gear", own], ...(type !== "chaos" ? [["All Elemental (gear)", gear.elementalRes], ["Passives", passives.elementalRes], ["Runes", runeStat("elementalRes")], ["Aura", auraStat("elementalRes")], ["Uniques & charges", resBonus - runeStat("elementalRes")]] : [["Passives", passives.chaosRes], ["Aura", auraStat("chaosRes")]])], value => `${n(value)}%`), `total ${res.raw[type] - (type === "chaos" ? res.chaosPenalty : res.penalty)}%${(type === "chaos" ? res.chaosPenalty : res.penalty) ? ` after −${type === "chaos" ? res.chaosPenalty : res.penalty}% here` : ""}, max ${res.max[type]}%`), type);
 
     const armour = getArmour(),
@@ -427,7 +428,7 @@ function renderDetailedStats() {
         extraHits = extraHitChance(skill),
         dps = getDpsBreakdown(),
         speedParts = isSpell ?
-            [["Gear", gear.castSpeed / 100], ["Passives", passives.castSpeed], ["Runes", runeStat("speed")], ["Uniques", uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]] :
+            [["Gear", gear.castSpeed / 100], ["Passives", passives.castSpeed], ["Runes", runeStat("speed")], ["Uniques", uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + uniqueStat("minionSpellSpeed") * activeMinions() + elementalSpeed(skill)]] :
             [["Gear", gear.speed / 100], ["Passives", passives.attackSpeed], ["Runes", runeStat("speed")], ["dual wielding", isDualWielding() ? passives.dualWieldSpeed + uniqueStat("dualWieldSpeed") : 0], ["Uniques", uniqueStat("attackSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]],
         costCut = Math.min(.5, passives.manaCostReduction + gear.manaCostReduction + runeStat("manaCost")),
         runes = activeRunes();
@@ -500,7 +501,7 @@ function renderDetailedStats() {
             row("Chance to find Currency", `+${pct(findBonus + gear.currencyFind)}`, from([["Items find", findBonus], ["Gear", gear.currencyFind]], pct)),
             row("Item Rarity", `+${pct(gear.itemRarity + uniqueStat("itemRarity"))}`, from([["Gear", gear.itemRarity], ["Uniques", uniqueStat("itemRarity")]], pct)),
             row("Gold found", `+${pct(passives.gold + gear.goldFind + uniqueStat("goldFind"))}`, from([["Passives", passives.gold], ["Gear", gear.goldFind], ["Uniques", uniqueStat("goldFind")]], pct)),
-            row("Passive Points", `${getPassivePointsSpent()} / ${getTotalPassivePoints()}`, `${getMilestones()} Milestone${getMilestones() === 1 ? "" : "s"}: +${pct(milestoneBonus())} Life, Energy Shield and Damage${getBonusLevels() ? ` | +${getBonusLevels()} levels from The Atanhoa's` : ""}${infiniteUnlocked() ? ` | Infinite Tier rank ${getInfiniteRank()}: ×${formatNumber(infiniteMore())} more Life, ES, Armour, Evasion and Damage` : ""}`)
+            row("Passive Points", `${getPassivePointsSpent()} / ${getTotalPassivePoints()}`, `${getMilestones()} Milestone${getMilestones() === 1 ? "" : "s"}: +${pct(milestoneBonus())} Life, Energy Shield and Damage${getBonusLevels() ? ` | +${getBonusLevels()} levels from The Atanhoa's` : ""}${infiniteUnlocked() ? ` | Ruin ${getInfiniteRank()}: ×${formatNumber(infiniteMore())} more Life, ES, Armour, Evasion and Damage` : ""}`)
         ])
     ].join(""));
     const same = anchorLabel && [...box.querySelectorAll(".ds-row")].find(node => node.firstChild.textContent === anchorLabel);
@@ -731,17 +732,56 @@ function renderItemTooltip() {
     if (!el("itemCompare").hidden) showCompare(tooltipItemId)
 }
 
-// Hovering a tile opens its card after TOOLTIP_OPEN_DELAY, so sweeping the pointer across the grid
-// doesn't pop cards over the tiles you're heading for. Once a card is open, other tiles switch at once.
-const TOOLTIP_OPEN_DELAY = 250;
-let tooltipOpenTimer = null;
-function hoverItemTile(id, tile) {
+// Hover intent: a card opens only once the pointer rests on a tile (stays within TOOLTIP_STILL_PX for
+// TOOLTIP_REST ms; any movement restarts the wait), so sweeping across the grid never pops cards.
+// Moving to another tile closes the open card at once; while reading cards (one closed within
+// TOOLTIP_BROWSE ms) the next opens on the shorter TOOLTIP_REREST. No card opens while the Sell menu is
+// open, nor after a bulk-action click until the pointer moves again.
+const TOOLTIP_REST = 250, TOOLTIP_REREST = 120, TOOLTIP_BROWSE = 600, TOOLTIP_STILL_PX = 4;
+let tooltipOpenTimer = null,
+    tooltipIntent = null, // { id, x, y }: the tile under the pointer and where its rest began
+    tooltipClosedAt = -Infinity,
+    tooltipNeedsMove = false;
+const cardsQuiet = () => tooltipNeedsMove || !el("sellMenu").hidden;
+function hoverItemTile(id, tile, event) {
+    if (!el("itemTooltip").hidden && tooltipItemId !== id) hideItemTooltip(true);
+    tooltipIntent = { id, x: event?.clientX ?? 0, y: event?.clientY ?? 0 };
+    armTooltipRest()
+}
+function armTooltipRest() {
     clearTimeout(tooltipOpenTimer);
-    if (!el("itemTooltip").hidden) return showItemTooltip(id, tile);
+    if (!tooltipIntent || cardsQuiet()) return;
+    const { id } = tooltipIntent, browsing = performance.now() - tooltipClosedAt < TOOLTIP_BROWSE;
     tooltipOpenTimer = setTimeout(() => {
         const current = document.querySelector(`[data-item-tile="${id}"]:hover`);
-        if (current) showItemTooltip(id, current)
-    }, TOOLTIP_OPEN_DELAY)
+        if (current && !cardsQuiet()) showItemTooltip(id, current)
+    }, browsing ? TOOLTIP_REREST : TOOLTIP_REST)
+}
+// Called on every pointer move: movement past TOOLTIP_STILL_PX restarts the rest (and lifts tooltipNeedsMove).
+function tooltipPointerMoved(event) {
+    const intent = tooltipIntent;
+    if (!intent || Math.hypot(event.clientX - intent.x, event.clientY - intent.y) <= TOOLTIP_STILL_PX) return;
+    tooltipNeedsMove = false;
+    intent.x = event.clientX;
+    intent.y = event.clientY;
+    if (el("itemTooltip").hidden) armTooltipRest()
+}
+// One hover wiring for every window with item tiles. tileAt finds the tile a node belongs to.
+function watchItemHover(container, tileAt = node => node?.closest?.("[data-item-tile]")) {
+    container.addEventListener("mouseover", event => {
+        const tile = tileAt(event.target);
+        if (!tile) return;
+        const id = Number(tile.dataset.itemTile);
+        if (tooltipItemId !== id || el("itemTooltip").hidden) {
+            if (tooltipIntent?.id !== id) hoverItemTile(id, tile, event)
+        } else clearTimeout(tooltipHideTimer)
+    });
+    container.addEventListener("mouseout", event => {
+        const tile = tileAt(event.target);
+        if (!tile || tileAt(event.relatedTarget) === tile || event.relatedTarget?.closest?.("#itemTooltip")) return;
+        if (tooltipIntent?.id === Number(tile.dataset.itemTile)) { tooltipIntent = null; clearTimeout(tooltipOpenTimer) }
+        hideItemTooltip()
+    })
 }
 
 // tooltipFrame: the [data-card-beside] window the hovered tile sits in (the Vendor), whose side the card takes.
@@ -783,6 +823,7 @@ function hideItemTooltip(now = false) {
     clearTimeout(tooltipHideTimer);
     clearTimeout(tooltipOpenTimer);
     const hide = () => {
+        if (!el("itemTooltip").hidden) tooltipClosedAt = performance.now();
         tooltipItemId = null;
         el("itemTooltip").hidden = true;
         hideCompare();
@@ -962,27 +1003,31 @@ function previewEquip(item, slot) {
     }
 }
 
-// An item's stats added up per key; a martial weapon's damage is shown as one total.
+// An item's stats added up per key, as one total per value the mod carries ([value] or, for a two-line
+// chase mod, [value, value2]); a martial weapon's damage is shown as one total.
+const modValues = mod => Number.isFinite(mod.value2) ? [mod.value, mod.value2] : [mod.value];
 function statTotals(item) {
     const totals = {},
-        martial = isMartialWeapon(item);
-    if (martial) totals.weaponDamage = weaponDamage(item);
+        martial = isMartialWeapon(item),
+        add = (key, values) => { totals[key] = values.map((value, i) => (totals[key]?.[i] || 0) + value) };
+    if (martial) add("weaponDamage", [weaponDamage(item)]);
     itemStatMods(item).forEach(mod => {
         if (martial && (mod.key === "localPhys" || mod.key === "localPhysPct" || (mod.key === "damage" && mod.tier === "Base"))) return;
         if (mod.key === "localDefencePct" || mod.key === "localSpellPct" || isLocalFlatMod(item, mod)) return;
-        const { key, value } = modStat({ ...mod, value: localDefenceValue(item, mod) });
-        totals[key] = (totals[key] || 0) + value
+        const stat = modStat({ ...mod, value: localDefenceValue(item, mod) });
+        add(stat.key, modValues(stat))
     });
     return totals
 }
 
-function statLine(key, value) { return key === "weaponDamage" ? `${value} weapon damage` : formatModPlain({ key, value, tier: "" }) }
+function statLine(key, [value, value2]) { return key === "weaponDamage" ? `${value} weapon damage` : formatModPlain({ key, value, value2, tier: "" }) }
 
-function statDiff(key, diff) {
+// The difference of each value, e.g. "+3%" or, for a two-line mod, "+3% / +4%"; empty when nothing changed.
+function statDiff(key, diffs) {
     const percent = percentStats.includes(key),
-        shown = percent ? Math.round(diff * 100) : decimalStats.includes(key) ? Number(diff.toFixed(1)) : Math.round(diff),
-        unit = percent || /%/.test(statLine(key, 1)) ? "%" : "";
-    return shown === 0 ? "" : `${shown > 0 ? "+" : ""}${shown}${unit}`
+        unit = percent || /%/.test(statLine(key, diffs.map(() => 1))) ? "%" : "",
+        shown = diffs.map(diff => percent ? Math.round(diff * 100) : decimalStats.includes(key) ? Number(diff.toFixed(1)) : Math.round(diff));
+    return shown.every(value => value === 0) ? "" : shown.map(value => `${value > 0 ? "+" : ""}${value}${unit}`).join(" / ")
 }
 
 // One comparison against what's in `slot`, laid out as your worn item's own card read as a diff: lines the
@@ -995,12 +1040,14 @@ function renderCompareSlot(item, slot, before) {
         theirs = current ? statTotals(current) : {},
         order = { up: 0, same: 1, down: 2 },
         rows = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].map(key => {
-            const a = mine[key] || 0, b = theirs[key] || 0, diff = statDiff(key, a - b),
-                dir = !diff ? "same" : a > b ? "up" : "down",
+            const has = values => values?.some(value => value), a = has(mine[key]) && mine[key], b = has(theirs[key]) && theirs[key],
+                diffs = a && b ? a.map((value, i) => value - (b[i] || 0)) : [],
+                diff = a && b ? statDiff(key, diffs) : "",
+                dir = !diff ? "same" : diffs.find(value => value) > 0 ? "up" : "down",
                 text = escapeHtml(statLine(key, a || b)),
                 html = !b ? `<div class="cmp-mod up">${text}</div>`
                     : !a ? `<div class="cmp-mod lost"><s>${text}</s></div>`
-                    : `<div class="cmp-mod ${dir}">${keywordMarkup(text)}${diff ? ` (${diff.replace(/^-/, "\u2212")})` : ""}</div>`;
+                    : `<div class="cmp-mod ${dir}">${keywordMarkup(text)}${diff ? ` (${diff.replace(/(^| )-/g, "$1\u2212")})` : ""}</div>`;
             return { dir: a && !b ? "up" : b && !a ? "down" : dir, html }
         }).sort((x, y) => order[x.dir] - order[y.dir]).map(row => row.html).join(""),
         after = previewEquip(item, slot),

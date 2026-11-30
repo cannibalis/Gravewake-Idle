@@ -343,18 +343,12 @@
     WEBS.forEach(([x, y, size, corner], i) => web(ctx, x * sx, y * sy, size * s, corner, T.webs, seed + 11 + i));
   }
 
-  // Paint into a canvas the size of #paperdoll and hand it to CSS as a blob URL.
-  // toBlob is async, so a paint for an older size can finish last: only the newest one per layer is kept.
-  const urls = {}, latest = {};
+  // Paint into a canvas the size of #paperdoll and hand it to CSS as a data URL. Not a blob URL: Firefox
+  // blocks a stylesheet from loading blob:null images when the game runs from a file:// page.
   function paint(doll, prop, w, h, draw) {
-    const c = document.createElement("canvas"), id = latest[prop] = (latest[prop] || 0) + 1;
+    const c = document.createElement("canvas");
     c.width = w; c.height = h; draw(c.getContext("2d"), w, h);
-    c.toBlob(blob => {
-      if (!blob || id !== latest[prop]) return;
-      if (urls[prop]) URL.revokeObjectURL(urls[prop]);
-      urls[prop] = URL.createObjectURL(blob);
-      doll.style.setProperty(prop, `url("${urls[prop]}")`);
-    });
+    doll.style.setProperty(prop, `url("${c.toDataURL()}")`);
   }
   let size = "";
   function render(doll) {

@@ -81,7 +81,7 @@
         if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H }
         const x = canvas.getContext("2d");
         x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W / dpr, H / dpr);
-        draw(x, globeTextures(), W / dpr, H / dpr, clamp(Number(gauge.dataset.fill) || 0), now / 1000, Number(gauge.dataset.notches) || 12)
+        draw(x, globeTextures(), W / dpr, H / dpr, clamp(Number(gauge.dataset.fill) || 0), setting("reduceMotion") ? 0 : now / 1000, Number(gauge.dataset.notches) || 12)
     }
     window.sigilGaugeWake = () => { if (!raf) raf = requestAnimationFrame(frame) };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) sigilGaugeWake() })

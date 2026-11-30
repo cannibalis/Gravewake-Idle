@@ -36,7 +36,43 @@ const TREASURE_ART = {
   intactDelversHoard: () => treasureShapes.book(6.8, "#6a4c5a") + treasureShapes.book(11.4, "#5a4a36") + treasureShapes.book(15.4, "#4e5a52", 10) + treasureShapes.satchel("#6c5236", "#5c442c", false) + `<rect x="10.8" y="13.6" width="2.4" height="2.6" rx=".4" fill="#a08a5c"/>`,
   immaculateDelversHoard: () => treasureShapes.box("#5e4a3c", "#6b5068") + `<path d="M3.5 13.5h17" stroke="#a88a55" stroke-width="1"/><circle cx="12" cy="13.6" r="2.4" fill="#8e3b32"/><circle cx="12" cy="13.6" r="1.1" fill="none" stroke="#5e2420" stroke-width=".7"/>`
 };
-function treasureIcon(key) {
+// Chero's Treasures (Under the Table): a crate, a banded case and a corrupted domed chest whose eye has the diamond for a pupil.
+Object.assign(TREASURE_ART, {
+  cherosBackstock: () => `<path d="M3 9.2h18v11.3H3Z" fill="#6b5236"/><path d="M5 5.4h14l2 3.8H3Z" fill="#7c6142"/>`
+    + `<path d="M3 13h18M3 16.8h18" stroke="#4a3824" stroke-width=".9"/>`
+    + `<path d="M8.6 5.4v15.1M15.4 5.4v15.1" stroke="#a8875a" stroke-width="1.3"/><path d="M8.6 9.2l6.8 0" stroke="#a8875a" stroke-width="1.3"/>`
+    + `<path d="M12 10.6l1.6 2.6-1.6 2.6-1.6-2.6Z" fill="#c9a36a" stroke="${TREASURE_INK}" stroke-width=".6"/>`,
+  cherosCollection: () => `<path d="M9 7.6V5.4h6v2.2" stroke="#c9a052" stroke-width="1.5" fill="none"/>`
+    + `<rect x="3" y="8" width="18" height="12.6" rx="1.4" fill="#5a3e2a"/>`
+    + `<path d="M3 11.2h18" stroke="#c9a052" stroke-width="1.1"/><path d="M6.4 8v12.6M17.6 8v12.6" stroke="#c9a052" stroke-width="1.3"/>`
+    + `<path d="M4.6 18.6c2-1.4 3.4-1.4 4.4 0M15 18.6c1-1.4 2.4-1.4 4.4 0" stroke="#d8b36a" stroke-width=".7" fill="none"/>`
+    + `<path d="M12 11.6l2.4 2.8L12 17.4l-2.4-3Z" fill="#ef912e" stroke="${TREASURE_INK}" stroke-width=".7"/><path d="M12 11.6l2.4 2.8H12Z" fill="#ffc27a"/>`,
+  cherosPrize: () => `<rect x="3.2" y="11" width="17.6" height="9.6" rx=".8" fill="#331f3a"/><path d="M3.2 11.2C3.2 4.6 20.8 4.6 20.8 11.2Z" fill="#45284e"/>`
+    + `<g stroke="#7a3fb0" stroke-width=".45" fill="none" stroke-opacity=".75" stroke-linecap="round"><path d="M7.4 15.4q-1.3-.6-1.6-2.2M7.6 16.6q-1.4.9-1.2 2.6M16.6 15.3q1.4-.7 1.5-2.3M16.4 16.6q1.5.8 1.3 2.5M12 18.6q.3 1.1-.4 1.9M12 9.4q-.6-1.2.2-2.4M9.6 10q-1.6-.8-1.8-2.3M14.4 10q1.5-.9 1.7-2.4"/></g>`
+    + `<path d="M3.2 11.2h17.6M3.2 20.6h17.6M5.2 7.6v13M18.8 7.6v13" stroke="#d9b25e" stroke-width="1.15" fill="none"/>`
+    + `<path d="M3.2 13.4l1.4-1.4M3.2 18.4l1.4 1.4M20.8 13.4l-1.4-1.4M20.8 18.4l-1.4 1.4" stroke="#d9b25e" stroke-width=".7"/>`
+    + `<path d="M12 5.6v1.8" stroke="#d9b25e" stroke-width=".9"/><path d="M12 7.6l.9 1.1-.9 1.1-.9-1.1Z" fill="#d9b25e" stroke="none"/>`
+    + `<path d="M6.6 15.8Q12 11.2 17.4 15.8Q12 20.4 6.6 15.8Z" fill="#120718" stroke="#d9b25e" stroke-width=".85"/>`
+    + `<circle cx="12" cy="15.8" r="2.5" fill="#8a4fd8" stroke="none"/><circle cx="12" cy="15.8" r="2.5" fill="none" stroke="#c9a2ff" stroke-width=".35" stroke-opacity=".7"/>`
+    + `<path d="M12 13.4l1.25 2.4L12 18.2l-1.25-2.4Z" fill="#0a0410" stroke="#e3c9ff" stroke-width=".45"/><path d="M12 13.4l1.25 2.4H12Z" fill="#3a1d55" stroke="none"/>`
+});
+// Shimmer for Chero's Treasures: a sheen band sweeps the silhouette (body) every 3.2 s, and stars twinkle in the glow colour.
+// foil: the Prize's faint iridescent band, like a Legendary's.
+const TREASURE_SHEEN = {
+  cherosBackstock: { glow: "232,164,92", body: `<path d="M3 9.2h18v11.3H3Z"/><path d="M5 5.4h14l2 3.8H3Z"/>`, stars: [[19.5, 4.2, .7]] },
+  cherosCollection: { glow: "239,145,46", body: `<path d="M3 8h18v12.6H3Z"/><path d="M9 8V5.4h6V8Z"/>`, stars: [[19.8, 4.6, .8], [3.6, 6.2, .55]] },
+  cherosPrize: { glow: "182,124,255", foil: true, body: `<path d="M3.2 11C3.2 4.6 20.8 4.6 20.8 11Z"/><path d="M3.2 11h17.6v9.6H3.2Z"/>`, stars: [[20.4, 4.4, .9], [3.2, 5.6, .65], [12, 2.4, .6]] }
+};
+let treasureSheenId = 0;
+function treasureSheen(key) {
+  const s = TREASURE_SHEEN[key], id = `tsh${++treasureSheenId}`;
+  const band = s.foil ? `<stop offset="0" stop-color="#ff46c8" stop-opacity="0"/><stop offset=".3" stop-color="#ff46c8" stop-opacity=".22"/><stop offset=".45" stop-color="#5ac8ff" stop-opacity=".26"/><stop offset=".6" stop-color="#96ff8c" stop-opacity=".2"/><stop offset=".75" stop-color="#ffd25a" stop-opacity=".2"/><stop offset="1" stop-color="#be6eff" stop-opacity="0"/>`
+    : `<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>`;
+  return `<defs><clipPath id="${id}c">${s.body}</clipPath><linearGradient id="${id}g" x1="0" y1="0" x2="1" y2="0">${band}</linearGradient></defs>`
+    + `<g clip-path="url(#${id}c)" style="mix-blend-mode:screen"><rect x="-6" y="-4" width="${s.foil ? 9 : 5}" height="34" fill="url(#${id}g)" transform="rotate(20 12 12)"><animate attributeName="x" values="-10;30;30" keyTimes="0;.45;1" dur="3.2s" repeatCount="indefinite"/></rect></g>`
+    + s.stars.map(([x, y, k], i) => `<path d="M${x} ${y - 1.6 * k}L${x + .35 * k} ${y - .35 * k}L${x + 1.6 * k} ${y}L${x + .35 * k} ${y + .35 * k}L${x} ${y + 1.6 * k}L${x - .35 * k} ${y + .35 * k}L${x - 1.6 * k} ${y}L${x - .35 * k} ${y - .35 * k}Z" fill="rgb(${s.glow})" opacity="0"><animate attributeName="opacity" values="0;1;0;0" keyTimes="0;.15;.35;1" dur="${2.6 + i * .7}s" begin="${i * .9}s" repeatCount="indefinite"/></path>`).join("")
+}
+function treasureIcon(key, cls = "treasure-icon") {
   const art = (TREASURE_ART[key] || TREASURE_ART.relicBox)();
-  return `<svg class="treasure-icon" viewBox="0 0 24 24" aria-hidden="true"><g stroke="${TREASURE_INK}" stroke-width=".9" stroke-linejoin="round">${art}</g></svg>`
+  return `<svg class="${cls}${TREASURE_SHEEN[key] ? " sheen" : ""}" viewBox="0 0 24 24" aria-hidden="true"><g stroke="${TREASURE_INK}" stroke-width=".9" stroke-linejoin="round">${art}</g>${TREASURE_SHEEN[key] ? treasureSheen(key) : ""}</svg>`
 }

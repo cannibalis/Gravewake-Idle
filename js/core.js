@@ -61,7 +61,7 @@ function applyUiZoom() {
     const root = document.documentElement;
     const scale = Math.min(innerWidth / UI_BASE_W, innerHeight / UI_BASE_H),
         readable = Math.min(UI_READ_ZOOM, innerWidth / UI_FIT_W, innerHeight / UI_FIT_H);
-    uiZoom = Math.max(UI_MIN_ZOOM, Math.min(UI_MAX_ZOOM, Math.max(scale, readable)));
+    uiZoom = Math.max(UI_MIN_ZOOM, Math.min(UI_MAX_ZOOM, Math.max(scale, readable) * setting("uiScale"))); // Settings > UI scale
     root.style.zoom = uiZoom;
     root.style.setProperty("--vw", `${viewW() / 100}px`);
     root.style.setProperty("--vh", `${viewH() / 100}px`);
@@ -85,6 +85,21 @@ const el = id => document.getElementById(id),
 // next click; the moment the press or drag ends, one catch-up render runs.
 const lastHtml = new Map();
 const heldInput = { target: null, dragging: false, deferred: false, timer: 0 };
+// Windows the game raises on its own (the Roamer, a first drop, a full Inventory...) wait while an item or a Mote is on
+// the cursor or a press or drag is under way, and open once the hands are free.
+const handsBusy = () => Boolean(heldInput.target || heldItem || heldMote),
+    handsFreeQueue = [];
+let handsFreeTimer = 0;
+function whenHandsFree(fn) {
+    if (!handsBusy()) return fn();
+    if (!handsFreeQueue.includes(fn)) handsFreeQueue.push(fn);
+    handsFreeTimer ||= setTimeout(flushHandsFree, 250)
+}
+function flushHandsFree() {
+    handsFreeTimer = 0;
+    if (handsBusy()) return void (handsFreeTimer = setTimeout(flushHandsFree, 250));
+    handsFreeQueue.splice(0).forEach(fn => fn())
+}
 function setHtml(id, html) {
     if (lastHtml.get(id) === html) return;
     const node = el(id), held = heldInput.target;
@@ -131,9 +146,11 @@ function confirmTwice(key) {
 // and the action. Resolves true (confirmed) or false. danger: the action button wears the red confirming rim.
 // type: the action waits until that word is typed. ask: a text box holding `ask`; resolves its text, or null.
 // Enter confirms (when it can), Esc or a click outside cancels. A new popup cancels the one before it.
-let confirmResolve = null;
-function confirmPopup({ title, text = "", ok = "Confirm", danger = false, type = "", ask = null }) {
+// run: the map run the question is about; it closes (cancelled) once that run is over.
+let confirmResolve = null, confirmRun = null;
+function confirmPopup({ title, text = "", ok = "Confirm", danger = false, type = "", ask = null, run = null }) {
     closeConfirmPopup(ask === null ? false : null);
+    confirmRun = run;
     const input = el("confirmInput"), okButton = el("confirmOk"), typed = Boolean(type) || ask !== null;
     el("confirmTitle").textContent = title;
     el("confirmText").textContent = text;
@@ -154,6 +171,7 @@ function confirmPopup({ title, text = "", ok = "Confirm", danger = false, type =
 function closeConfirmPopup(result) {
     const resolve = confirmResolve;
     confirmResolve = null;
+    confirmRun = null;
     el("confirmPopup").hidden = true;
     if (resolve) updateHints();
     resolve?.(result)
@@ -264,7 +282,7 @@ function spendGold(amount) {
 }
 
 function createDefaultPlayer(classKey, skillKey) {
-    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, masteryVersion: MASTERY_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {}, hints: {}, progressLog: defaultProgressLog(), prestige: defaultPrestige() }
+    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, masteryVersion: MASTERY_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, infiniteHold: null, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {}, hints: {}, progressLog: defaultProgressLog(), prestige: defaultPrestige() }
 }
 
 // Copies known per-zone flags from a save, following zone renames and dropping unknown zones.
@@ -537,6 +555,7 @@ function normalizeLoadedState(state) {
     p.deathRecap = sanitizeDeathRecap(saved.deathRecap);
     if (saved.recapWindow && typeof saved.recapWindow === "object") p.recapWindow = { x: Number.isFinite(saved.recapWindow.x) ? saved.recapWindow.x : null, y: Number.isFinite(saved.recapWindow.y) ? saved.recapWindow.y : null, pinned: saved.recapWindow.pinned === true };
     p.infiniteKills = Math.max(0, Math.round(toNumber(saved.infiniteKills, 0) * 2) / 2); // Mindscape packs count 1.5
+    p.infiniteHold = Number.isInteger(saved.infiniteHold) && saved.infiniteHold >= 0 ? saved.infiniteHold : null; // null: run at your peak
     // Per-character counters kept by a unique's key (Laak's Fists: Rare packs slain), shared by every copy of it.
     p.uniqueCounters = Object.fromEntries(Object.entries(saved.uniqueCounters && typeof saved.uniqueCounters === "object" ? saved.uniqueCounters : {}).map(([key, count]) => [key, Math.max(0, Math.floor(toNumber(count, 0)))]));
     p.lifetime = normalizeLifetime(saved.lifetime);
@@ -712,7 +731,7 @@ function renderSaveLoadList() {
             savedAt = new Date(record.savedAt).toLocaleString(),
             infiniteRank = Math.floor((Number(savedPlayer.infiniteKills) || 0) / INFINITE_KILLS_PER_RANK),
             skillName = (skills[skillRenames[savedPlayer.skill] || savedPlayer.skill] || skills[recommendedSkill[savedPlayer.classKey]])?.name || classes[savedPlayer.classKey]?.name || "Unknown skill";
-        return `<article class="save-card"><div><strong>${escapeHtml(record.label)}${infiniteRank > 0 ? ` · Infinite Rank ${infiniteRank}` : ""}</strong><small>${GAME_MODES[record.mode].name} · ${escapeHtml(skillName)} · ${escapeHtml(zoneName)} · ${escapeHtml(savedAt)}</small></div><div class="save-actions"><button data-save-load="${escapeHtml(record.saveId)}" data-save-mode="${record.mode}">Load</button><button data-save-delete="${escapeHtml(record.saveId)}" data-save-mode="${record.mode}">Delete</button></div></article>`
+        return `<article class="save-card"><div><strong>${escapeHtml(record.label)}${infiniteRank > 0 ? ` · Ruin ${infiniteRank}` : ""}</strong><small>${GAME_MODES[record.mode].name} · ${escapeHtml(skillName)} · ${escapeHtml(zoneName)} · ${escapeHtml(savedAt)}</small></div><div class="save-actions"><button data-save-load="${escapeHtml(record.saveId)}" data-save-mode="${record.mode}">Load</button><button data-save-delete="${escapeHtml(record.saveId)}" data-save-mode="${record.mode}">Delete</button></div></article>`
     }).join("") : `<p class="tiny">No Gravewake saves are available in this browser.</p>`
 }
 

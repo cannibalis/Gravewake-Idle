@@ -22,8 +22,9 @@ function showTab(tab) {
     el("townView").hidden = tab !== "town";
     el("combatView").hidden = tab !== "combat";
     el("inventoryView").hidden = tab !== "inventory";
+    syncPageState();
     if (tab === "inventory") document.querySelectorAll("#toastStack .toast.loot").forEach(toast => toast.remove());
-    el("inventoryButton").querySelector(".hb-lab").textContent = tab === "inventory" ? `Back to ${player?.combatActive ? "Combat" : "Town"}` : "Inventory";
+    markInventoryButton();
     el("inventoryButton").classList.toggle("active", tab === "inventory");
     el("passiveView").hidden = tab !== "passive";
     if (tab === "passive") renderPassiveTree();
@@ -40,6 +41,14 @@ function showTab(tab) {
     if (tab === "combat" && hasRealPage()) scrollTo(0, 0); // start on the Battlefield screen
     if (player) renderCodexButton()
 }
+const markInventoryButton = () => el("inventoryButton").querySelector(".hb-lab").textContent = activeTab === "inventory" ? `Back to ${player?.combatActive ? "Combat" : "Town"}` : "Inventory";
+// What the game does on its own (a map opening or ending, a death, Auto-Resume) changes only the stage beneath you:
+// the Inventory and the Passive Tree stay open, and a fight that goes on leaves the Battleground as it is.
+function showStage() {
+    const stage = player.combatActive ? "combat" : "town";
+    if (activeTab === "inventory" || activeTab === "passive") return markInventoryButton();
+    if (activeTab !== stage) showTab(stage)
+}
 // The Battlefield's top edge (--battle-top), which a maximized Battleground fills the screen from.
 function sizeBattleScreen() {
     // The Town's map and hero panel fill the screen below the hero bar (--town-top).
@@ -55,37 +64,42 @@ if (hasRealPage()) addEventListener("resize", sizeBattleScreen);
 // Inventory (I): the same button (or I again) goes back to the Town, or to the fight while combat runs.
 const toggleInventory = () => showTab(activeTab === "inventory" ? (player.combatActive ? "combat" : "town") : "inventory");
 el("inventoryButton").addEventListener("click", toggleInventory);
-// Hotkeys, like their buttons: I Inventory, P Passives and ` Options anywhere; C the Character panel in combat; in Town also M Expedition Map,
-// H War Chest, V Vendor, G Crafting Bench and B Mote Merchant. Pressing a window's key again closes it.
-const HOTKEY_WINDOWS = { h: ["hoardModal", openHoard, closeHoard], g: ["benchModal", openBench, closeBench], v: ["vendorModal"], b: ["merchantModal"] };
+// Hotkeys (rebound in Settings; defaults in HOTKEYS, js/settings.js), like their buttons: Inventory, Passives, Options and Settings
+// anywhere; the Character panel in combat; in Town also the Expedition Map, War Chest, Vendor, Crafting Bench, Mote Merchant and Prestige.
+// Pressing a window's key again closes it.
+const HOTKEY_WINDOWS = { warChest: ["hoardModal", openHoard, closeHoard], bench: ["benchModal", openBench, closeBench], vendor: ["vendorModal"], merchant: ["merchantModal"], settings: ["settingsModal", openSettings, closeSettings] };
 document.addEventListener("keydown", event => {
-    const key = event.code === "Backquote" ? "`" : event.key.toLowerCase();
-    if (!["i", "p", "`", "c", "m", "h", "v", "g", "b", "t"].includes(key) || event.ctrlKey || event.metaKey || event.altKey || event.repeat || !player || el("game").hidden
+    const action = hotkeyAction(event.code);
+    if (!action || event.ctrlKey || event.metaKey || event.altKey || event.repeat || !player || el("game").hidden
         || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
-    const [id, open = () => openTownWindow(id), close = () => el(id).hidden = true] = HOTKEY_WINDOWS[key] || [];
+    if (action === "settings") event.preventDefault(); // F1 is the browser's help key
+    const [id, open = () => openTownWindow(id), close = () => el(id).hidden = true] = HOTKEY_WINDOWS[action] || [];
     if (id && !el(id).hidden) return close();
     if (document.querySelector(".modal:not([hidden])")) return;
-    if (key === "i") return toggleInventory();
-    if (key === "p") return el("passivesButton").click();
-    if (key === "`") return setOptionsOpen(el("optionsList").hidden);
-    if (key === "c") return player.combatActive && activeTab === "combat" && globesTogglePanel();
-    if (player.combatActive || (key === "m" && player.mapRun)) return;
-    if (key === "h") return openHoard();
-    if (key === "t") return infiniteUnlocked() && setPrestigeOpen(!prestigeOpen);
+    if (action === "settings") return openSettings();
+    if (action === "inventory") return toggleInventory();
+    if (action === "passives") return el("passivesButton").click();
+    if (action === "options") return setOptionsOpen(el("optionsList").hidden);
+    if (action === "character") return player.combatActive && activeTab === "combat" && globesTogglePanel();
+    if (player.combatActive || (action === "map" && player.mapRun)) return;
+    if (action === "warChest") return openHoard();
+    if (action === "prestige") return infiniteUnlocked() && setPrestigeOpen(!prestigeOpen);
     if (activeTab !== "town") showTab("town");
-    if (key === "m") setWorldMapOpen(!worldMapOpen);
+    if (action === "map") setWorldMapOpen(!worldMapOpen);
     else open()
 });
 // Esc in combat pauses it, and Esc again resumes, once nothing is left open for it to close first (a window, a menu,
 // a popover, an item card). Leaving combat is only ever the Return to Town button.
 addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.repeat || !player?.combatActive || el("game").hidden || event.target.closest?.("input, textarea, select, [contenteditable]")
-        || document.querySelector(".modal:not([hidden]), .gl-menu:not([hidden]), #bgMore:not([hidden]), #bgSettings:not([hidden]), #sellMenu:not([hidden]), #masteryPicker:not([hidden])")
+        || document.querySelector(".modal:not([hidden]), .gl-menu:not([hidden]), #bgMore:not([hidden]), #sellMenu:not([hidden]), #masteryPicker:not([hidden])")
         || !el("itemTooltip").hidden || auraPickerOpen || !el("optionsList").hidden || !el("tutorials").hidden || !el("passiveSearchList").hidden || webOpen || bg.prefs.max) return;
     setCombatPaused(!combatPaused)
 }, true);
 // Sell…: the bulk sells in one menu (the Map Stash tab shows its own); it stays open through their click-twice confirms.
-const setSellMenu = open => { el("sellMenu").hidden = !open; el("sellMenuButton").setAttribute("aria-expanded", open) };
+const setSellMenu = open => { el("sellMenu").hidden = !open; el("sellMenuButton").setAttribute("aria-expanded", open); if (open) hideItemTooltip(true) };
+// A bulk action redraws the grid under a still pointer: no card opens until it moves again.
+el("bagPanel").querySelector(".bag-actions").addEventListener("click", () => { tooltipNeedsMove = true; clearTimeout(tooltipOpenTimer) });
 el("sellMenuButton").addEventListener("click", () => setSellMenu(el("sellMenu").hidden));
 document.addEventListener("click", event => { if (!event.target.closest("#sellMenu, #sellMenuButton")) setSellMenu(false) });
 // Top buttons. Passives toggles the tree (Back also leaves it); Stash and Change Skill are Town only.
@@ -93,11 +107,11 @@ const leavePassives = () => showTab(player.combatActive ? "combat" : "town");
 el("passivesButton").addEventListener("click", () => activeTab === "passive" ? leavePassives() : showTab("passive"));
 el("stashButton").addEventListener("click", openHoard);
 el("changeSkillButton").addEventListener("click", () => openTownWindow("skillModal"));
-const setOptionsOpen = open => { el("optionsList").hidden = !open; el("optionsButton").setAttribute("aria-expanded", open) };
+// While open, the Hero Bar (and so the menu) is the top layer over every screen, window and tooltip.
+const setOptionsOpen = open => { el("optionsList").hidden = !open; el("optionsButton").setAttribute("aria-expanded", open); el("optionsButton").closest(".hero-bar").classList.toggle("menu-open", open) };
 el("optionsButton").addEventListener("click", () => setOptionsOpen(el("optionsList").hidden));
-el("optionsList").addEventListener("click", event => { if (!event.target.closest("#autoResumeOption")) setOptionsOpen(false) });
-el("autoResumeToggle").checked = autoResumeOn();
-el("autoResumeToggle").addEventListener("change", event => setAutoResume(event.target.checked));
+el("optionsList").addEventListener("click", () => setOptionsOpen(false));
+if (setting("rememberSpeed") && settingsStore.speed === 2 && gameSpeed === 1) toggleSpeed(); // Settings > Remember game speed
 document.addEventListener("click", event => { if (!event.target.closest(".options-menu")) setOptionsOpen(false) });
 el("mainMenuButton").addEventListener("click", returnToMainMenu);
 el("exitButton").addEventListener("click", exitGame);
@@ -375,18 +389,7 @@ el("itemCompare").addEventListener("click", event => {
 el("itemTooltip").addEventListener("mouseleave", event => { if (!event.relatedTarget?.closest?.(`[data-item-tile="${tooltipItemId}"]`)) hideItemTooltip() });
 // Inventory hover, clicks and drags work in the Inventory view and in the combat column the grid docks into.
 const onInventory = (type, handler) => ["inventoryView", "journeyColumn"].forEach(id => el(id).addEventListener(type, handler));
-onInventory("mouseover", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-onInventory("mouseout", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
+["inventoryView", "journeyColumn"].forEach(id => watchItemHover(el(id)));
 onInventory("click", event => {
     const bag = event.target.closest("[data-bag]");
     if (bag) return showBag(bag.dataset.bag);
@@ -445,7 +448,9 @@ document.addEventListener("animationend", event => { if (event.animationName ===
 // comparison, even when the grid re-rendered under it (which skips mouseout).
 let tooltipLeaving = false;
 document.addEventListener("mousemove", event => {
+    tooltipPointerMoved(event);
     if (el("itemTooltip").hidden) return void (tooltipLeaving = false);
+    if (event.target.closest?.(".bag-actions")) return hideItemTooltip(true);
     const inside = event.target.closest?.(`#itemTooltip, #itemCompare, [data-item-tile="${tooltipItemId}"]`);
     if (inside) {
         if (tooltipLeaving) clearTimeout(tooltipHideTimer);
@@ -538,12 +543,14 @@ el("townExpedition").addEventListener("click", event => {
 // The Maps and Tomes search tabs re-draw their list as you type (Esc clears them, in core.js).
 el("townExpedition").addEventListener("input", event => {
     const id = event.target.id;
+    if (id === "infiniteHoldSlider") return setInfiniteHold(event.target.value, false);
     if (id !== "labMapSearch" && id !== "labTomeSearch") return;
     if (id === "labMapSearch") labMapSearch = event.target.value; else labTomeSearch = event.target.value;
     event.target.closest(".lab-search").classList.toggle("has", Boolean(event.target.value.trim()));
     renderLabyrinth()
 });
 el("townExpedition").addEventListener("change", event => {
+    if (event.target.id === "infiniteHoldSlider") return setInfiniteHold(event.target.value);
     if (event.target.id === "labHideHoard") {
         labHideHoard = event.target.checked;
         return renderAll()
@@ -681,18 +688,7 @@ el("benchModal").addEventListener("click", event => {
 // The header's mod search re-draws the window as you type (a regex, or plain text when it doesn't parse).
 el("benchSearch").addEventListener("input", event => { benchSearch = event.target.value; renderBench() });
 // Prep: hovering an Inventory item shows its card, and its comparison as in the Inventory.
-el("benchWork").addEventListener("mouseover", event => {
-    const tile = event.target.closest(".bw-inv .bench-tile:not(.blocked) [data-item-tile]");
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-el("benchWork").addEventListener("mouseout", event => {
-    const tile = event.target.closest(".bw-inv [data-item-tile]");
-    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
+watchItemHover(el("benchWork"), node => node?.closest?.(".bw-inv .bench-tile:not(.blocked) [data-item-tile]"));
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("benchModal").hidden) closeBench() });
 // Esc on the Prestige board: Minimize first if maximized, then back to the Map Device (not while a window is open).
 document.addEventListener("keydown", event => {
@@ -740,42 +736,9 @@ el("roamerModal").addEventListener("click", event => {
     const tile = event.target.closest("[data-roamer-pick]");
     if (tile) roamerPick(Number(tile.dataset.roamerPick))
 });
-el("roamerModal").addEventListener("mouseover", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-el("roamerModal").addEventListener("mouseout", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
-el("fullInventoryModal").addEventListener("mouseover", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-el("fullInventoryModal").addEventListener("mouseout", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
-el("hoardModal").addEventListener("mouseover", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-el("hoardModal").addEventListener("mouseout", event => {
-    const tile = event.target.closest("[data-item-tile]");
-    if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
+watchItemHover(el("roamerModal"));
+watchItemHover(el("fullInventoryModal"));
+watchItemHover(el("hoardModal"));
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("hoardModal").hidden) closeHoard() });
 // Search the whole War Chest: the list under the box jumps to a match (Enter takes the first).
 el("chestGoldButton").addEventListener("click", setChestGold);
@@ -791,6 +754,8 @@ el("chestSearch").addEventListener("keydown", event => {
 el("merchantModal").addEventListener("click", event => {
     const qty = event.target.closest("[data-merchant-qty]"), buy = event.target.closest("[data-buy-orb]"), mutate = event.target.closest("[data-mutate-mote]");
     if (qty) { merchantQty = Number(qty.dataset.merchantQty); return renderMerchant() }
+    const chero = event.target.closest("[data-buy-chero]");
+    if (chero) return buyChero(chero.dataset.buyChero);
     const type = buy?.dataset.buyOrb || mutate?.dataset.mutateMote;
     if (!type) return;
     const held = player.currencies[type], gold = player.gold;
@@ -848,18 +813,7 @@ window.addEventListener("pointerup", () => { breakdownSweep = null });
 // Hovering a stock slot or a Break Down item shows its card (beside the window, see showItemTooltip).
 // The Purchase plate sits over the slot's tile, so the whole slot (and the Unique's plinth) counts as the tile.
 const vendorTileAt = node => node?.closest?.("[data-item-tile]") || node?.closest?.("#vendorModal :is(.vd-slot, .vd-show)")?.querySelector("[data-item-tile]");
-el("vendorModal").addEventListener("mouseover", event => {
-    const tile = vendorTileAt(event.target);
-    if (!tile) return;
-    const id = Number(tile.dataset.itemTile);
-    if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-    else clearTimeout(tooltipHideTimer)
-});
-el("vendorModal").addEventListener("mouseout", event => {
-    const tile = vendorTileAt(event.target);
-    if (!tile || vendorTileAt(event.relatedTarget) === tile || event.relatedTarget?.closest?.("#itemTooltip")) return;
-    hideItemTooltip()
-});
+watchItemHover(el("vendorModal"), vendorTileAt);
 // A Rare or better incoming item takes two clicks to throw away.
 el("discardIncomingButton").addEventListener("click", () => {
     const incoming = lootQueue[0];
@@ -1001,7 +955,8 @@ document.addEventListener("keydown", event => { if (event.key === "Escape" && !e
 // ----- One styled tooltip for every [data-tip] (2026-11-17) -----
 // It looks up what is under the pointer on each move, so it works on disabled buttons and on things that are
 // rebuilt every second (buff timers), and it re-reads the text while open. Hidden while a button is held (drags).
-const uiTip = { x: -1, y: -1, timer: 0, frame: 0, down: false };
+const uiTip = { x: -1, y: -1, timer: 0, frame: 0, down: false },
+    TIP_DELAYS = { instant: 0, short: 150, long: 600 }; // Settings > Tooltip delay, ms
 function uiTipElement() {
     let tip = document.getElementById("uiTip");
     if (!tip) {
@@ -1023,7 +978,7 @@ function refreshUiTip() {
     const tip = uiTipElement(), text = uiTipText();
     if (!text) return hideUiTip();
     if (tip.hidden) {
-        if (!uiTip.timer) uiTip.timer = setTimeout(() => { uiTip.timer = 0; if (uiTipText()) { tip.hidden = false; refreshUiTip() } }, 150);
+        if (!uiTip.timer) uiTip.timer = setTimeout(() => { uiTip.timer = 0; if (uiTipText()) { tip.hidden = false; refreshUiTip() } }, TIP_DELAYS[setting("tipDelay")] ?? 150);
         return
     }
     if (tip.textContent !== text) tip.textContent = text;
@@ -1042,3 +997,27 @@ document.addEventListener("pointerup", () => { uiTip.down = false }, true);
 document.addEventListener("pointerleave", () => { uiTip.x = -1; hideUiTip() });
 window.addEventListener("blur", () => { uiTip.x = -1; hideUiTip() });
 setInterval(() => { if (!uiTipElement().hidden) refreshUiTip() }, 300);
+
+// Page-state classes for CSS (pg-*), in place of :has() rules high up the page: those made every DOM change restyle
+// the whole page. Kept in step by a MutationObserver, and synced at once where a view or the Labyrinth switches.
+function syncPageState() {
+    const shown = id => { const node = el(id); return Boolean(node) && !node.hasAttribute("hidden") },
+        body = document.body, shell = document.querySelector(".shell"), grid = document.querySelector(".town-grid"),
+        runes = el("skillRunes"), hasRunes = Boolean(runes) && [...runes.childNodes].some(node => node.nodeType === 1 || node.nodeType === 3);
+    body.classList.toggle("pg-game", shown("game"));
+    body.classList.toggle("pg-modal", Boolean(document.querySelector(".modal:not([hidden])")));
+    body.classList.toggle("pg-codex", shown("codexModal"));
+    body.classList.toggle("pg-bench", shown("benchModal"));
+    body.classList.toggle("pg-vendor", shown("vendorModal"));
+    body.classList.toggle("pg-merchant", shown("merchantModal"));
+    if (shell) {
+        shell.classList.toggle("pg-town", shown("townView") && Boolean(el("townView").querySelector(".expedition-tile")));
+        shell.classList.toggle("pg-combat", shown("combatView"));
+        shell.classList.toggle("pg-bgmax", Boolean(el("combatView")?.classList.contains("bg-max")));
+        shell.classList.toggle("pg-inventory", shown("inventoryView"))
+    }
+    grid?.classList.toggle("pg-lab", Boolean(grid.querySelector(".lab-shown")));
+    document.querySelectorAll(".exile-column, .skill-box").forEach(node => node.classList.toggle("pg-runes", hasRunes && node.contains(runes)))
+}
+new MutationObserver(syncPageState).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "class"] });
+syncPageState();

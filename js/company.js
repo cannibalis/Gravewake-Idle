@@ -1030,7 +1030,7 @@ function finishMapperRun() {
     for (let n = rollDropCount(kills * MAP_DROP_CHANCE * (1 + quantity / 100)); n > 0; n--) loot.items.push(makeMap(rollDroppedMapTier(tier)));
     const orbRarity = { exalted: 1 + rarity, twisting: 1 + rarity, annulment: 1 + rarity, divine: 1 + rarity / 2, sacred: 1 + rarity / 2, dominance: 1 + rarity / 2, mirror: 1 + rarity / 2 };
     CURRENCY_KEYS.forEach(key => {
-        const n = rollDropCount((currencyDropRates[key]?.wastes || 0) * kills * currencyScale * (orbRarity[key] || 1) * (["exalted", "twisting", "annulment"].includes(key) ? MAP_HIGH_MOTE_SCALE : 1));
+        const n = rollDropCount((currencyDropRates[key]?.maps || 0) * kills * currencyScale * (orbRarity[key] || 1) * (["exalted", "twisting", "annulment"].includes(key) ? MAP_HIGH_MOTE_SCALE : 1));
         if (n) loot.motes[key] = n
     });
     loot.gold += Math.floor(kills * (zones.wastes.goldMin + zones.wastes.goldMax) / 2 * GOLD_GAIN_RATE * (1 + .05 * tier) * MAP_CURRENCY_MORE * 1.2);
@@ -1362,18 +1362,7 @@ function wireCompanyEvents() {
         if (event.key === "Enter" && key === "name") renameSettlement()
     });
     modal.addEventListener("focusout", event => { if (event.target.dataset?.coInput) setTimeout(renderCompany) });
-    modal.addEventListener("mouseover", event => {
-        const tile = event.target.closest("[data-item-tile]");
-        if (!tile) return;
-        const id = Number(tile.dataset.itemTile);
-        if (tooltipItemId !== id || el("itemTooltip").hidden) hoverItemTile(id, tile);
-        else clearTimeout(tooltipHideTimer)
-    });
-    modal.addEventListener("mouseout", event => {
-        const tile = event.target.closest("[data-item-tile]");
-        if (!tile || tile.contains(event.relatedTarget) || event.relatedTarget?.closest?.("#itemTooltip")) return;
-        hideItemTooltip()
-    });
+    watchItemHover(modal);
     // Closing the tab hands the town back at once, instead of after COMPANY_LOCK_MS.
     window.addEventListener("pagehide", releaseCompany)
 }
