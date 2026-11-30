@@ -12,7 +12,7 @@ Your Survivor clears packs, kills bosses and picks up loot on their own. You'll 
 - **Locally:** download this repository and open `index.html`. No install, no build step.
 
 Solo self-found experience. No trade, no auction house, just your Hero, your gear, and your luck.
-Made for desktop browsers with a mouse and keyboard. There is **no offline progress**: your hero only fights while the game is open and drawn, so keep it in its own window rather than a background tab.
+Made for desktop browsers with a mouse and keyboard. There is **no offline progress**. Your hero only fights while the game is open and drawn. Keep it in its own window rather than a background tab.
 
 ## The Loop
 
