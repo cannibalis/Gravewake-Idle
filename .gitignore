@@ -4,3 +4,8 @@ Thumbs.db
 desktop.ini
 .DS_Store
 *.zip
+# Dev-only sim and balance tools (kept locally, not published)
+tools/
+
+# Old dev copies (kept locally, not published)
+backups/
