@@ -8,7 +8,7 @@ Your Survivor clears packs, kills bosses and picks up loot on their own. You'll 
 
 ## Play
 
-- **In your browser:** [threnodyes.itch.io/gravewake](https://threnodyes.itch.io/gravewake)
+- **In your browser:** [threnodyes.itch.io/gravewake](https://threnodyes.itch.io/gravewake) / [[cannibalis.github.io/gravewake](https://cannibalis.github.io/Gravewake-Idle/)
 - **Locally:** download this repository and open `index.html`. No install, no build step.
 
 Solo self-found experience. No trade, no auction house, just your Hero, your gear, and your luck.
