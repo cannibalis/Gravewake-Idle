@@ -4,11 +4,12 @@
 // (`fractured`) can't be changed or removed by anything, and mirrored copies keep them.
 // An enchantment (item.enchant) is a utility stat beside the mods that only another enchantment replaces.
 const BENCH_CRAFT_SCALE = .925, // one fixed strength (was a hidden 90-95% roll), so the bench's ranges equal the Alt ranges
-    BENCH_GOLD = { craft: { Lesser: 400, Greater: 1000, Exalted: 2500 }, remove: 5000, target: 1000, fractureRandom: 5000, fractureChosen: 20000, enchant: 3000, augment: 10000 },
+    BENCH_GOLD = { craft: { Lesser: 400, Greater: 1000, Exalted: 2500 }, remove: 5000, target: 1000, abyssal: 25000, fractureRandom: 5000, fractureChosen: 20000, enchant: 3000, augment: 10000 },
     // Currency for crafting a mod of each tier: { type: [cost for the cheapest mods, cost for the most sought-after] }.
     BENCH_TIER_CURRENCY = { Lesser: { transmute: [3, 6], alteration: [1, 2] }, Greater: { chaos: [2, 5] }, Exalted: { exalted: [4, 8] } },
     BENCH_COSTS = {
         remove: { annulment: 6 },
+        abyssal: { dominance: 8 },
         target: { chaos: 2 },
         fractureRandom: { divine: 1, twisting: 1 },
         fractureChosen: { divine: 3, twisting: 10 },
@@ -21,7 +22,7 @@ const benchModDemand = {
     fireRes: 0, coldRes: 0, lightningRes: 0, armour: 0, evasion: 0, str: 0, dex: 0, int: 0, mana: 0, manaRegen: 0, regen: 0,
     life: .2, chaosRes: .2, elementalRes: .4, energyShield: .4, block: .4, localDefencePct: .4,
     fire: .6, cold: .6, lightning: .6, chaos: .6, attackElemental: .6, crit: .6, castSpeed: .7, damage: .7, spellDamage: .7,
-    speed: 1, physical: 1, localPhys: 1, localPhysPct: 1, localSpellPct: 1, spell: 1, critMulti: 1,
+    speed: 1, localSpeed: 1, physical: 1, localPhys: 1, localPhysPct: 1, localSpellPct: 1, spell: 1, critMulti: 1,
     physAsChaos: .4, physAsFire: .4, physAsCold: .4, physAsLightning: .4, chaosAsFire: .6, chaosAsCold: .6, chaosAsLightning: .6, chaosAsPhysical: .6
 };
 // Targeted Reroll: one choice per mod tag (MOD_TAGS); the re-rolled item is guaranteed one affix carrying that tag.
@@ -79,7 +80,8 @@ function finishBenchCraft(text) {
     renderAll()
 }
 
-const benchModLevel = () => Math.max(1, player.level);
+// Bench crafts roll at the item's own level, as every other roll on an item does (values stop growing at VALUE_LEVEL_CAP).
+const benchModLevel = item => itemModLevel(item);
 
 // Mods the bench can add to `item`: anything that could roll on it that it doesn't already have
 // (a crafted mod's key is allowed, since crafting replaces it), on a side with room once the
@@ -106,7 +108,7 @@ function makeCraftedMod(key, tier, level) {
 
 // "+8–12 Life": the range a bench mod of this tier can land in.
 function benchModRange(key, tier, item) {
-    const level = benchModLevel(),
+    const level = benchModLevel(item),
         defence = localDefenceName(item),
         low = formatModPlain({ key, value: affixValue(key, 0, level, tier, BENCH_CRAFT_SCALE), tier, defence }),
         high = formatModPlain({ key, value: affixValue(key, 1, level, tier, BENCH_CRAFT_SCALE), tier, defence }),
@@ -121,7 +123,7 @@ function benchCraftMod(id, key, tier) {
     if (benchCraftFull(target)) { notice(`${target.name} already has ${craftedMods(target).length} crafted mods. Remove one to craft again.`); return renderAll() }
     const item = benchPay(id, benchCraftCost(key, tier));
     if (!item) return;
-    const [mod] = nameLocalDefence([makeCraftedMod(key, tier, benchModLevel())], item),
+    const [mod] = nameLocalDefence([makeCraftedMod(key, tier, benchModLevel(item))], item),
         index = item.mods.indexOf(benchReplacedMod(item));
     if (index < 0) {
         item.mods.push(mod);
@@ -143,7 +145,8 @@ const atanCraftKeys = item => item?.atan ? Object.keys(affixDefs).filter(key => 
 function atanRollPool(item, tag = "") {
     if (!item?.atan) return [];
     const level = itemModLevel(item);
-    return modRollEntries(atanBase(item), level, { profile: tierForLevel.profile(level), chase: true, chaseWeight: item.rarity === "Unique" ? ATAN_UNIQUE_CHASE : 1, bannedTags: [], tag }).filter(entry => entry.side === item.atan.side)
+    // Atan's Slot never rolls Abyssal (a 1-Mote reroll of one mod would make it a cheap Abyssal Raise).
+    return modRollEntries(atanBase(item), level, { profile: { ...tierForLevel.profile(level), abyssal: null }, chase: true, chaseWeight: item.rarity === "Unique" ? ATAN_UNIQUE_CHASE : 1, bannedTags: [], tag }).filter(entry => entry.side === item.atan.side)
 }
 
 function atanPay(id, cost) {
@@ -163,7 +166,7 @@ function atanCraft(id, key, tier) {
     if (!target?.atan || target.atan.origin === "rolled" || !BENCH_TIER_CURRENCY[tier] || !atanCraftKeys(target).includes(key)) return;
     const item = atanPay(id, benchCraftCost(key, tier));
     if (!item) return;
-    const [mod] = nameLocalDefence([makeCraftedMod(key, tier, benchModLevel())], item);
+    const [mod] = nameLocalDefence([makeCraftedMod(key, tier, benchModLevel(item))], item);
     item.atan.mod = mod;
     item.atan.origin = "crafted";
     finishBenchCraft(`Atan's Slot on ${item.name} now holds ${formatModPlain(mod)} (${tierName(tier)}).`)
@@ -188,8 +191,8 @@ function atanMoteReason(item, type) {
     if (type === "divine") return "";
     const at = tierOrder.indexOf(mod.tier), next = tierOrder[at + 1];
     if (type === "sacred" && at >= ASCEND_TOP_TIER) return `Already ${tierName("Exalted")} or higher`;
-    if (!next) return `Already ${tierName(mod.tier)}`;
-    return tierFitsItem(next, item) ? "" : `Item level ${item.itemLevel || 1} is too low for ${tierName(next)}`
+    if (!next || next === "Abyssal") return `Already ${tierName(mod.tier)}`;
+    return tierFitsItem(next, item, mod.key) ? "" : `Item level ${item.itemLevel || 1} is too low for ${tierName(next)}`
 }
 
 function atanMote(id, type) {
@@ -265,6 +268,45 @@ function benchFracture(id, index = null) {
     const mod = index === null ? candidates[roll(0, candidates.length - 1)] : item.mods[index];
     mod.fractured = true;
     finishBenchCraft(`Crafting Bench fractures ${formatModPlain(mod)} on ${item.name}. It can no longer be changed.`)
+}
+
+// ----- Tempering: +1 item level on a Rare for Holy Motes, never past the Ruin item level of your peak rank -----
+// Mods already on the item stay as they are; later rolls (Motes, the Bench, Atan's Slot) see the new item level.
+const temperShown = () => infiniteUnlocked(),
+    temperCap = () => ruinItemLevel(getInfiniteRank()),
+    temperCost = item => ({ divine: Math.ceil(TEMPER_COST * TEMPER_GROWTH ** (item?.tempered || 0)) });
+function temperBlockedReason(item) {
+    if (item?.rarity !== "Rare") return "Only Rare items can be tempered";
+    const cap = temperCap();
+    return (item.itemLevel || 1) >= cap ? `Item level ${item.itemLevel || 1} is the most Ruin ${getInfiniteRank()} allows (Ruin raises it)` : ""
+}
+const temperTip = item => `Item level ${item.itemLevel || 1} → ${(item.itemLevel || 1) + 1}. Mods already on it are unchanged.\nRuin ${getInfiniteRank()} allows up to item level ${temperCap()}.`;
+function benchTemper(id) {
+    const before = getItem(id);
+    if (!temperShown() || temperBlockedReason(before)) return;
+    const item = benchPay(id, temperCost(before));
+    if (!item) return;
+    item.itemLevel = (item.itemLevel || 1) + 1;
+    item.tempered = (item.tempered || 0) + 1;
+    finishBenchCraft(`Tempering raises ${item.name} to item level ${item.itemLevel}.`)
+}
+
+// ----- Abyssal Raise: a random Holy mod whose Abyssal tier the item level allows becomes Abyssal, once per item -----
+const abyssalRaisable = item => unfracturedMods(item).filter(mod => mod.tier === "Divine" && !mod.crafted && !isChaseMod(mod) && affixDefs[mod.key] && tierFitsItem("Abyssal", item, mod.key));
+function abyssalBlockedReason(item) {
+    if (item?.rarity !== "Rare") return "Only Rare items can take this craft";
+    if (item.abyssalRaised) return "This item has already taken an Abyssal Raise";
+    return abyssalRaisable(item).length ? "" : "No Holy mod here can reach Abyssal at this item level";
+}
+function benchAbyssal(id) {
+    const before = getItem(id);
+    if (!temperShown() || abyssalBlockedReason(before)) return;
+    const item = benchPay(id, benchCost("abyssal"));
+    if (!item) return;
+    const mods = abyssalRaisable(item), mod = mods[roll(0, mods.length - 1)];
+    setModTier(mod, "Abyssal");
+    item.abyssalRaised = true;
+    finishBenchCraft(`Abyssal Raise on ${item.name}: ${formatModPlain(mod)} (${tierName("Divine")} → ${tierName("Abyssal")}).`)
 }
 
 // ----- Special Crafts (SPECIAL_CRAFTS in items.js) -----
@@ -422,7 +464,7 @@ const interweaveUnlocked = () => player.labyrinth.bossesDefeated.some(tier => ti
 const INTERWEAVE_COUNT_ODDS = { 1: [.41, .59], 2: [0, .67, .33], 3: [0, .39, .52, .09], 4: [0, .11, .58, .31], 5: [0, 0, .43, .57], 6: [0, 0, .28, .72] },
     // Gold per mod in the pools by tier (chase mods are flat), x rare for a Rare's mods, x fractured if
     // either item has a fractured mod, plus a flat fee.
-    INTERWEAVE_GOLD = { fee: 1000000, tier: { Lesser: 100000, Greater: 400000, Exalted: 1500000, Divine: 7500000 }, chase: 50000000, rare: 1.25, fractured: 1.5 },
+    INTERWEAVE_GOLD = { fee: 1000000, tier: { Lesser: 100000, Greater: 400000, Exalted: 1500000, Divine: 7500000, Abyssal: 30000000 }, chase: 50000000, rare: 1.25, fractured: 1.5 },
     INTERWEAVE_FLAVOR = "Recovered ancient technology from the Labyrinth, this allows you to create powerful gear, requiring copious amounts of molten Gold to operate - it has a crucible for this purpose. Use wisely.";
 
 // Weapons and off-hands weave only with their own kind (two-handed Axes with two-handed Axes); other gear by slot.
@@ -534,6 +576,10 @@ function benchInterweave(id, partnerId) {
     if (!base.atan && (first.atan || second.atan)) base.atan = { side: (first.atan || second.atan).side, mod: null, origin: null };
     base.mods = nameLocalDefence(mods.map(({ augmented, ...mod }) => mod), base);
     base.itemLevel = Math.min(Math.floor(((first.itemLevel || 1) + (second.itemLevel || 1)) / 2) + 2, Math.max(first.itemLevel || 1, second.itemLevel || 1));
+    base.mods.forEach(mod => { if (mod.tier === "Abyssal" && !tierFitsItem("Abyssal", base, mod.key)) setModTier(mod, "Divine") });
+    // Abyssal Raise and Tempering follow both items, so weaving can't reset either.
+    base.abyssalRaised = Boolean(first.abyssalRaised || second.abyssalRaised) || undefined;
+    base.tempered = Math.max(first.tempered || 0, second.tempered || 0) || undefined;
     base.rarity = base.mods.length > 1 ? "Rare" : "Magic";
     base.name = buildItemName(base);
     Object.keys(player.equipped).forEach(slot => { if (player.equipped[slot] === other.id) player.equipped[slot] = null });
@@ -542,7 +588,7 @@ function benchInterweave(id, partnerId) {
     finishBenchCraft(`The Interweaver melts ${consumed.join(" and ")} together. ${base.name} (iLvl ${base.itemLevel}) rises from the crucible.`)
 }
 
-function sellValue(item) { const base = { Normal: 6, Magic: 18, Rare: 48, Unique: 130 } [item.rarity]; const tierValue = { Lesser: 2, Greater: 5, Exalted: 10, Divine: 18, Base: 0 }; const affixValue = item.mods.reduce((sum, mod) => sum + (tierValue[mod.tier] || 0) + (isChaseMod(mod) ? 250 : 0), 0); return Math.floor((base + affixValue) * (item.rarity === "Unique" ? 2.5 : 1) * ({ 5: 2, 6: 4 }[item.modCap] || 1) * GOLD_GAIN_RATE) }
+function sellValue(item) { const base = { Normal: 6, Magic: 18, Rare: 48, Unique: 130 } [item.rarity]; const tierValue = { Lesser: 2, Greater: 5, Exalted: 10, Divine: 18, Abyssal: 30, Base: 0 }; const affixValue = item.mods.reduce((sum, mod) => sum + (tierValue[mod.tier] || 0) + (isChaseMod(mod) ? 250 : 0), 0); return Math.floor((base + affixValue) * (item.rarity === "Unique" ? 2.5 : 1) * ({ 5: 2, 6: 4 }[item.modCap] || 1) * GOLD_GAIN_RATE) }
 
 // Returns the gold it sold for (0 if it wasn't sold). render: false for bulk sells, which render once.
 function sellItem(id, render = true, equippedOk = false) {
@@ -580,7 +626,7 @@ function sellItem(id, render = true, equippedOk = false) {
 // Corrupted items add a Twisted Mote. Uniques give only a Relic Shard (see RELIC_SHARDS_PER_CASE).
 // Unidentified items count as if they had no mods, like selling.
 const BREAKDOWN_MOTE_VALUE = { exalted: 150, chaos: 30, binding: 6, alteration: 2, transmute: 1 },
-    BREAKDOWN_TIER_POINTS = { Lesser: 9, Greater: 41, Exalted: 115, Divine: 400 },
+    BREAKDOWN_TIER_POINTS = { Lesser: 9, Greater: 41, Exalted: 115, Divine: 400, Abyssal: 400 }, // Abyssal breaks down as Holy, so it's never a Mote faucet
     BREAKDOWN_CHASE_POINTS = { Lesser: 150, Greater: 300, Exalted: 600, Divine: 1200 },
     BREAKDOWN_BASE_POINTS = { Normal: 2, Magic: 2, Rare: 6 },
     BREAKDOWN_RARITY_SCALE = { Normal: 1, Magic: .5, Rare: 1 },
@@ -596,7 +642,7 @@ const breakdownModPoints = (mod, item) => isChaseMod(mod) ? BREAKDOWN_CHASE_POIN
 // What breaking `item` down gives: { moteKey: count, relicShard: count }.
 function breakdownYield(item) {
     if (item.rarity === "Unique") return { relicShard: 1 };
-    let points = Math.max(1, item.mods.reduce((sum, mod) => sum + breakdownModPoints(mod, item), BREAKDOWN_BASE_POINTS[item.rarity] || 0) * BREAKDOWN_RARITY_SCALE[item.rarity] * (.5 + (item.itemLevel || 1) / 100));
+    let points = Math.max(1, item.mods.reduce((sum, mod) => sum + breakdownModPoints(mod, item), BREAKDOWN_BASE_POINTS[item.rarity] || 0) * BREAKDOWN_RARITY_SCALE[item.rarity] * (.5 + Math.min(item.itemLevel || 1, VALUE_LEVEL_CAP) / 100));
     const result = {};
     for (let step = 0; step < 2; step++) {
         const type = Object.keys(BREAKDOWN_MOTE_VALUE).find(key => BREAKDOWN_MOTE_VALUE[key] <= points);
@@ -638,7 +684,7 @@ function breakDownItems(items) {
 
 // ----- Rajan's stock -----
 // One Unique, VENDOR_RARES identified 4-mod Rares (one always a weapon) and, from VENDOR_CHASE_LEVEL, Magic items
-// with a chase mod. The stock refreshes every VENDOR_REFRESH_LEVELS levels; at level 50, each time a map
+// with a chase mod, each a different one. The stock refreshes every VENDOR_REFRESH_LEVELS levels; at level 50, each time a map
 // tier's boss falls for the first time. Once every tier is cleared it only refreshes for VENDOR_GOLD_REFRESH gold.
 const VENDOR_REFRESH_LEVELS = 5,
     VENDOR_RARES = 4,
@@ -778,9 +824,11 @@ function makeVendorRare(slot, itemLevel) {
     return item
 }
 
-function makeVendorChaseMagic(itemLevel) {
-    const entries = Object.entries(chaseModDefs).filter(([, def]) => def.slots.some(slot => vendorBase(slot, itemLevel))).map(([key, def]) => ({ key, weight: def.weight })),
-        [{ key }] = weightedPicks(entries, 1),
+// A chase mod already in his stock (taken) is never offered twice.
+function makeVendorChaseMagic(itemLevel, taken = new Set()) {
+    const entries = Object.entries(chaseModDefs).filter(([key, def]) => !taken.has(key) && def.slots.some(slot => vendorBase(slot, itemLevel))).map(([key, def]) => ({ key, weight: def.weight }));
+    if (!entries.length) return null;
+    const [{ key }] = weightedPicks(entries, 1),
         slots = chaseModDefs[key].slots.filter(slot => vendorBase(slot, itemLevel)),
         slot = slots[roll(0, slots.length - 1)],
         item = makeItem(slot, "Normal", itemLevel, vendorBase(slot, itemLevel));
@@ -808,8 +856,10 @@ function restockVendor() {
         const rare = makeVendorRare(slot, itemLevel);
         offer(rare, vendorRarePrice(rare))
     }
-    if (player.level >= VENDOR_CHASE_LEVEL) for (let i = 0; i < VENDOR_CHASE_MAGICS; i++) {
-        const item = makeVendorChaseMagic(level);
+    if (player.level >= VENDOR_CHASE_LEVEL) for (let i = 0, taken = new Set(); i < VENDOR_CHASE_MAGICS; i++) {
+        const item = makeVendorChaseMagic(level, taken);
+        if (!item) break;
+        taken.add(item.mods[0].key);
         offer(item, vendorChasePrice(item.mods[0]))
     }
     player.vendor = { key: vendorStockKey(), stock, priceVersion: VENDOR_PRICE_VERSION }

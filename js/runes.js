@@ -315,7 +315,7 @@ function activeRuneKillValue() {
     const skill = getSkillStats(player.skill),
         own = skill.effects || {},
         ailments = Object.keys(own),
-        dps = getDpsBreakdown(),
+        dps = steadily(getDpsBreakdown),
         dotShare = dps.total > 0 ? dps.dot / dps.total : 0;
     let carried = Boolean(skills[player.skill]?.effects?.carryOverkill);
     return activeRunes().reduce((sum, rune) => {

@@ -20,7 +20,8 @@ function buildItemName(item) {
 }
 
 function affix(key, value, tier) { return { key, value, tier } }
-const tierOrder = ["Lesser", "Greater", "Exalted", "Divine"];
+// Abyssal sits above Holy: only items of a high item level (Ruin drops, Tempering) can hold it (abyssalFloor).
+const tierOrder = ["Lesser", "Greater", "Exalted", "Divine", "Abyssal"];
 // Player-facing tier names (saves and code keep the internal ones above).
 const tierLabels = { Exalted: "Augmented", Divine: "Holy" },
     tierName = tier => tierLabels[tier] || tier;
@@ -87,7 +88,9 @@ const affixDefs = {
     lightning: { tags: ["lightning"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
     cold: { tags: ["cold"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
     chaos: { tags: ["chaos"], side: "prefix", min: 6, max: 12, kind: "percent", on: "damageGear" },
-    speed: { tags: ["speed", "attack"], side: "suffix", min: 2, max: 5, kind: "flat", on: "attack" },
+    speed: { tags: ["speed", "attack"], side: "suffix", min: 2, max: 5, kind: "flat", on: "attackGear" },
+    // A martial weapon's own increased Attack Speed (PoE local): it raises that weapon's speed (weaponLocalSpeed).
+    localSpeed: { tags: ["speed", "attack"], side: "suffix", min: 3, max: 7, kind: "flat", on: "martial" },
     crit: { tags: ["critical"], side: "suffix", min: 2, max: 6, kind: "flat", growth: 0, on: "crit" },
     critMulti: { tags: ["critical"], side: "suffix", min: 6, max: 12, kind: "percent", on: "critMultiGear", rareOnly: true },
     regen: { tags: ["life"], side: "suffix", min: 3, max: 7, kind: "decimal", growth: .35 },
@@ -192,7 +195,7 @@ function fillerWeight(level) { return clamp(FILLER_MIN_WEIGHT + (1 - FILLER_MIN_
 const AFFIX_SPAWN = {
     chaosRes: .5, physical: .5, attackElemental: .5, reservationEff: .5,
     fire: { weapon: 1, other: .5 }, cold: { weapon: 1, other: .5 }, lightning: { weapon: 1, other: .5 }, chaos: { weapon: 1, other: .5 },
-    speed: { weapon: 1, gloves: .75, other: .5 },
+    speed: { gloves: .75, other: .5 },
     castSpeed: { weapon: 1, other: .5 }, // only caster weapons roll it among weapons; foci and Witch shields are off-hand
     // Flat defences on jewellery roll half as often as on armour pieces.
     armour: { ring: .5, amulet: .5, other: 1 }, evasion: { ring: .5, amulet: .5, belt: .5, other: 1 }, energyShield: { ring: .5, amulet: .5, belt: .5, other: 1 },
@@ -204,6 +207,23 @@ const affixSpawnWeight = (key, item) => affixDefs[key] ? affixSpawn(key, item) *
 // Tier sets: a tier's weight next to an ordinary mod's (1). Only the listed tiers differ: these mods roll Holy less often.
 const AFFIX_TIER_SETS = { localPhysPct: { Divine: .55 }, localSpellPct: { Divine: .55 }, critMulti: { Divine: .6 }, reservationEff: { Divine: .6 } };
 const tierSetWeight = (key, tier) => AFFIX_TIER_SETS[key]?.[tier] ?? 1;
+
+// The Abyssal tier opens at this item level, later for the mods builds chase (as PoE gates its best tiers by item level).
+// Mods with their own tier table (`tiers`) have no Abyssal tier unless the table lists one; jewel mods have none.
+const ABYSSAL_FLOOR = 82,
+    ABYSSAL_FLOORS = {
+        life: 84, energyShield: 84, armour: 84, evasion: 84, fireRes: 84, coldRes: 84, lightningRes: 84, chaosRes: 84, elementalRes: 84, str: 84, dex: 84, int: 84,
+        fire: 86, cold: 86, lightning: 86, chaos: 86, attackElemental: 86, physical: 86, spell: 86, speed: 86, localSpeed: 86, castSpeed: 86, crit: 86,
+        localPhys: 88, damage: 88, spellDamage: 88,
+        localPhysPct: 90, localSpellPct: 90, critMulti: 90
+    },
+    // A mod's Abyssal odds per roll at its floor, and how much each item level past the floor adds (drops, then Motes and the Bench).
+    ABYSSAL_ODDS = { drop: [.004, .0005], mote: [.002, .0002] };
+const abyssalFloor = key => !affixDefs[key] || affixDefs[key].on === "jewel" ? Infinity : affixDefs[key].tiers ? (affixDefs[key].tiers.Abyssal ? ABYSSAL_FLOOR : Infinity) : ABYSSAL_FLOORS[key] ?? ABYSSAL_FLOOR;
+function abyssalShare(source, level, key) {
+    const odds = ABYSSAL_ODDS[source], over = Math.min(level, ITEM_LEVEL_CAP) - abyssalFloor(key);
+    return odds && over >= 0 ? odds[0] + odds[1] * over : 0
+}
 
 // Chance weight of a normal affix (1 = an ordinary mod); a jewel's or Witch shield's base favours some of its mods.
 // spawn: false gives the weight before mod weights (for the chase mods' share, see modRollEntries).
@@ -357,18 +377,18 @@ function moteTierProfile(level) {
     const holy = level > 51 ? HOLY_MOTE_CHANCE : 0, shift = level > 51 ? .05 - HOLY_MOTE_CHANCE : 0,
         upToExalted = level >= 38 ? .20 - shift : holy,
         upToGreater = level >= 16 ? .62 - shift : upToExalted;
-    return { Divine: holy, Exalted: upToExalted - holy, Greater: upToGreater - upToExalted, Lesser: 1 - upToGreater }
+    return { Divine: holy, Exalted: upToExalted - holy, Greater: upToGreater - upToExalted, Lesser: 1 - upToGreater, level, abyssal: "mote" }
 }
 
 // The hidden tier table for mods on unidentified drops: the higher the item level, the likelier the
 // higher tiers, so high-level drops rarely carry several Lesser mods. Divine opens up at item level 50
 // (5% past 51, as before). Below item level 16 every mod is Lesser, as with tierForLevel.
 function dropTierProfile(level) {
-    const over = Math.max(0, level - 52), // map item levels: Tier 1 = 0 ... Tier 10 = 18
+    const over = Math.max(0, Math.min(level, VALUE_LEVEL_CAP) - 52), // map item levels: Tier 1 = 0 ... Tier 10 = 18 (frozen past VALUE_LEVEL_CAP)
         divine = level > 51 ? .015 + .0015 * over : level >= 50 ? .01 : 0,
         exalted = level >= 38 ? .20 + .20 * clamp((level - 38) / 12, 0, 1) + .008 * over : 0,
         lesser = level >= 16 ? Math.max(0, .38 - .30 * clamp((level - 16) / 34, 0, 1) - .003 * over) : 1;
-    return { Divine: divine, Exalted: exalted, Greater: 1 - lesser - divine - exalted, Lesser: lesser }
+    return { Divine: divine, Exalted: exalted, Greater: 1 - lesser - divine - exalted, Lesser: lesser, level, abyssal: "drop" }
 }
 
 // A tier from a profile, highest tier first.
@@ -382,9 +402,15 @@ function unidentifiedTier(level, rollValue) { return tierFromProfile(dropTierPro
 tierForLevel.profile = moteTierProfile;
 unidentifiedTier.profile = dropTierProfile;
 
-// A mod's tier odds: its source's profile times the mod's tier set, then the profile's cap.
+// A mod's tier odds: its source's profile times the mod's tier set, then the profile's cap. A profile that names an
+// `abyssal` source gives the mod its Abyssal odds at the profile's level, taken from Greater.
 function affixTierOdds(key, profile) {
     const odds = Object.fromEntries(tierOrder.map(tier => [tier, (profile[tier] || 0) * tierSetWeight(key, tier)]));
+    if (profile.abyssal) {
+        const abyssal = Math.min(odds.Greater, abyssalShare(profile.abyssal, profile.level, key));
+        odds.Greater -= abyssal;
+        odds.Abyssal = abyssal * tierSetWeight(key, "Abyssal")
+    }
     if (profile.cap) tierOrder.slice(tierOrder.indexOf(profile.cap) + 1).forEach(tier => { odds[profile.cap] += odds[tier]; odds[tier] = 0 });
     return odds
 }
@@ -398,26 +424,28 @@ function pickTier(odds) {
 const tierRaiseChance = (mod, tier) => isChaseMod(mod) || !affixDefs[mod.key] ? 1 : Math.min(1, tierSetWeight(mod.key, tier) / tierSetWeight(mod.key, mod.tier));
 
 // The lowest item level each tier can exist on, the same floors drops use: Greater from 16, Augmented from 38,
-// Holy from 50. Motes roll mods at the item's level, and nothing raises a mod past what its item level allows.
+// Holy from 50, Abyssal from the mod's own floor (abyssalFloor). Motes roll mods at the item's level, and nothing raises
+// a mod past what its item level allows.
 const ITEM_TIER_FLOORS = { Lesser: 1, Greater: 16, Exalted: 38, Divine: 50 },
-    tierFitsItem = (tier, item) => (item?.itemLevel || 1) >= ITEM_TIER_FLOORS[tier],
-    canRaiseTierOn = (mod, item) => tierOrder.indexOf(mod.tier) < tierOrder.length - 1 && tierFitsItem(tierOrder[tierOrder.indexOf(mod.tier) + 1], item),
+    tierFitsItem = (tier, item, key) => (item?.itemLevel || 1) >= (tier === "Abyssal" ? abyssalFloor(key) : ITEM_TIER_FLOORS[tier]),
+    canRaiseTierOn = (mod, item) => tierOrder.indexOf(mod.tier) < tierOrder.length - 1 && tierFitsItem(tierOrder[tierOrder.indexOf(mod.tier) + 1], item, mod.key),
     itemModLevel = item => Math.max(1, item.itemLevel || 1);
 
-function tierMultiplier(tier) { return tier === "Divine" ? 1.55 : tier === "Exalted" ? 1.25 : tier === "Greater" ? 1 : .8 }
+function tierMultiplier(tier) { return tier === "Abyssal" ? 1.85 : tier === "Divine" ? 1.55 : tier === "Exalted" ? 1.25 : tier === "Greater" ? 1 : .8 }
 
 // Each tier's share of a mod's typical value (the middle of min–max at that item level). The bands
-// average 0.8 / 1 / 1.25 (Divine 1.55), so tiers are as strong as before on average, but never overlap.
-const AFFIX_TIER_BANDS = { Lesser: [.7, .9], Greater: [.9, 1.1], Exalted: [1.1, 1.4], Divine: [1.4, 1.7] };
+// average 0.8 / 1 / 1.25 (Divine 1.55, Abyssal 1.85), so tiers are as strong as before on average, but never overlap.
+const AFFIX_TIER_BANDS = { Lesser: [.7, .9], Greater: [.9, 1.1], Exalted: [1.1, 1.4], Divine: [1.4, 1.7], Abyssal: [1.7, 2] };
 
 // Display units per stored unit: percent mods are stored as fractions, decimal mods have one decimal.
 const affixUnits = key => affixDefs[key].kind === "percent" ? 100 : affixDefs[key].kind === "decimal" ? 10 : 1;
 
 // Every tier's [low, high] range for a mod at an item level, in display units (whole numbers, whole
-// percent, or tenths). Each tier starts above the one below it.
+// percent, or tenths). Each tier starts above the one below it. Values stop growing at VALUE_LEVEL_CAP.
 function affixTierRanges(key, level, craftScale = 1) {
     const def = affixDefs[key];
-    if (def.tiers) return Object.fromEntries(tierOrder.map(tier => [tier, def.tiers[tier].map(value => Math.max(1, Math.round(value * craftScale)))]));
+    if (def.tiers) return Object.fromEntries(tierOrder.filter(tier => def.tiers[tier]).map(tier => [tier, def.tiers[tier].map(value => Math.max(1, Math.round(value * craftScale)))]));
+    level = Math.min(level, VALUE_LEVEL_CAP);
     const mid = (def.min + def.max) / 2,
         growth = def.kind === "percent" ? 0 : def.growth !== undefined ? level * def.growth : Math.floor(level / 8),
         typical = (mid + growth) * (def.kind === "decimal" ? 10 : 1) * (def.power ?? 1) * craftScale,
@@ -628,7 +656,7 @@ const LOCAL_DEFENCE_KEYS = ["armour", "evasion", "energyShield"],
 // Witch shield uniques add their own increased Energy Shield (localEsIncreased).
 const localDefenceIncrease = item => modsWithAtan(item).reduce((sum, mod) => sum + (mod.key === "localDefencePct" ? mod.value : 0), 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localEsIncreased ? uniqueEffectValue(item, "localEsIncreased") : 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localDefenceIncreased ? uniqueEffectValue(item, "localDefenceIncreased") : 0);
 
-// Local Spell Damage: a caster weapon's "% increased Spell Damage on this weapon" mods added up.
+// Local Spell Damage: a caster weapon's "% increased Weapon Spell Damage" mods added up.
 const localSpellIncrease = item => item.slot === "weapon" ? modsWithAtan(item).reduce((sum, mod) => sum + (mod.key === "localSpellPct" ? mod.value : 0), 0) + (item.rarity === "Unique" && uniqueDefs[item.uniqueKey]?.effect.localSpellIncreased ? uniqueEffectValue(item, "localSpellIncreased") : 0) : 0;
 
 // Flat Armour / Evasion / Energy Shield mods on an item with that defence as a base stat are local: they add to
@@ -750,6 +778,7 @@ const WEAPON_BASE_GROWTH = .1;
 const BASE_LIFE_PER_LEVEL = 1.5;
 
 function scaleBaseStat(key, value, zoneLevel, hands = 1, unique = false) {
+    zoneLevel = Math.min(zoneLevel, VALUE_LEVEL_CAP);
     if ((key === "damage" || key === "spellDamage") && !unique) return Math.round(value * (1 + WEAPON_BASE_GROWTH * zoneLevel));
     if (key === "damage") return value + zoneLevel * (hands === 2 ? 2 : 1);
     if (key === "spellDamage") return value + Math.round(zoneLevel * 1.5 * (hands === 2 ? 2 : 1));
@@ -816,7 +845,7 @@ const craftsAsRare = item => item?.rarity === "Rare" || (item?.rarity === "Uniqu
 // Damage Reduction (unless noPhysReduction); every non-weapon, non-jewel unique can roll every Resistance
 // (26 November 2026: a Unique's price is never its res); poolExclude leaves stats out.
 const UNIQUE_RES_STATS = ["fireRes", "coldRes", "lightningRes", "chaosRes", "elementalRes"];
-const uniqueModPool = def => def.pool ? [...new Set([...uniquePools[def.pool], ...(def.type === "Heavy Armor" && !def.noPhysReduction ? ["physReduction"] : []), ...(def.slot !== "weapon" && def.pool !== "jewel" ? UNIQUE_RES_STATS : [])])].filter(stat => !def.poolExclude?.includes(stat)) : [];
+const uniqueModPool = def => def.pool ? [...new Set([...uniquePools[def.pool].map(stat => stat === "speed" && def.slot === "weapon" ? "localSpeed" : stat), ...(def.type === "Heavy Armor" && !def.noPhysReduction ? ["physReduction"] : []), ...(def.slot !== "weapon" && def.pool !== "jewel" ? UNIQUE_RES_STATS : [])])].filter(stat => !def.poolExclude?.includes(stat)) : [];
 
 // `count` different mods from a unique's pool `keys`, weighted like any roll: affixWeight (spawn) times the total of
 // the mod's tier odds, then its tier from those odds.
@@ -833,7 +862,7 @@ const forcedTier = tier => Object.assign(() => tier, { profile: () => ({ [tier]:
 // A unique's base stats (its base type's implicit for jewellery); [min, max] values roll like normal bases.
 // It also gets its named base's Life, Physical Damage taken and weapon implicit when its own base leaves them out.
 const UNIQUE_INHERITED_BASE_STATS = ["life", "physTaken"],
-    UNIQUE_INHERITED_WEAPON_STATS = ["crit", "speed", "physical", "lifeOnKill", "spell", "castSpeed", "elemental"];
+    UNIQUE_INHERITED_WEAPON_STATS = ["crit", "stagger", "physical", "lifeOnKill", "spell", "castSpeed", "elemental"];
 
 function uniqueBaseStats(def) {
     const named = equipmentBases[def.slot]?.find(base => base.name === def.baseName),
@@ -951,6 +980,7 @@ function addBuff(key, seconds, stack = false) {
 }
 
 function buffStacks(key) {
+    if (steadyEstimate) return 0;
     let count = 0;
     for (const buff of player.buffs) if (buff.key === key) count++;
     return count
@@ -1139,7 +1169,7 @@ function buffSummary() {
     const counts = {};
     player.buffs.forEach(buff => { counts[buff.key] = counts[buff.key] || { stacks: 0, remaining: 0 }; counts[buff.key].stacks++; counts[buff.key].remaining = Math.max(counts[buff.key].remaining, buff.remaining) });
     const heartstone = (player.heartstone || []).reduce((sum, part) => sum + part.perSecond * part.seconds, 0);
-    const names = { adrenaline: "Adrenaline", brokenFaith: "Broken Faith", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload", momentum: "Momentum", mistwalk: "Mistwalk", evadeHaste: "Hastened Gait", warSash: "War-Sash", fletchSpent: "Spent Fletching", avarice: "Avarice" };
+    const names = { adrenaline: "Adrenaline", brokenFaith: "Apostate's Ward", frenzy: "Frenzy charges", endurance: "Endurance charges", power: "Power charges", knell: "Tolls", shockedKills: "Shocked kills", overloadShock: "Shocked", felineGrace: "Feline Grace", bloodImmune: "Blood Immunity", fortify: "Fortify", elementalOverload: "Elemental Overload", momentum: "Momentum", mistwalk: "Mistwalk", evadeHaste: "Hastened Gait", warSash: "War-Sash", fletchSpent: "Spent Fletching", avarice: "Avarice" };
     return Object.entries(counts).map(([key, info]) => {
         const name = key.startsWith("hh:") ? `${monsterModDefs[key.slice(3)].name} (stolen)` : names[key] || key;
         return { text: `${name}${info.stacks > 1 ? ` ×${info.stacks}` : ""} ${Math.ceil(info.remaining)}s`, title: buffTooltip(key) }
@@ -1154,7 +1184,7 @@ function buffTooltip(key) {
     return {
         adrenaline: "Adrenaline: 20% increased Attack Speed, 5% increased Life Regeneration.",
         avarice: `Avarice: ${Math.round(PRESTIGE_AVARICE_MORE * 100)}% more Damage. Slaying a Coveted monster grants it for ${PRESTIGE_AVARICE_SECONDS} seconds (The Shade Covets).`,
-        brokenFaith: `Broken Faith: ${Math.round(uniqueStat("brokenFaith") * 100)}% increased Chaos Damage.`,
+        brokenFaith: `Apostate's Ward: ${Math.round(uniqueStat("brokenFaith") * 100)}% increased Chaos Damage.`,
         knell: `Each Toll: ${Math.round(KNELL_SPEED * 100)}% increased Attack and Cast Speed (up to ${KNELL_MAX}).`,
         shockedKills: `Each Shocked kill: adds 1 to 15 Lightning Damage (up to ${SHOCKED_KILL_MAX}).`,
         overloadShock: `You are Shocked: you take ${Math.round(SHOCK_EFFECT * 100)}% more Damage from Hits.`,
@@ -1296,6 +1326,17 @@ function depthsMonsterPower(tier, kind = "life") { return 1 + (kind === "damage"
 const mapBandIndex = tier => MAP_TIER_BANDS.findIndex(band => tier <= band.maxTier);
 
 function mapItemLevel(tier) { return MAX_LEVEL + 2 * tier }
+// The item level of drops at a Ruin rank: Tier 10's at rank 0, fast early (RUIN_ITEM_LEVEL_FAST), then slower, up to ITEM_LEVEL_CAP.
+function ruinItemLevel(rank) {
+    const [fastRanks, fast] = RUIN_ITEM_LEVEL_FAST, r = Math.max(0, rank);
+    return Math.min(ITEM_LEVEL_CAP, Math.floor(mapItemLevel(MAX_MAP_TIER) + fast * Math.min(r, fastRanks) + RUIN_ITEM_LEVEL_SLOW * Math.max(0, r - fastRanks) + 1e-9))
+}
+// A run's drop item level: Ruin maps, Mindscapes and the Depths go by their Ruin rank, other maps by their tier.
+// bonus: bosses and rewards add 2, never past ITEM_LEVEL_CAP.
+function runItemLevel(run, bonus = 0) {
+    const level = run && (run.infinite || run.mindscape || run.depths) ? ruinItemLevel(runInfiniteRank(run)) : mapItemLevel(run?.tier || MAX_MAP_TIER);
+    return Math.min(ITEM_LEVEL_CAP, level + bonus)
+}
 
 // Higher map tiers roll Greater and Exalted map mods more often.
 function mapModTier(mapTier, mindscape = false) {

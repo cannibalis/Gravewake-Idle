@@ -425,7 +425,7 @@ function rollMapDrops() {
 // A Mindscape's boss: Uniques lean to Tier 3-0, MINDSCAPE_BOSS_RARES Rares that can be Atan-touched (MINDSCAPE_BOSS_ATAN), no maps.
 function dropBossLoot(run) {
     const quantity = 1 + runQuantity(run) / 100,
-        itemLevel = mapItemLevel(run.tier) + 2,
+        itemLevel = runItemLevel(run, 2),
         rares = run.mindscape ? MINDSCAPE_BOSS_RARES : BOSS_RARES,
         nextTier = Math.min(MAX_MAP_TIER, run.tier + 1);
     receiveItem(unidentify(makeUnique(itemLevel, true, { tierFor: unidentifiedTier, weight: mindscapeUniqueWeight(run) })), true);
@@ -444,7 +444,7 @@ function dropBossLoot(run) {
 function mapMonsterSlain(defeated) {
     const run = player.mapRun;
     if (run.depths) return depthsMonsterSlain(defeated);
-    if (defeated.eldersquid) for (let i = 0; i < 2; i++) receiveItem(makeUnique(mapItemLevel(run.tier) + 2, true, { maxTier: ELDERSQUID_MAX_UNIQUE_TIER }), true);
+    if (defeated.eldersquid) for (let i = 0; i < 2; i++) receiveItem(makeUnique(runItemLevel(run, 2), true, { maxTier: ELDERSQUID_MAX_UNIQUE_TIER }), true);
     else if (defeated.mindscapeBoss) dropBossLoot(run);
     else if (defeated.boss) {
         dropBossLoot(run);
@@ -455,7 +455,7 @@ function mapMonsterSlain(defeated) {
     if (run.infinite) gainInfiniteKill(run.mindscape ? MINDSCAPE_KILL_WEIGHT : 1);
     if (run.kills >= run.killsRequired) {
         // A Reliquary Tome's guaranteed unique comes from the map's last monster.
-        if (tomeEffect("lastUniqueTier")) receiveItem(makeTierUnique(tomeEffect("lastUniqueTier"), mapItemLevel(run.tier)), true);
+        if (tomeEffect("lastUniqueTier")) receiveItem(makeTierUnique(tomeEffect("lastUniqueTier"), runItemLevel(run)), true);
         return completeMap(run)
     }
     enemy = createEnemy()
@@ -505,7 +505,7 @@ function makeHolyRare(itemLevel, holy, slots = null) {
 // Every INFINITE_REWARD_EVERY ranks: one of a Holy Rare/Heirloom (2-3 Holy mods, 10% chance of 4),
 // a Tier 3-0 Unique, or 1-2 rare Treasures; always INFINITE_REWARD_MAPS Tier 10 maps too.
 function grantInfiniteReward(rank) {
-    const itemLevel = mapItemLevel(MAX_MAP_TIER) + 2,
+    const itemLevel = Math.min(ITEM_LEVEL_CAP, ruinItemLevel(rank) + 2),
         kind = roll(0, 2);
     let what;
     if (kind === 0) {
@@ -979,6 +979,8 @@ function formatModPlain(mod) {
         chaos: `+${Math.round(mod.value*100)}% Chaos Damage`, 
         physical: `+${Math.round(mod.value*100)}% increased Physical Damage`, 
         speed: `+${mod.value}% Attack Speed`, 
+        localSpeed: `+${mod.value}% increased Weapon Attack Speed`,
+        stagger: `${mod.value}% chance to Stagger on Hit`,
         crit: `+${mod.value}% Critical Chance`, 
         regen: `+${mod.value} Life Regen / sec`,
         mana: `+${mod.value} Mana`,
@@ -1008,9 +1010,9 @@ function formatModPlain(mod) {
         physToLightning: `Converts ${Math.round(mod.value * 100)}% of Physical Damage to Lightning Damage`,
         energyShield: `+${mod.value} Energy Shield`,
         evasion: `+${mod.value} Evasion Rating`,
-        localPhys: `${mod.value} added Physical Damage (local)`,
-        localPhysPct: `+${Math.round(mod.value * 100)}% increased Physical Damage on this weapon`,
-        localSpellPct: `+${Math.round(mod.value * 100)}% increased Spell Damage on this weapon`,
+        localPhys: `${mod.value} added Weapon Physical Damage`,
+        localPhysPct: `+${Math.round(mod.value * 100)}% increased Weapon Physical Damage`,
+        localSpellPct: `+${Math.round(mod.value * 100)}% increased Weapon Spell Damage`,
         lifeOnKill: `Recover ${Math.round(mod.value * 100)}% of maximum Life on kill`,
         localDefencePct: `+${Math.round(mod.value * 100)}% increased ${mod.defence || "Armour, Evasion or Energy Shield"}`,
         attackDamage: `+${Math.round(mod.value * 100)}% increased Attack Damage`,

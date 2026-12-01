@@ -13,7 +13,7 @@ let roamerResume = null; // the Auto-Run that waits for your choice: { tier, inf
 function roamerMapComplete(run) {
     const roamer = player.roamer;
     if (roamer.offer.length || --roamer.mapsLeft > 0) return false;
-    const level = mapItemLevel(run.tier), keys = new Set(),
+    const level = runItemLevel(run), keys = new Set(),
         pick = (minTier, maxTier) => {
             let item;
             for (let tries = 0; tries < 20 && (!item || keys.has(item.uniqueKey)); tries++) item = makeUnique(level, true, { minTier, maxTier, legendary: false });

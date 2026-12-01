@@ -411,7 +411,19 @@
         wastes: { sheen: "#ffe2c0", bounce: "#d0602a" }
     };
     const gl = { on: false, built: false, g: null, values: null, ease: {}, moving: false, cursor: [{ x: -.5, y: -.7 }, { x: .2, y: -.4 }], pulse: 0, xpKey: "", raf: 0, last: 0, home: {} };
-    const prefs = () => player.globes ||= { open: false, popped: false, locked: false, x: 560, y: 220, mini: false, miniX: 40, miniY: 56, hide: {}, hideRes: {}, scale: 1 };
+    // The panel's and the popout's places and choices ride the save (normalizeLoadedState), so a popped-out box stays
+    // where it was left across zones, maps and reloads; a missing or bad value falls back to its default.
+    const GLOBE_PREFS = { open: false, popped: false, locked: false, x: 560, y: 220, mini: false, miniX: 40, miniY: 56, hide: {}, hideRes: {}, scale: 1 };
+    window.normalizeGlobePrefs = saved => {
+        const p = Object.fromEntries(Object.entries(GLOBE_PREFS).map(([key, base]) => {
+            const v = saved?.[key];
+            if (typeof base === "object") return [key, v && typeof v === "object" && !Array.isArray(v) ? { ...v } : {}];
+            return [key, typeof v === typeof base && (typeof v !== "number" || Number.isFinite(v)) ? v : base]
+        }));
+        p.scale = clamp(p.scale, .75, 1.25);
+        return p
+    };
+    const prefs = () => player.globes ||= normalizeGlobePrefs();
     const q = s => document.querySelector(s);
     const svg = d => `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${d}"/></svg>`;
 

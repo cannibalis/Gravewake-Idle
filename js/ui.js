@@ -202,7 +202,7 @@ function renderPlayer() {
         // The bracket is the uncapped value after this zone's (or map's) penalty.
         resText = type => { const net = res.raw[type] - (type === "chaos" ? res.chaosPenalty : res.penalty); return type === "chaos" && hasChaosInoculation() ? "100% [max] (Immune)" : `${res.effective[type]}%${res.effective[type] >= res.max[type] ? " [max]" : ""}${net !== res.effective[type] ? ` (${net}%)` : ""}` };
     // The essentials only, as a ledger (Offence / Defence / Resistances); the full sheet is Detailed Stats on the Inventory page.
-    const statsHtml = `<div class="qs-head">${qsCell("Est. DPS", formatBig(getDpsEstimate()), "dps", dpsSplitText())}${qsCell("Effective Life", formatBig(getEffectiveHp()), "life", "Raw damage you can take against this zone's (or map's) enemy mix, after every defence")}</div>`
+    const statsHtml = `<div class="qs-head">${qsCell("Est. DPS", formatBig(getDpsEstimate(true)), "dps", dpsSplitText())}${qsCell("Effective Life", formatBig(getEffectiveHp(player.zone, true)), "life", "Raw damage you can take against this zone's (or map's) enemy mix, after every defence, with the charges and buffs you hold now")}</div>`
         + qsSection("off", "Offence", [[qsCell("Crit Chance", `${fmtNum(getCritChance(skill))}%`, "crit"), qsCell("Crit Multi", `×${fmtNum(getCritMultiplier())}`, "crit")]])
         + qsSection("def", "Defence", [[maxEs > 0 ? qsCell("Energy Shield", formatBig(maxEs), "es") : "", qsCell("Life Regen", `${getLifeRegen().toFixed(1)}/s`, "life"), qsCell("Block", `${getBlockChance()}%`, "block")],
             [qsCell("Armour", `${formatBig(armour)} (${Math.round(armourAndItemPhysReduction(armour, zoneHit) * 100)}%)`, "armour", "Reduces Physical hits, best against many small ones"), qsCell("Evasion", `${formatBig(getEvasion())} (${getEvadeChance()}%)`, "evasion", `Chance to evade a hit from a level ${currentMonsterLevel()} monster; higher-level monsters are harder to evade`)]])
@@ -350,6 +350,7 @@ const dsHelp = label => DS_HELP[label] || (/^(Fire|Cold|Lightning) Resistance$/.
 // Every number the game's math produces, each with where it comes from. The breakdowns repeat the
 // formulas in stats.js / items.js; anything those formulas multiply on top shows as "other modifiers".
 function renderDetailedStats() {
+    if (!steadyEstimate) return steadily(renderDetailedStats);
     const character = classes[player.classKey],
         gear = getGearStats(),
         passives = getPassiveStats(),
@@ -429,7 +430,7 @@ function renderDetailedStats() {
         dps = getDpsBreakdown(),
         speedParts = isSpell ?
             [["Gear", gear.castSpeed / 100], ["Passives", passives.castSpeed], ["Runes", runeStat("speed")], ["Uniques", uniqueStat("castSpeedIncreased") + uniqueStat("actionSpeedIncreased") + uniqueStat("minionSpellSpeed") * activeMinions() + elementalSpeed(skill)]] :
-            [["Gear", gear.speed / 100], ["Passives", passives.attackSpeed], ["Runes", runeStat("speed")], ["dual wielding", isDualWielding() ? passives.dualWieldSpeed + uniqueStat("dualWieldSpeed") : 0], ["Uniques", uniqueStat("attackSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]],
+            [["Weapon", gear.weaponBaseSpeed * gear.weaponLocalSpeed - 1], ["Gear", gear.speed / 100], ["Passives", passives.attackSpeed], ["Runes", runeStat("speed")], ["dual wielding", isDualWielding() ? passives.dualWieldSpeed + uniqueStat("dualWieldSpeed") : 0], ["Uniques", uniqueStat("attackSpeedIncreased") + uniqueStat("actionSpeedIncreased") + elementalSpeed(skill)]],
         costCut = Math.min(.5, passives.manaCostReduction + gear.manaCostReduction + runeStat("manaCost")),
         runes = activeRunes();
 
@@ -884,7 +885,7 @@ function dominanceReason(item) {
     const shiftable = unfracturedMods(item).filter(mod => !isChaseMod(mod) && tierOrder.includes(mod.tier));
     if (shiftable.length < 2) return "Needs 2+ mods that can change tier";
     if (shiftable.every(mod => mod.tier === tierOrder[0])) return `Every mod is already ${tierName(tierOrder[0])}`;
-    if (shiftable.every(mod => mod.tier === "Divine")) return `Every mod is already ${tierName("Divine")}`;
+    if (shiftable.every(mod => tierOrder.indexOf(mod.tier) >= tierOrder.indexOf("Divine"))) return `Every mod is already ${tierName("Divine")} or higher`;
     return "No mod can rise a tier (item level caps tiers) while another falls"
 }
 
@@ -1049,7 +1050,7 @@ function renderCompareSlot(item, slot, before) {
                     : !a ? `<div class="cmp-mod lost"><s>${text}</s></div>`
                     : `<div class="cmp-mod ${dir}">${keywordMarkup(text)}${diff ? ` (${diff.replace(/(^| )-/g, "$1\u2212")})` : ""}</div>`;
             return { dir: a && !b ? "up" : b && !a ? "down" : dir, html }
-        }).sort((x, y) => order[x.dir] - order[y.dir]).map(row => row.html).join(""),
+        }).concat(uniqueCompareRows(item, current)).sort((x, y) => order[x.dir] - order[y.dir]).map(row => row.html).join(""),
         after = previewEquip(item, slot),
         label = escapeHtml(compareSlotLabel(slot)),
         { tone, word, note } = equipVerdict(item, slot, before, after),
@@ -1060,6 +1061,17 @@ function renderCompareSlot(item, slot, before) {
         <div class="cmp-body"><div class="cmp-mods">${rows || `<div class="cmp-mod same">No stats</div>`}</div><hr>
         <div class="cmp-word ${tone}">${word}</div>${note ? `<div class="cmp-note">${escapeHtml(note)}</div>` : ""}
         <button type="button" class="cmp-equip ${tone}" data-compare-equip="${slot}" ${locked ? "disabled" : `data-tip="Click to equip it in place of your ${label}"`}>Equip as ${label}</button></div></section>`
+}
+
+// Unique effect lines on the comparison, beside the stat lines: the new item's are gained, your worn item's are lost
+// (red and struck). Between two copies of the same Unique the lines carry over, each showing the new item's roll.
+function uniqueCompareRows(item, current) {
+    const mine = uniqueEffectLines(item),
+        theirs = current ? uniqueEffectLines(current) : [],
+        line = text => effectMarkup(altRanges(escapeHtml(text)));
+    if (current && mine.length && item.uniqueKey === current.uniqueKey) return mine.map(text => ({ dir: "same", html: `<div class="cmp-mod same">${line(text)}</div>` }));
+    return [...mine.map(text => ({ dir: "up", html: `<div class="cmp-mod up">${line(text)}</div>` })),
+        ...theirs.map(text => ({ dir: "down", html: `<div class="cmp-mod lost"><s>${altRanges(escapeHtml(text))}</s></div>` }))]
 }
 
 // A headline figure of the comparison: the % change, its name, and the values before and after.

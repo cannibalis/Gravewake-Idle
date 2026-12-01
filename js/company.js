@@ -914,7 +914,7 @@ function collectMapLoot(arg) {
 // ----- Expeditionary Mapping Device -----
 let deviceMapPick = null; // the map chosen for the next run (an id in your Map Stash)
 const deviceMappers = () => workersAt("device");
-const mapperGearLevel = employee => MAPPER_GEAR_SLOTS.reduce((sum, slot) => sum + (employee.mapper.gear[slot]?.itemLevel || 0), 0) / MAPPER_GEAR_SLOTS.length;
+const mapperGearLevel = employee => MAPPER_GEAR_SLOTS.reduce((sum, slot) => sum + Math.min(employee.mapper.gear[slot]?.itemLevel || 0, VALUE_LEVEL_CAP), 0) / MAPPER_GEAR_SLOTS.length;
 const mapperPower = employee => ((employeeRank(employee, "mapping") + 1) * 15 + mapperGearLevel(employee)) * (1 - MAPPER_WOUND * employee.mapper.wounds) * (1 + MAPPER_TREE.survival.power * employee.mapper.tree.survival);
 const mapperFailChance = (mappers, tier) => { const power = mappers.reduce((sum, e) => sum + mapperPower(e), 0); return power ? clamp(MAPPER_FAIL * mapperNeed(tier) / power, MAPPER_MIN_FAIL, .95) : .95 };
 const mappersBonus = (mappers, key) => mappers.reduce((sum, e) => sum + (MAPPER_TREE[key][key === "plunder" ? "quantity" : "rarity"] || 0) * e.mapper.tree[key], 0);

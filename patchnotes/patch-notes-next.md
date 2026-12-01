@@ -1,6 +1,6 @@
 # Gravewake: next update notes
 
-Everything since the v1.4.1 push (2026-11-30), written as the net change a v1.4.1 player will see.
+Everything since the v1.4.2 push (2026-11-30), written as the net change a v1.4.2 player will see.
 
 ## New Content
 
@@ -11,6 +11,8 @@ Everything since the v1.4.1 push (2026-11-30), written as the net change a v1.4.
 ## UI
 
 ### General
+
+### Inventory and Items
 
 ## Visuals & Art
 

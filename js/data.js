@@ -1,4 +1,4 @@
-const GAME_VERSION = "1.4.1",
+const GAME_VERSION = "1.4.2",
     MAX_LEVEL = 50,
     INVENTORY_LIMIT = 24, // carried items; worn gear doesn't count (see packCount)
     MAX_ATTACKS_PER_TICK = 4,
@@ -211,7 +211,7 @@ const recommendedSkill = { marauder: "heavyStrike", witch: "spark", ranger: "fre
 const ZONE_MONSTER_LIFE = 5, MAP_LOOT_MORE = 3, MAP_CURRENCY_MORE = 2.1, MAP_TIER_YIELD = .03;
 // Map loot (not the Labyrinth Depths): MAP_GEAR_SCALE of the map gear chance; Rare share MAP_RARE_BASE + MAP_RARE_PER_ILVL
 // per item level over 50, up to MAP_RARE_CAP (the rest Magic); Augmentation, Twisted and Void Motes at MAP_HIGH_MOTE_SCALE.
-const MAP_GEAR_SCALE = .5, MAP_RARE_BASE = .68, MAP_RARE_PER_ILVL = .0125, MAP_RARE_CAP = .95, MAP_HIGH_MOTE_SCALE = .6;
+const MAP_GEAR_SCALE = .25, MAP_RARE_BASE = .68, MAP_RARE_PER_ILVL = .0125, MAP_RARE_CAP = .95, MAP_HIGH_MOTE_SCALE = .6;
 const zones = {
     beach: { name: "Zone 1: The Beach", min: 1, max: 10, hp: 52, damage: 10, xp: 27, xpRate: .143, dropRate: .05, goldMin: 7, goldMax: 14, resPenalty: 0, enemies: [{ name: "Drowned Ghoul", type: "physical" }, { name: "Salted Skeleton", type: "physical" }, { name: "Corpse Crab", type: "physical" }, { name: "Tidebound Walker", type: "cold" }, { name: "Salt Wraith", type: "cold" }] },
     caves: { name: "Zone 2: The Caves", min: 11, max: 20, hp: 267, damage: 47, xp: 101, xpRate: .354, dropRate: .095, goldMin: 25, goldMax: 48, resPenalty: 0, enemies: [{ name: "Bone Lantern", type: "fire" }, { name: "Cave Wight", type: "cold" }, { name: "Rotting Miner", type: "physical" }, { name: "Mossbone Brute", type: "physical" }, { name: "Blind Burrower", type: "chaos" }] },
@@ -219,28 +219,29 @@ const zones = {
     keep: { name: "Zone 4: The Forsaken Keep", min: 31, max: 40, hp: 1154, packDamage: 1.15, damage: 260, xp: 616, xpRate: 1.7, dropRate: .65, goldMin: 144, goldMax: 228, resPenalty: 20, chaosPenalty: 10, deathXpLoss: .05, enemies: [{ name: "Blackguard Shade", type: "chaos" }, { name: "Crypt Knight", type: "physical" }, { name: "Cinder Warlock", type: "fire" }, { name: "Iron Wraith", type: "cold" }, { name: "Hollow Captain", type: "lightning" }] },
     wastes: { name: "Zone 5: The Cinder Wastes", min: 41, max: 50, hp: 2565, packLife: 1.3, packDamage: 1.15, damage: 560, xp: 2100, xpRate: 2.58, dropRate: .8, goldMin: 420, goldMax: 648, resPenalty: 25, chaosPenalty: 15, deathXpLoss: .05, enemies: [{ name: "Ashbound Revenant", type: "chaos" }, { name: "Cinder Hound", type: "fire" }, { name: "Charred Knight", type: "physical" }, { name: "Ember Wraith", type: "fire" }, { name: "Smouldering Colossus", type: "physical" }] }
 };
-// Expedition Map zone cards: a short description of each zone, the loot it's known for, and an enemy to show.
+// Expedition Map zone cards: a short description of each zone.
 const zoneInfo = {
-    beach: { blurb: "The wreck-strewn shore below Tarefall, where the drowned prisoners of Tarno's ships crawl back out of the surf.", loot: "Normal and Magic gear, your first Rares and Uniques, Sublime Motes", enemy: "Drowned Ghoul" },
-    caves: { blurb: "Flooded mine tunnels under the cliffs. Something down here keeps the dead miners digging.", loot: "Mostly Rare gear, more Uniques, level 18 bases, Havoc and Augmentation Motes", enemy: "Rotting Miner" },
-    marsh: { blurb: "A rotting fen where Taela Grimrot's undead army still wanders. The air itself wears down your resistances.", loot: "Mostly Rare gear, level 28 bases, Twisted Motes", enemy: "Plague Toad" },
-    keep: { blurb: "A fallen Tarnoan fortress, held by knights who never stopped standing guard after they died.", loot: "Rare gear, level 40 bases, Uniques of rarer tiers", enemy: "Crypt Knight" },
-    wastes: { blurb: "Scorched plains near the Labyrinth's heart, where the Atanhoa's corruption burns hottest.", loot: "Rares that can roll Holy mods, top defence bases, Tier 1 maps from level 48", enemy: "Smouldering Colossus" }
+    beach: { blurb: "The wreck-strewn shore below Tarefall, where the drowned prisoners of Tarno's ships crawl back out of the surf." },
+    caves: { blurb: "Flooded mine tunnels under the cliffs. Something down here keeps the dead miners digging." },
+    marsh: { blurb: "A rotting fen where Taela Grimrot's undead army still wanders. The air itself wears down your resistances." },
+    keep: { blurb: "A fallen Tarnoan fortress, held by knights who never stopped standing guard after they died." },
+    wastes: { blurb: "Scorched plains near the Labyrinth's heart, where the Atanhoa's corruption burns hottest." }
 };
 // Campaign bosses: each guards the way from its zone to the next (the last one, the Labyrinth) from its own node
 // on the Expedition Map, and must be slain before that zone opens. One fights at its level with its zone's
 // top-level monster's Life and damage, times BOSS_LIFE and BOSS_DAMAGE (and GATE_LIFE_MORE, GATE_DAMAGE_MORE), and pays out like a Rare pack.
+// Its first kill also grants an unidentified Unique and its bounty: Motes (currency keys) and Treasures (treasureDefs keys), by count.
 // elements: the damage types it turns between, before every attack or every switchSeconds. lifeMore, damageMore: its own Life and damage multipliers.
 const gateBosses = {
-    bloatedFisher: { name: "The Bloated Fisher", zone: "beach", next: "caves", level: 11, type: "physical",
+    bloatedFisher: { name: "The Bloated Fisher", zone: "beach", next: "caves", level: 11, type: "physical", bounty: { chaos: 2 },
         blurb: "A drowned net-man swollen to thrice his size, dragging his catch of corpses up the tideline on rusted hooks." },
-    beastbat: { name: "Malformed Beastbat", zone: "caves", next: "marsh", level: 21, type: "cold",
+    beastbat: { name: "Malformed Beastbat", zone: "caves", next: "marsh", level: 21, type: "cold", bounty: { chaos: 3 },
         blurb: "Something in the deep tunnels bred wrong. It hangs from the ceiling of the last mine shaft, frost on its torn wings." },
-    grimrotsGasp: { name: "Grimrot's Gasp", zone: "marsh", next: "keep", level: 31, type: "chaos", lifeMore: .7, damageMore: .75,
+    grimrotsGasp: { name: "Grimrot's Gasp", zone: "marsh", next: "keep", level: 31, type: "chaos", lifeMore: .7, damageMore: .75, bounty: { exalted: 1 },
         blurb: "A wraith the size of a brigship's mast, its jaw hung open in a tormented scream that never ends. It emerges from Grimrot's resting place to feed upon any living matter it can find." },
-    hank: { name: "Hank, the Prisoner", zone: "keep", next: "wastes", level: 41, type: "physical", elements: ["physical", "lightning"],
+    hank: { name: "Hank, the Prisoner", zone: "keep", next: "wastes", level: 41, type: "physical", elements: ["physical", "lightning"], bounty: { exalted: 2, annulment: 1 },
         blurb: "A giant convict the Keep could never kill, so it chained him. He swings a burning axe, and storms crackle in his chains." },
-    labyrinthSentinel: { name: "Labyrinth Sentinel", zone: "wastes", next: "labyrinth", level: 50, type: "fire", elements: ["fire", "cold", "lightning"], switchSeconds: 3,
+    labyrinthSentinel: { name: "Labyrinth Sentinel", zone: "wastes", next: "labyrinth", level: 50, type: "fire", elements: ["fire", "cold", "lightning"], switchSeconds: 3, bounty: { divine: 1, spoiledDelversHoard: 1 },
         blurb: "An Atanho carved in black stone at the Labyrinth's gate, one great eye and a glaive. Its light turns from fire to frost to storm." }
 };
 // The Expedition Map (Town): icons/world-map.webp in 3600×2400 units. Points are where each label sits; its dot
@@ -389,7 +390,7 @@ const MAP_UNLOCK_LEVEL = 50,
     BOSS_LIFE = 8, // every boss: map, Depths, unique map finales, campaign gates and the Training Grounds
     BOSS_DAMAGE = 1.32,
     MAP_BASE_LIFE = 1.5, // every map monster, Tier 1 up: the Labyrinth's entry gear check
-    MAP_BASE_DAMAGE = 1.92,
+    MAP_BASE_DAMAGE = 1.44,
     MAP_BOSS_LIFE_MORE = 5, // Labyrinth bosses on top of BOSS_LIFE: a gear check before each new tier
     BOSS_RARES = 2, // Rares a Labyrinth boss drops, one with a Holy mod (BOSS_HOLY_MODS); Item Quantity doesn't add more
     BOSS_HOLY_MODS = 1,
@@ -541,7 +542,17 @@ const MILESTONE_EVERY = 10, // character levels per Milestone...
     INFINITE_ENEMY_EXPONENT = .8, // Infinite monsters get your rank multiplier to this power...
     INFINITE_ENEMY_GROWTH = 1.05, // ...times this per rank, compounding: early ranks are easy, deep ranks become a wall only gear pushes back
     INFINITE_ENEMY_DAMAGE_EXPONENT = .5, // Infinite map monsters' damage grows slower than their Life: your rank multiplier to this power...
-    INFINITE_ENEMY_DAMAGE_GROWTH = 1.025; // ...times this per rank, compounding (rank 16: ×1.99 damage, ×3.49 Life; rank 30: ×3.32 damage, ×9.0 Life)
+    INFINITE_ENEMY_DAMAGE_GROWTH = 1.025, // ...times this per rank, compounding (rank 16: ×1.99 damage, ×3.49 Life; rank 30: ×3.32 damage, ×9.0 Life)
+    // Ruin item level: Ruin maps, Mindscapes and the Depths drop items of a higher item level the deeper the rank they run at
+    // (see ruinItemLevel). Past VALUE_LEVEL_CAP item level only opens the Abyssal tier; values stop growing.
+    RUIN_ITEM_LEVEL_FAST = [25, .6], // up to this rank, +0.6 item level per rank (Ruin 25: 85)...
+    RUIN_ITEM_LEVEL_SLOW = .2, // ...then +0.2 per rank...
+    ITEM_LEVEL_CAP = 100, // ...up to this (Ruin 100)
+    VALUE_LEVEL_CAP = 72, // mod values, base stats and drop tier odds stop growing here (the old top: Tier 10 boss drops, whose mods keep level 72)
+    // Tempering (Crafting Bench): +1 item level for Holy Motes, TEMPER_COST × TEMPER_GROWTH^(times tempered), never past
+    // the Ruin item level of your peak rank.
+    TEMPER_COST = 5,
+    TEMPER_GROWTH = 1.2;
 // How each passive stat is described. kind: "pct" = stored as a fraction (0.06 → 6%),
 // "num" = stored as shown (3 → +3, or 6 → +6% when the label has a %).
 const passiveStatLabels = {
@@ -740,19 +751,24 @@ const brilliancePaths = {
 // Old constellation saves (version 2 and before) are refunded in full and asked to pick a Path.
 const BRILLIANCE_VERSION = 3;
 // level: the lowest item level a base can drop at (default 1), so later bases with better stats show up as you progress.
+// Base attack speed of each martial weapon type, [one-handed, two-handed] where they differ: a multiplier on the
+// Action Points an attack gains each second. Hits scale back by the same share (weaponPaceScale, stats.js), so the
+// type sets how damage arrives, not how much: slow weapons hit harder, fast ones land more hits.
+const WEAPON_TYPE_SPEED = { Claw: 1.15, Axe: [1.10, 1.04], Dagger: 1.05, Sword: [1, .9], Bow: 1, Mace: .9, Maul: .8 };
 const equipmentBases = {
-    // Each weapon type has one small implicit: Swords and Daggers Critical Chance, Axes Attack Speed, Maces and
+    // Each weapon type has one small implicit: Swords and Daggers Critical Chance, Axes Stagger chance, Maces and
     // Mauls increased Physical Damage, Claws Life on kill, Wands Spell Damage, Staves Cast Speed, Scepters
-    // Elemental Damage. Bows have none (their quivers fill that role).
+    // Elemental Damage. Bows have none (their quivers fill that role). Each martial type also swings at its own
+    // base speed (WEAPON_TYPE_SPEED).
     weapon: [
-        { name: "Iron Sword", type: "Sword", classes: ["marauder"], hands: 1, damage: 6.7, crit: 2 }, { name: "Spiked Mace", type: "Mace", classes: ["marauder"], hands: 1, damage: 6.9, physical: .1 }, { name: "War Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 6.9, speed: 4 }, { name: "Executioner Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 13.5, speed: 4 }, { name: "Great Maul", type: "Maul", classes: ["marauder"], hands: 2, damage: 13.6, physical: .15 }, { name: "Claymore", type: "Sword", classes: ["marauder"], hands: 2, damage: 13.5, crit: 2 }
+        { name: "Iron Sword", type: "Sword", classes: ["marauder"], hands: 1, damage: 6.7, crit: 2 }, { name: "Spiked Mace", type: "Mace", classes: ["marauder"], hands: 1, damage: 6.9, physical: .1 }, { name: "War Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 6.9, stagger: 5 }, { name: "Executioner Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 13.5, stagger: 5 }, { name: "Great Maul", type: "Maul", classes: ["marauder"], hands: 2, damage: 13.6, physical: .15 }, { name: "Claymore", type: "Sword", classes: ["marauder"], hands: 2, damage: 13.5, crit: 2 }
         , { name: "Ashen Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 9.6, spell: .08 }, { name: "Ivory Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 9.8, spell: .08 }, { name: "Ritual Staff", type: "Staff", classes: ["witch"], hands: 2, spellDamage: 19.2, castSpeed: 4 }, { name: "Scepter of Embers", type: "Scepter", classes: ["witch"], hands: 1, spellDamage: 9.9, elemental: .08 }
         , { name: "Skinning Dagger", type: "Dagger", classes: ["ranger"], hands: 1, damage: 6.7, crit: 3, dropWeight: .35 }, { name: "Talon Claw", type: "Claw", classes: ["ranger"], hands: 1, damage: 6.7, lifeOnKill: .01, dropWeight: .35 }, { name: "Hunter Bow", type: "Bow", classes: ["ranger"], hands: 2, damage: 13.2 }, { name: "Recurve Bow", type: "Bow", classes: ["ranger"], hands: 2, damage: 13.3 }
         , { name: "Broad Sword", type: "Sword", classes: ["marauder"], hands: 1, damage: 7.7, crit: 2, level: 8 }, { name: "Knight's Blade", type: "Sword", classes: ["marauder"], hands: 1, damage: 8.6, crit: 2, level: 18 }, { name: "Legion Sword", type: "Sword", classes: ["marauder"], hands: 1, damage: 9.4, crit: 2, level: 28 }, { name: "Eternal Sword", type: "Sword", classes: ["marauder"], hands: 1, damage: 10.4, crit: 2, level: 40 }
         , { name: "Bastard Sword", type: "Sword", classes: ["marauder"], hands: 2, damage: 15.2, crit: 2, level: 8 }, { name: "Zweihander", type: "Sword", classes: ["marauder"], hands: 2, damage: 16.9, crit: 2, level: 18 }, { name: "Highland Blade", type: "Sword", classes: ["marauder"], hands: 2, damage: 18.4, crit: 2, level: 28 }, { name: "Reaver Greatsword", type: "Sword", classes: ["marauder"], hands: 2, damage: 20.2, crit: 2, level: 40 }
         , { name: "Flanged Mace", type: "Mace", classes: ["marauder"], hands: 1, damage: 7.8, physical: .1, level: 8 }, { name: "Morning Star", type: "Mace", classes: ["marauder"], hands: 1, damage: 8.8, physical: .1, level: 18 }, { name: "Warhammer", type: "Mace", classes: ["marauder"], hands: 1, damage: 9.6, physical: .1, level: 28 }, { name: "Dragon Mace", type: "Mace", classes: ["marauder"], hands: 1, damage: 10.6, physical: .1, level: 40 }
-        , { name: "Bearded Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 7.8, speed: 4, level: 8 }, { name: "Cleaver", type: "Axe", classes: ["marauder"], hands: 1, damage: 8.8, speed: 4, level: 18 }, { name: "Siege Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 9.6, speed: 4, level: 28 }, { name: "Runic Hatchet", type: "Axe", classes: ["marauder"], hands: 1, damage: 10.6, speed: 4, level: 40 }
-        , { name: "Double Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 15.2, speed: 4, level: 8 }, { name: "Headsman Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 16.9, speed: 4, level: 18 }, { name: "Poleaxe", type: "Axe", classes: ["marauder"], hands: 2, damage: 18.4, speed: 4, level: 28 }, { name: "Despot Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 20.2, speed: 4, level: 40 }
+        , { name: "Bearded Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 7.8, stagger: 5, level: 8 }, { name: "Cleaver", type: "Axe", classes: ["marauder"], hands: 1, damage: 8.8, stagger: 5, level: 18 }, { name: "Siege Axe", type: "Axe", classes: ["marauder"], hands: 1, damage: 9.6, stagger: 5, level: 28 }, { name: "Runic Hatchet", type: "Axe", classes: ["marauder"], hands: 1, damage: 10.6, stagger: 5, level: 40 }
+        , { name: "Double Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 15.2, stagger: 5, level: 8 }, { name: "Headsman Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 16.9, stagger: 5, level: 18 }, { name: "Poleaxe", type: "Axe", classes: ["marauder"], hands: 2, damage: 18.4, stagger: 5, level: 28 }, { name: "Despot Axe", type: "Axe", classes: ["marauder"], hands: 2, damage: 20.2, stagger: 5, level: 40 }
         , { name: "Sledgehammer", type: "Maul", classes: ["marauder"], hands: 2, damage: 15.4, physical: .15, level: 8 }, { name: "Steelhead Maul", type: "Maul", classes: ["marauder"], hands: 2, damage: 17, physical: .15, level: 18 }, { name: "Colossus Mallet", type: "Maul", classes: ["marauder"], hands: 2, damage: 18.5, physical: .15, level: 28 }, { name: "Coronal Maul", type: "Maul", classes: ["marauder"], hands: 2, damage: 20.4, physical: .15, level: 40 }
         , { name: "Crystal Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 11.1, spell: .08, level: 8 }, { name: "Serpent Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 12.3, spell: .08, level: 18 }, { name: "Opal Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 13.5, spell: .08, level: 28 }, { name: "Prophecy Wand", type: "Wand", classes: ["witch"], hands: 1, spellDamage: 14.7, spell: .08, level: 40 }
         , { name: "Gnarled Staff", type: "Staff", classes: ["witch"], hands: 2, spellDamage: 21.7, castSpeed: 4, level: 8 }, { name: "Serpentine Staff", type: "Staff", classes: ["witch"], hands: 2, spellDamage: 24, castSpeed: 4, level: 18 }, { name: "Highborn Staff", type: "Staff", classes: ["witch"], hands: 2, spellDamage: 26, castSpeed: 4, level: 28 }, { name: "Eclipse Staff", type: "Staff", classes: ["witch"], hands: 2, spellDamage: 28.5, castSpeed: 4, level: 40 }
@@ -855,6 +871,7 @@ const affixNames = {
     physical: ["Steel", "Force", "Might", "Ruin"],
     castSpeed: ["Tempo", "Momentum", "Incantations", "Quickening"],
     speed: ["Haste", "Swiftness", "Alacrity", "Velocity"],
+    localSpeed: ["Haste", "Swiftness", "Alacrity", "Velocity"],
     crit: ["the Viper", "the Eagle", "the Assassin", "the Deadeye"],
     critMulti: ["Ire", "Precision", "Doom", "Devastation"],
     fireRes: ["Cinders", "the Hearth", "the Furnace", "the Sun"],
@@ -970,7 +987,7 @@ function uniqueTierWeight(tier, inMap) {
     return UNIQUE_TIER_WEIGHTS[band][tier] || 0
 }
 const uniquePools = {
-    attack: ["localPhys", "localPhysPct", "crit", "speed", "str", "dex", "life"],
+    attack: ["localPhys", "localPhysPct", "crit", "speed", "str", "dex", "life"], // weapons roll localSpeed instead of speed
     caster: ["spellDamage", "spell", "castSpeed", "int", "mana", "manaRegen"],
     armour: ["life", "armour", "fireRes", "coldRes", "lightningRes", "regen"],
     shield: ["life", "armour", "block", "fireRes", "coldRes", "lightningRes"],
@@ -1022,17 +1039,17 @@ const ABYSSAL_EYE_LINES = [
 ];
 const uniqueDefs = {
     // Twink items: leveling and speedrun powerhouses (T3–T5)
-    goldrimsEdge: { name: "Goldrim's Edge", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Composite Bow", hands: 2, base: { damage: 6 }, pool: "attack",
-        effect: { attackSpeedMore: 2, damageMore: .5 }, text: ["+200% Attack Speed", "Deals 50% less Damage"], flavor: "A flash of brass, a shower of fletching, and the room falls silent." },
+    goldrimsEdge: { name: "Tare's Cavalry Bow", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Composite Bow", hands: 2, base: { damage: 6 }, pool: "attack",
+        effect: { attackSpeedMore: 2, damageMore: .5 }, text: ["+200% Attack Speed", "Deals 50% less Damage"], flavor: "Bows issued to every man in Tare's cavalry. They laid them down when the walls went up." },
     quillAndScroll: { name: "The Quill & Scroll", tier: 4, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Gnarled Staff", hands: 2, base: { spellDamage: 7 }, pool: "caster",
         effect: { spellCostLess: .5, spellIncreased: [.15, .2], castSpeedIncreased: [.15, .2] }, text: ["50% reduced Mana Cost of Spells", "+{spellIncreased%}% increased Spell Damage", "+{castSpeedIncreased%}% increased Cast Speed"], flavor: "Knowledge costs nothing when the ink is freshly drawn from your enemies." },
     brawnhideMaul: { name: "Brawnhide Maul", tier: 4, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Sledgehammer", hands: 2, base: { damage: 9 }, pool: "attack",
         effect: { physPerArmour: [.03, .04] }, text: ["Attacks gain Physical Damage equal to {physPerArmour%}% of your Armour"], flavor: "Heavy enough to crack paving stones; light enough for a child with terrible intent." },
-    tabulaRasa: { name: "Tabula Rasa", tier: 5, classes: ["marauder", "witch", "ranger"], slot: "armor", type: "Body Armour", baseName: "Simple Robe", base: {}, pool: null, mods: 0,
-        effect: { damageIncreased: .4 }, text: ["Has no defences or attributes", "+40% increased Damage"], flavor: "A clean slate, waiting to be stained with blood." },
-    screamingEagle: { name: "Screaming Eagle Buckler", tier: 5, classes: ["ranger"], slot: "offhand", type: "Shield", baseName: "Crescent Buckler", base: { block: 8, armour: 4, evasion: 6 }, pool: "shield",
+    tabulaRasa: { name: "Who Has Nothing", tier: 5, classes: ["marauder", "witch", "ranger"], slot: "armor", type: "Body Armour", baseName: "Simple Robe", base: {}, pool: null, mods: 0,
+        effect: { damageIncreased: .4 }, text: ["Has no defences or attributes", "+40% increased Damage"], flavor: "Start with nothing. Finish with everything." },
+    screamingEagle: { name: "Ravenous Hawk Buckler", tier: 5, classes: ["ranger"], slot: "offhand", type: "Shield", baseName: "Crescent Buckler", base: { block: 8, armour: 4, evasion: 6 }, pool: "shield",
         effect: { adrenaline: 1 }, text: ["Killing an enemy grants Adrenaline for 5 seconds", "Adrenaline: +20% increased Attack Speed and +5% increased Life Regeneration"], flavor: "It screech-sings in the wind as you rush from corpse to corpse." },
-    briskwrap: { name: "Briskwrap", tier: 5, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Sun Leather", base: { evasion: 14 }, pool: "evasion",
+    briskwrap: { name: "Swiftskin", tier: 5, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Sun Leather", base: { evasion: 14 }, pool: "evasion",
         effect: { attackSpeedIncreased: [.2, .3], critFlat: [20, 25], lifeMore: .75 }, text: ["+{attackSpeedIncreased%}% increased Attack Speed", "+{critFlat}% Critical Strike Chance", "25% less Maximum Life"], flavor: "Protection is a crutch for those who fail to hit first." },
     karuiWard: { name: "Makoan Ward", tier: 4, classes: ["marauder", "ranger"], slot: "amulet", type: "Amulet", baseName: "Coral Amulet", base: { life: 8 }, pool: "accessory",
         effect: { flatPhysAttack: [20, 30], intToStr: 1 }, text: ["Adds +{flatPhysAttack} Physical Damage to Attacks", "All Intelligence is converted to Strength"], flavor: "Bound with Jiiran cord and whalebone, it throbs with the rhythm of the tide that carried the Makoans here." },
@@ -1040,12 +1057,12 @@ const uniqueDefs = {
         effect: { goldFind: [1, 1.5], lowCurrencyFind: [1, 1.5], enemyLife: .25 }, text: ["+{goldFind%}% Gold found", "+{lowCurrencyFind%}% Sublime Mote and Havoc Mote drop chance", "Enemies have 25% more Life"], flavor: "Stamped with the Empire's seal. Even on Gravewake, Tarnoan gold still does the talking." },
     wanderlust: { name: "Castaway's Sandals", tier: 5, classes: ["marauder", "witch", "ranger"], slot: "boots", type: "Boots", baseName: "Wanderer's Sandals", base: { evasion: 6 }, pool: "evasion",
         effect: { attackSpeedIncreased: [.08, .12], castSpeedIncreased: [.08, .12], xpIncreased: [.06, .1] }, text: ["+{attackSpeedIncreased%}% increased Attack Speed", "+{castSpeedIncreased%}% increased Cast Speed", "+{xpIncreased%}% increased Experience gained"], flavor: "You washed up in Tarefall with nothing but these. They have been walking ever since." },
-    lifesprig: { name: "Lifesprig", tier: 4, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Crystal Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
+    lifesprig: { name: "Effervescence", tier: 4, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Crystal Wand", hands: 1, base: { spellDamage: 4 }, pool: "caster",
         effect: { spellBaseFlat: [9, 13], regenFlat: [2, 4] }, text: ["Spells gain +{spellBaseFlat} base Damage", "+{regenFlat} Life Regeneration per second"], flavor: "Green and stubborn, it blooms in the ashes of the fallen." },
     redbeak: { name: "Scowlfoot's Cutlass", tier: 5, classes: ["marauder"], slot: "weapon", type: "Sword", baseName: "Broad Sword", hands: 1, base: { damage: 6 }, pool: "attack",
         effect: { flatPhysAttack: [8, 12], lifeOnKill: [.04, .06] }, text: ["Adds +{flatPhysAttack} Physical Damage to Attacks", "Recover {lifeOnKill%}% of Maximum Life when you kill an enemy"], flavor: "Every prison ship on the Tarnoan run checked the waterline for his mast. Few saw it in time." },
-    silverbranch: { name: "Silverbranch", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Recurve Bow", hands: 2, base: { damage: 6 }, pool: "attack",
-        effect: { twinArrow: .4, twinNoCrit: 1, damageMore: .85 }, text: ["Bow attacks have a 40% chance to fire a twin arrow", "Twin arrows can't Critically Strike", "Deals 15% less Damage"], flavor: "Cut from the one tree in the forest that the wolves will not go near." },
+    silverbranch: { name: "Whiteleaf", tier: 4, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Recurve Bow", hands: 2, base: { damage: 6 }, pool: "attack",
+        effect: { twinArrow: .4, twinNoCrit: 1, damageMore: .85 }, text: ["Bow attacks have a 40% chance to fire a twin arrow", "Twin arrows can't Critically Strike", "Deals 15% less Damage"], flavor: "A branch plucked from the one tree in the forest that the wolves will not go near." },
     watchmansGrips: { name: "Tarefall Watchman's Grips", tier: 4, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Steel Gauntlets", base: { armour: 8 }, pool: "armour",
         effect: { blockFlat: [4, 6], blockEndurance: 1 }, text: ["+{blockFlat}% Block Chance", "Gain an Endurance Charge when you block"], flavor: "Issued to every castaway who stands a night on Tarefall's wall. Most hand them back in the morning." },
     ashgraspWraps: { name: "Ashgrasp Wraps", tier: 5, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Wool Wraps", base: { energyShield: 5 }, pool: "es",
@@ -1062,11 +1079,11 @@ const uniqueDefs = {
         effect: { reflect: [.6, .8], lifeMore: .7 }, text: ["Reflects {reflect%}% of damage taken back to the attacker", "30% less Maximum Life"], flavor: "Pain is an excellent teacher, though its tuition is paid in blood." },
     gluttonsMaw: { name: "Glutton's Maw", tier: 7, classes: ["marauder"], slot: "belt", type: "Belt", baseName: "Studded Belt", base: { life: 12, str: [10, 15] }, pool: "accessory",
         effect: { regenToArmour: [8, 10], lifeCap: .8 }, text: ["Life Regeneration is converted to Armour: {regenToArmour} Armour per 1 Life per second", "You cannot heal above 80% of Maximum Life"], flavor: "An empty stomach is a fierce armor." },
-    warpedTimepiece: { name: "Warped Timepiece", tier: 7, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Amber Amulet", base: { str: [10, 15] }, pool: "accessory",
-        effect: { warped: 1 }, text: ["Each attack or cast has a 50% chance to come twice as fast", "and a 50% chance to take twice as long"], flavor: "Tick... tick... tock... wait." },
-    greedsEmbrace: { name: "Greed's Embrace", tier: 5, classes: ["marauder"], slot: "armor", type: "Body Armour", baseName: "Bronze Plate", base: { armour: 20 }, pool: "armour",
+    warpedTimepiece: { name: "Shifting Stopwatch", tier: 7, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Amber Amulet", base: { str: [10, 15] }, pool: "accessory",
+        effect: { warped: 1 }, text: ["Each attack or cast has a 50% chance to come twice as fast", "and a 50% chance to take twice as long"], flavor: "Tick... tock... tick... tick... wait." },
+    greedsEmbrace: { name: "The Gilded Burden", tier: 5, classes: ["marauder"], slot: "armor", type: "Body Armour", baseName: "Bronze Plate", base: { armour: 20 }, pool: "armour",
         effect: { itemRarity: [.35, .5], enemyDamage: .3, enemyLife: .3 }, text: ["+{itemRarity%}% Item Rarity", "Enemies deal 30% more Damage", "Enemies have 30% more Life"], flavor: "Heavy are the pockets of the dead." },
-    brokenFaith: { name: "The Broken Faith", tier: 6, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Tarnoan Templar Shield", base: { block: 6, energyShield: 10 }, pool: "es",
+    brokenFaith: { name: "Apostate's Ward", tier: 6, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Tarnoan Templar Shield", base: { block: 6, energyShield: 10 }, pool: "es",
         effect: { brokenFaith: [.7, 1] }, text: ["When Hit while on Low Life, gain +{brokenFaith%}% increased Chaos Damage for 4 seconds"], flavor: "When prayers fail, violence remains." },
     wanderersLantern: { name: "Wanderer's Lantern", tier: 9, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Jade Amulet", base: { dex: [10, 15] }, pool: "accessory",
         effect: { xpIncreased: [.06, .1], enemyDamage: .1 }, text: ["+{xpIncreased%}% increased Experience gained", "Enemies deal 10% more Damage"], flavor: "It lights the way forward. It also lights you up for everything in the dark." },
@@ -1153,14 +1170,14 @@ const uniqueDefs = {
 
     // Endgame chase items (T1 drop anywhere; T0 very rare outside maps)
     novastaff: { name: "The Novastaff", prized: true, tier: 1, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Eclipse Staff", hands: 2, base: { spellDamage: 11 }, pool: "caster", poolExclude: ["spell"], rerollMissing: true,
-        effect: { localSpellIncreased: [.8, 1], novaRepeat: [.2, .25], novaLifeCost: .02 }, text: ["{localSpellIncreased%}% increased Spell Damage", "Spells have a {novaRepeat%}% chance to repeat", "Each repeat costs 2% of Maximum Life (Energy Shield with Chaos Inoculation)"], flavor: "Even the stars themselves will bow to one with the power to command them." },
+        effect: { localSpellIncreased: [.8, 1], novaRepeat: [.2, .25], novaLifeCost: .02 }, text: ["{localSpellIncreased%}% increased Weapon Spell Damage", "Spells have a {novaRepeat%}% chance to repeat", "Each repeat costs 2% of Maximum Life (Energy Shield with Chaos Inoculation)"], flavor: "Even the stars themselves will bow to one with the power to command them." },
     windcleaver: { name: "Windcleaver", prized: true, tier: 1, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Spine Bow", hands: 2, base: { damage: 11 }, pool: "attack",
         effect: { cleave: 1, cleaveWeaken: .02, attackSpeedIncreased: [.12, .15] }, text: ["Critical strikes apply Cleaved to the enemy: it takes 3% more critical strike damage per stack, up to 10", "Cleaved enemies deal 2% less Damage per stack", "+{attackSpeedIncreased%}% increased Attack Speed"], flavor: "Just keep shooting 'em. They'll fall over eventually." },
     kaomsHeart: { name: "Heart of Dran", prized: true, tier: 1, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Glorious Plate", base: { armour: 52 }, pool: "armour", noPhysReduction: true, mods: 0, noAtan: true, rerollMissing: true,
         effect: { lifeMore: [1.15, 1.2], blockFlat: -25 }, text: ["{lifeMore%more}% more Maximum Life", "-25% Block Chance", "Has no random mods and can't hold Atan's Slot"], flavor: "It does not dodge. It does not bleed. For four hundred and twenty years, it has not stopped." },
-    shavronnesWrappings: { name: "Grimrot's Wrappings", prized: true, tier: 1, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 24 }, pool: "es",
-        effect: { chaosNoBypass: 1, lowLifeDamage: 1 }, text: ["Chaos Damage does not bypass Energy Shield", "+100% increased Damage while on Low Life"], flavor: "Taela Grimrot wove these from the burial shrouds of her own army. Death has never found a way in." },
-    aegisAurora: { name: "Aegis Aurora", prized: true, tier: 1, classes: ["marauder", "witch"], slot: "offhand", type: "Shield", baseName: "Champion Kite Shield", base: { block: 14, armour: 34 }, pool: "shield",
+    shavronnesWrappings: { name: "Grimrot's Adornment", prized: true, tier: 1, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Atanhoa Regalia", base: { energyShield: 24 }, pool: "es",
+        effect: { chaosNoBypass: 1, lowLifeDamage: 1 }, text: ["Chaos Damage does not bypass Energy Shield", "+100% increased Damage while on Low Life"], flavor: "Taela Grimrot wove this from the burial shrouds of her own army. Death has never found a way in." },
+    aegisAurora: { name: "Wall of Radiance", prized: true, tier: 1, classes: ["marauder", "witch"], slot: "offhand", type: "Shield", baseName: "Champion Kite Shield", base: { block: 14, armour: 34 }, pool: "shield",
         effect: { blockHeal: .25 }, text: ["When you block, recover Life and Energy Shield equal to {blockHeal%}% of your Armour"], flavor: "A pristine mirror reflecting every storm back into the sea." },
     // Witch Energy Shield shields (bases in equipmentBases.offhand; `level` matches the base's).
     makoanMirror: { name: "Makoan Mirror", prized: true, tier: 4, classes: ["witch"], slot: "offhand", type: "Shield", baseName: "Jiiran Ritual Shield", base: { block: 11, energyShield: 15, elementalRes: 4 }, pool: "es", level: 30,
@@ -1174,7 +1191,7 @@ const uniqueDefs = {
     gravecallersTalon: { name: "Gravecaller's Talon", tier: 1, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9, crit: 3 }, pool: "attack",
         effect: { openingCrit: 1, killExplode: [.15, .2], critFlat: [3, 5] }, text: ["Hits against enemies at 90% Life or more always critically strike", "Enemies you kill with a hit explode, dealing {killExplode%}% of their Maximum Life to the next enemy", "+{critFlat}% Critical Strike Chance"], flavor: "The first wound is a question. The corpse is the answer." },
     foundingStone: { name: "The Founding Stone", tier: 1, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Coronal Maul", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true, rerollMissing: true,
-        effect: { localPhysIncreased: [.9, 1.2], slamStagger: 1, staggerTakenMore: .2 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Slams Stagger", "Staggered enemies take 20% more Damage", "Mainhand only"], flavor: "General Tare pried the first stone of Tarefall from a Tarnoan prison hulk. Then he put a handle on it." },
+        effect: { localPhysIncreased: [.9, 1.2], slamStagger: 1, staggerTakenMore: .2 }, text: ["{localPhysIncreased%}% increased Weapon Physical Damage", "Slams Stagger", "Staggered enemies take 20% more Damage", "Mainhand only"], flavor: "General Tare pried the first stone of Tarefall from a Tarnoan prison hulk. Then he put a handle on it." },
     taerkansCrown: { name: "Taerkan's Restless Crown", prized: true, tier: 1, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Hubris Circlet", base: { energyShield: 14 }, pool: "es",
         effect: { maxPower: 1, powerOnKill: 1, esOnKill: [.04, .06] }, text: ["+1 Maximum Power Charges", "Gain a Power Charge when you kill an enemy", "Recover {esOnKill%}% of Maximum Energy Shield when you kill an enemy"], flavor: "The exiles who put Taerkan down buried his crown apart from his body. It found its way back to the living anyway." },
     laaksEndlessMarch: { name: "Laak's Endless March", prized: true, tier: 1, classes: ["ranger"], slot: "boots", type: "Boots", baseName: "Slink Boots", base: { evasion: 12 }, pool: "evasion",
@@ -1223,11 +1240,11 @@ const uniqueDefs = {
     willOfTheCosmos: { name: "Will of the Cosmos", prized: true, tier: 0, legendary: true, level: 30, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Amethyst Ring", base: { chaosRes: [13, 19] }, pool: "accessory",
         effect: { attributesFlat: 30, globalDamage: [.15, .25], elementalResLoss: [15, 30], overcapMore: .02 }, text: ["+30 to All Attributes", "+{globalDamage%}% increased Global Damage", "-{elementalResLoss}% to all Elemental Resistances", "Skills deal +2% more Damage per 3% all Overcapped Resistances"], flavor: "The stars do not burn for you. Wear this, and they might." },
     vanity: { name: "Vanity", prized: true, tier: 0, level: 40, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9 }, pool: "attack", poolExclude: ["localPhysPct"],
-        effect: { localPhysIncreased: .6, bleedOnHit: .2, dexDotIncreased: .02, intDotDuration: .02 }, text: ["60% increased Physical Damage", "20% chance to cause Bleeding on Hit", "2% increased Damage over Time per 10 Dexterity", "2% increased Damage over Time duration per 10 Intelligence"], flavor: "It was made to be admired. The wounds it leaves are admired longer." },
+        effect: { localPhysIncreased: .6, bleedOnHit: .2, dexDotIncreased: .02, intDotDuration: .02 }, text: ["60% increased Weapon Physical Damage", "20% chance to cause Bleeding on Hit", "2% increased Damage over Time per 10 Dexterity", "2% increased Damage over Time duration per 10 Intelligence"], flavor: "It was made to be admired. The wounds it leaves are admired longer." },
     fabrica: { name: "Fabrica", prized: true, tier: 0, level: 40, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Prophecy Wand", hands: 1, base: { spellDamage: 9 }, pool: "caster",
         effect: { castSpeedIncreased: [.1, .2], critIncreased: [.1, .15], maxPower: 1, spellPerPower: [.08, .1] }, text: ["+{castSpeedIncreased%}% increased Cast Speed", "+{critIncreased%}% increased Critical Strike Chance", "+1 to Maximum Power Charges", "{spellPerPower%}% increased Spell Damage per Power Charge"], flavor: "Every spell is a made thing. Fabrica only remembers how." },
     warGodsMorningstar: { name: "War-God's Morningstar", prized: true, tier: 0, level: 40, classes: ["marauder"], slot: "weapon", type: "Mace", baseName: "Morning Star", hands: 1, base: { damage: 8 }, pool: "attack", poolExclude: ["localPhysPct"],
-        effect: { localPhysIncreased: .4, critIncreased: [.1, .15], armourIncreased: -.15, strPhysAttack: 1 }, text: ["40% increased Physical Damage", "+{critIncreased%}% increased Critical Strike Chance", "-15% reduced Armour", "Adds 5 to 10 Physical Damage to Attacks per 10 Strength"], flavor: "The war-god left no temple. Only this, and the dents it made." },
+        effect: { localPhysIncreased: .4, critIncreased: [.1, .15], armourIncreased: -.15, strPhysAttack: 1 }, text: ["40% increased Weapon Physical Damage", "+{critIncreased%}% increased Critical Strike Chance", "-15% reduced Armour", "Adds 5 to 10 Physical Damage to Attacks per 10 Strength"], flavor: "The war-god left no temple. Only this, and the dents it made." },
     archmagesClutch: { name: "Archmage's Clutch", prized: true, tier: 0, level: 48, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Archon Wraps", base: { energyShield: 14 }, pool: "es",
         effect: { localDefenceIncreased: [.8, 1], spellCritPower: 1, maxPowerRepeat: 1 }, text: ["{localDefenceIncreased%}% increased Energy Shield", "Gain a Power Charge when your Spells deal a Critical Strike", "While at maximum Power Charges, your Spells Repeat an additional time"], flavor: "The hands remember the words after the mouth forgets them." },
     huntersVigil: { name: "Hunter's Vigil", prized: true, tier: 0, level: 48, classes: ["ranger"], slot: "armor", type: "Leather Armor", baseName: "Zodiac Leather", base: { evasion: 40 }, pool: "evasion",
@@ -1355,16 +1372,16 @@ const uniqueDefs = {
         text: ["{localDefenceIncreased%}% increased Armour and Energy Shield", "+1% Chance to Block per 1.5% of maximum Energy Shield regenerated per second, up to 12%"], setText: ["25% increased Energy Shield regeneration rate"], flavor: "Drinnar still walks his rounds. Nothing passes that he can see." },
     anvilShard: { name: "Anvil Shard", tier: 2, depths: true, classes: ["marauder"], slot: "weapon", type: "Axe", baseName: "Despot Axe", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"],
         effect: { localPhysIncreased: [.9, 1.3], physToFire: .15 }, setEffect: { depthsExplode: .15 },
-        text: ["{localPhysIncreased%}% increased Physical Damage", "15% of Physical Damage converted to Fire Damage"], setText: ["Enemies you kill have a 15% chance to explode, carrying the overkill and 5% of their Life into the next enemy as Fire Damage"], flavor: "Whatever Taravan forges, the Labyrinth melts down by morning. Except this." },
+        text: ["{localPhysIncreased%}% increased Weapon Physical Damage", "15% of Physical Damage converted to Fire Damage"], setText: ["Enemies you kill have a 15% chance to explode, carrying the overkill and 5% of their Life into the next enemy as Fire Damage"], flavor: "Whatever Taravan forges, the Labyrinth melts down by morning. Except this." },
     chaosHarness: { name: "Chaos Harness", tier: 1, depths: true, classes: ["witch"], slot: "belt", type: "Belt", baseName: "Crystal Belt", base: { energyShield: 12 }, pool: "es",
         effect: { esFlat: [40, 70], chaosIncreased: [.15, .2], esOnKill: [.03, .04] }, setEffect: { esIncreased: .2 },
         text: ["+{esFlat} to maximum Energy Shield", "{chaosIncreased%}% increased Chaos Damage", "Recover {esOnKill%}% of Maximum Energy Shield when you kill an enemy"], setText: ["20% increased maximum Energy Shield"], flavor: "Yartern's draught let him survive the Labyrinth. It is also why he can't leave." },
-    reverberationRod: { name: "Reverberation Rod", tier: 1, depths: true, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Prophecy Wand", hands: 1, base: { spellDamage: 9 }, pool: "caster",
+    reverberationRod: { name: "Echortiat", tier: 1, depths: true, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Prophecy Wand", hands: 1, base: { spellDamage: 9 }, pool: "caster",
         effect: { spellIncreased: [.3, .5], castSpeedIncreased: [.12, .16], esMore: .9 }, setEffect: { spellPerPackMember: .05 },
         text: ["{spellIncreased%}% increased Spell Damage", "{castSpeedIncreased%}% increased Cast Speed", "{esMore%less}% less maximum Energy Shield"], setText: ["5% increased Spell Damage per living member of the pack you're fighting"], flavor: "Frasik's notes hum when you hold it. The Labyrinth is listening." },
     hordethinner: { name: "Hordethinner", tier: 1, depths: true, classes: ["ranger"], slot: "weapon", type: "Bow", baseName: "Spine Bow", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"],
         effect: { localPhysIncreased: [1.4, 1.6], adrenalineOnCrit: 1 }, setEffect: { physIncreased: .25 },
-        text: ["{localPhysIncreased%}% increased Physical Damage", "Critical Strikes grant Adrenaline for 5 seconds"], setText: ["25% increased Physical Damage"], flavor: "Klantak strung it with something he skinned. It still twitches." },
+        text: ["{localPhysIncreased%}% increased Weapon Physical Damage", "Critical Strikes grant Adrenaline for 5 seconds"], setText: ["25% increased Physical Damage"], flavor: "Klantak strung it with something he skinned. It still twitches." },
     fatebreaker: { name: "Fatebreaker", tier: 1, depths: true, classes: ["marauder"], slot: "helmet", type: "Helmet", baseName: "Eternal Burgonet", base: { armour: 30 }, pool: "armour",
         effect: { localDefenceIncreased: [1, 1.2], physDrFlat: .1, regenIncreased: .1 }, setEffect: { regenIncreased: .4 },
         text: ["{localDefenceIncreased%}% increased Armour", "+10% Physical Damage Reduction", "10% increased Life Regeneration rate"], setText: ["40% increased Life Regeneration rate"], flavor: "Ossik built it as a shrine for one. He never said who." },
@@ -1389,9 +1406,9 @@ const uniqueDefs = {
     circletOfTheQuietGrave: { name: "Circlet of the Quiet Grave", tier: 3, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Hubris Circlet", base: { energyShield: 14 }, pool: "es",
         effect: { chaosBypassHalf: 1, physDrFlat: [.08, .12], maxResAll: -5 }, text: ["Chaos Damage bypasses half as much Energy Shield", "{physDrFlat%}% additional Physical Damage Reduction", "-5% to all maximum Elemental Resistances"], flavor: "Worn by the gravekeepers of Port Lyrel, who outlived the city by not making a sound." },
     rimewakeWand: { name: "Rimewake Wand", tier: 4, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Serpent Wand", hands: 1, base: { spellDamage: 5 }, pool: "caster",
-        effect: { localSpellIncreased: [.35, .5], spellChill: 1, damageMore: .9 }, text: ["{localSpellIncreased%}% increased Spell Damage", "Your Spell Hits Chill", "Deals 10% less Damage"], flavor: "Carved from a mast that sailed into the winter Taerkan brought to Port Lyrel." },
+        effect: { localSpellIncreased: [.35, .5], spellChill: 1, damageMore: .9 }, text: ["{localSpellIncreased%}% increased Weapon Spell Damage", "Your Spell Hits Chill", "Deals 10% less Damage"], flavor: "Carved from a mast that sailed into the winter Taerkan brought to Port Lyrel." },
     staffOfTheLongVigil: { name: "Staff of the Long Vigil", tier: 4, classes: ["witch"], slot: "weapon", type: "Staff", baseName: "Serpentine Staff", hands: 2, base: { spellDamage: 8 }, pool: "caster",
-        effect: { localSpellIncreased: [.3, .45], blockFlat: [15, 20] }, text: ["{localSpellIncreased%}% increased Spell Damage", "+{blockFlat}% Chance to Block"], flavor: "Tarefall's first watchwoman held the gate with it for a night and a day. It held her up for the rest." },
+        effect: { localSpellIncreased: [.3, .45], blockFlat: [15, 20] }, text: ["{localSpellIncreased%}% increased Weapon Spell Damage", "+{blockFlat}% Chance to Block"], flavor: "Tarefall's first watchwoman held the gate with it for a night and a day. It held her up for the rest." },
     novicesVestments: { name: "Novice's Vestments", tier: 8, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Scholar Robe", base: { energyShield: 8 }, pool: "es",
         effect: { intFlat: [15, 25], manaMore: .9 }, text: ["+{intFlat} to Intelligence", "10% less maximum Mana"], flavor: "Issued to every Tarnoan apprentice. Most were exiled in them." },
     hedgeMagesCoat: { name: "Hedge-Mage's Coat", tier: 7, classes: ["witch"], slot: "armor", type: "Robe", baseName: "Silk Mantle", base: { energyShield: 11 }, pool: "es",
@@ -1411,13 +1428,13 @@ const uniqueDefs = {
         effect: { chargeDuration: [.15, .25], lifeFlat: [20, 35], evasionIncreased: -.1 }, text: ["+{chargeDuration%}% increased Charge Duration", "+{lifeFlat} to maximum Life", "10% reduced Evasion Rating"], flavor: "Smells of the fen. So does everything else out there." },
     // Marauder
     unbentOath: { name: "The Unbent Oath", prized: true, tier: 2, classes: ["marauder"], slot: "weapon", type: "Sword", baseName: "Reaver Greatsword", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
-        effect: { localPhysIncreased: [.6, .8], critToMore: 2, noCrit: 1 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Each 1% Critical Strike Chance grants 2% more Damage, up to 75%", "Your Hits can't Critically Strike", "Mainhand only"], flavor: "General Tare swore never to strike a lucky blow. Every blow would be earned." },
+        effect: { localPhysIncreased: [.6, .8], critToMore: 2, noCrit: 1 }, text: ["{localPhysIncreased%}% increased Weapon Physical Damage", "Each 1% Critical Strike Chance grants 2% more Damage, up to 75%", "Your Hits can't Critically Strike", "Mainhand only"], flavor: "General Tare swore never to strike a lucky blow. Every blow would be earned." },
     tidewallOfTare: { name: "Tidewall of Tare", prized: true, tier: 3, classes: ["marauder"], slot: "offhand", type: "Shield", baseName: "Girded Tower Shield", base: { block: 12, armour: 20 }, pool: "shield",
         effect: { shieldSkillBlockMore: .5, noFortify: 1 }, text: ["Skills that require a Shield deal 1% more Damage per 2% Chance to Block", "You cannot Fortify"], flavor: "The first wall of Tarefall was a line of shields. This one never moved." },
     headsmansReckoning: { name: "Headsman's Reckoning", prized: true, tier: 3, classes: ["marauder"], slot: "gloves", type: "Gloves", baseName: "Ancient Gauntlets", base: { armour: 18 }, pool: "armour",
         effect: { armourAttackMore: 400, armourReductionCap: .5 }, text: ["1% more Attack Damage per 400 Armour, up to 40%", "Armour reduces at most 50% of a Hit's Damage"], flavor: "Fort Janna's headsman wore iron to the elbow. It was never his blood on it." },
     longSwing: { name: "The Long Swing", prized: true, tier: 2, classes: ["marauder"], slot: "weapon", type: "Maul", baseName: "Coronal Maul", hands: 2, base: { damage: 11 }, pool: "attack", poolExclude: ["localPhysPct"], mainhandOnly: true,
-        effect: { localPhysIncreased: [.6, .8], longSwing: 1.25, staggerChance: 1 }, text: ["{localPhysIncreased%}% increased Physical Damage", "Increased Attack Speed has no effect on your speed: each 1% grants 1.25% more Attack Damage instead, up to 200%", "Hits Stagger", "Mainhand only"], flavor: "Makoan warriors judge a swing by what is left standing. Usually nothing." },
+        effect: { localPhysIncreased: [.6, .8], longSwing: 1.25, staggerChance: 1 }, text: ["{localPhysIncreased%}% increased Weapon Physical Damage", "Increased Attack Speed has no effect on your speed: each 1% grants 1.25% more Attack Damage instead, up to 200%", "Hits Stagger", "Mainhand only"], flavor: "Makoan warriors judge a swing by what is left standing. Usually nothing." },
     khauliaWarSash: { name: "Khaulia War-Sash", tier: 5, classes: ["marauder"], slot: "belt", type: "Belt", baseName: "Heavy Belt", base: { str: [10, 15] }, pool: "accessory",
         effect: { killSpeedStacks: .03, maxEndurance: -1 }, text: ["Kills grant 3% increased Attack Speed for 6 seconds, up to 5 times", "-1 to Maximum Endurance Charges"], flavor: "The High Council ties one on every warrior sent to Gravewake. Few bring it home." },
     tarefallSiegemail: { name: "Tarefall Siegemail", tier: 5, classes: ["marauder"], slot: "armor", type: "Heavy Armor", baseName: "Bronze Plate", base: { armour: 30 }, pool: "armour",

@@ -270,7 +270,7 @@ function echoEnemy(finale, run, stats) {
 }
 
 function tomeMonsterSlain(foe, run) {
-    const itemLevel = mapItemLevel(run.tier);
+    const itemLevel = runItemLevel(run);
     if (foe.herald) tomeReceive(unidentify(makeItem(randomGearSlot(), "Rare", itemLevel, null, 1, unidentifiedTier)));
     if (foe.ambush) dropTreasure(pickWeighted(Object.keys(treasureDefs).filter(key => treasureDefs[key].rate > 0 && !treasureDefs[key].zones), key => treasureDefs[key].rate));
     if (foe.echo === "boss") receiveMap(makeBossKey(run.tier));

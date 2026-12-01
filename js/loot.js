@@ -11,8 +11,8 @@ const LOOT_FILTER_KEY = "gravewake-loot-filter",
     UNIQUES_SEEN_KEY = "gravewake-uniques-seen",
     UNIQUE_TIER_GROUPS = { high: { label: "High-tier uniques", tiers: [0, 1, 2] }, mid: { label: "Mid-tier uniques", tiers: [3, 4, 5, 6] }, low: { label: "Low-tier uniques", tiers: [7, 8, 9] } },
     // Item level choices for base-type rules: an item must be above the chosen level (0 = any).
-    FILTER_ILVLS = [0, 20, 30, 40, 50, 55, 60, 65, 69],
-    filterIlvlLabels = ["Any iLvl", "iLvl >20", "iLvl >30", "iLvl >40", "iLvl >50", "iLvl >55", "iLvl >60", "iLvl >65", "=iLvl 70"],
+    FILTER_ILVLS = [0, 20, 30, 40, 50, 55, 60, 65, 69, 81, 83, 85, 87, 89],
+    filterIlvlLabels = ["Any iLvl", "iLvl 21+", "iLvl 31+", "iLvl 41+", "iLvl 51+", "iLvl 56+", "iLvl 61+", "iLvl 66+", "iLvl 70+", "iLvl 82+", "iLvl 84+", "iLvl 86+", "iLvl 88+", "iLvl 90+"],
     // Every base type (Sword, Wand, Robe...) with its slot and bases.
     BASE_TYPES = Object.entries(equipmentBases).flatMap(([slot, bases]) => [...new Set(bases.map(def => def.type))].map(type => ({ type, slot, defs: bases.filter(def => def.type === type) }))),
     BASE_DEFS = Object.fromEntries(BASE_TYPES.flatMap(entry => entry.defs.map(def => [def.name, def]))),
@@ -262,7 +262,7 @@ function applyUniqueMapLoot(item) {
         divineChance = uniqueMapEffect("divineChance");
     if (minTier && item.rarity === "Rare") item.mods.forEach(mod => {
         if (tierOrder.indexOf(mod.tier) < tierOrder.indexOf(minTier)) setModTier(mod, minTier);
-        if (Math.random() < divineChance * tierRaiseChance(mod, "Divine")) setModTier(mod, "Divine")
+        if (tierOrder.indexOf(mod.tier) < tierOrder.indexOf("Divine") && Math.random() < divineChance * tierRaiseChance(mod, "Divine")) setModTier(mod, "Divine")
     });
     if (!uniqueMapEffect("corruptedExalted")) return;
     if (item.rarity === "Rare") {
@@ -276,7 +276,8 @@ function upgradeMapRare(item, run, rarity) {
     if (!run || item.rarity !== "Rare") return;
     if (run.tier >= MAX_MAP_TIER && item.mods.length < maxMods(item) && Math.random() < .10) item.mods.push(...rollAffixes(item, 1, item.itemLevel, { chase: false, tierFor: unidentifiedTier }));
     const bump = Math.min(.25, rarity * .05); // 200% Rarity = 10% per mod, capped at 25%
-    item.mods.forEach(mod => { const next = tierOrder[tierOrder.indexOf(mod.tier) + 1]; if (canRaiseTierOn(mod, item) && Math.random() < bump * tierRaiseChance(mod, next)) setModTier(mod, next) })
+    // Rarity never lifts a mod to Abyssal: that tier comes only from its own roll and the Transcendent Mote.
+    item.mods.forEach(mod => { const next = tierOrder[tierOrder.indexOf(mod.tier) + 1]; if (next !== "Abyssal" && canRaiseTierOn(mod, item) && Math.random() < bump * tierRaiseChance(mod, next)) setModTier(mod, next) })
 }
 
 // What every kill does for you, rewards aside (also used by the Training Grounds): spread ailments, Dran's Heartstone,
@@ -366,7 +367,7 @@ function defeatEnemy() {
     // Zones 1-2 for twink uniques); failing that, rollLootRarity rolls Rare, then Magic, then Normal.
     // More drops (Quantity) means more uniques.
     const uniqueChance = UNIQUE_DROP_CHANCE * (!run && ["beach", "caves"].includes(player.zone) ? EARLY_UNIQUE_MORE : 1) * (1 + rarity) * (uniqueMapEffect("uniqueChance") || 1),
-        itemLevel = run ? mapItemLevel(run.tier) : defeated.level,
+        itemLevel = run ? runItemLevel(run) : defeated.level,
         accessories = uniqueMapEffect("rareAccessories") || tomeEffect("rareAccessories");
     for (let i = rollDropCount(itemChance); i > 0; i--) {
         const item = Math.random() < uniqueChance ? makeUnique(itemLevel, Boolean(run), { slots: accessories ? ACCESSORY_SLOTS : null, tierFor: unidentifiedTier, weight: mindscapeUniqueWeight(run) }) :
@@ -476,11 +477,13 @@ function openAllTreasures(key) {
     renderAll()
 }
 
-// Speed Up toggle: a fixed 500ms heartbeat banks game time and runs at most one tick per beat,
-// so toggling never restarts the timer, drops a tick, or bursts several at once.
+// Game time: each 500ms heartbeat banks the real time since the last beat (x2 on Speed Up) and runs one gameTick per
+// second banked, so toggling never restarts the timer or drops a tick. A browser slows a hidden tab's timers (to one
+// beat a second, then about one a minute), so a late beat runs the ticks it missed, drawing the screen once after them.
+// A gap longer than MAX_BEAT_GAP_MS (a sleeping PC, the tab frozen) counts as that long, so it never floods ticks.
 let gameSpeed = 1, tickClock = 0;
-// Playtime counts every second the character is open, in Town or AFK too. Each beat adds the real time since the
-// last one, at most 5s, so a sleeping PC or a long gap between sessions adds nothing.
+const MAX_BEAT_GAP_MS = 120000;
+// Playtime counts every second the character is open, in Town or AFK too, by the same capped real time.
 let lastPlayBeat = 0;
 // Esc pauses combat (setCombatPaused): its ticks stop, while the Company, autosave and playtime keep going.
 let combatPaused = false;
@@ -490,8 +493,8 @@ function setCombatPaused(on) {
     el("returnTownButton")?.closest(".combat-controls")?.classList.toggle("paused", combatPaused)
 }
 function heartbeat() {
-    const now = Date.now();
-    if (player) player.lifetime.playSeconds += lastPlayBeat ? Math.min(5, Math.max(0, (now - lastPlayBeat) / 1000)) : 0;
+    const now = Date.now(), gap = lastPlayBeat ? Math.min(MAX_BEAT_GAP_MS, Math.max(0, now - lastPlayBeat)) : 500;
+    if (player && lastPlayBeat) player.lifetime.playSeconds += gap / 1000;
     lastPlayBeat = now;
     if (Date.now() - lastSaveAt >= AUTOSAVE_IDLE_MS) requestAutosave();
     companyHeartbeat();
@@ -499,10 +502,11 @@ function heartbeat() {
     decayOrbPrices();
     if (combatPaused && !player?.combatActive) setCombatPaused(false); // left combat some other way (death, a lost map)
     if (combatPaused) return;
-    tickClock += 500 * gameSpeed;
-    if (tickClock < 1000) return;
-    tickClock -= 1000;
-    gameTick()
+    tickClock += gap * gameSpeed;
+    const ticks = Math.floor(tickClock / 1000);
+    tickClock -= ticks * 1000;
+    if (ticks === 1) gameTick();
+    else if (ticks > 1) holdRenders(() => { for (let i = 0; i < ticks; i++) gameTick() })
 }
 
 function toggleSpeed() {
@@ -568,8 +572,10 @@ function gameTick() {
     tickEnemyEffects();
     const skill = getSkillStats(player.skill),
         actionPoints = getActionPointsPerTick(skill),
-        // Warped Timepiece: each attack costs half or double the usual Action Points.
+        // Shifting Stopwatch: each attack costs half or double the usual Action Points.
         nextCost = () => ACTION_COST * (player.nextAttackScale || 1),
+        // The walk takes the same time with any weapon: a weapon's base speed gains Action Points faster, so it pays more.
+        stride = Math.round(PACK_STRIDE * (skill.type === "spell" ? 1 : getGearStats().weaponBaseSpeed)),
         rollScale = () => { player.nextAttackScale = uniqueStat("warped") ? (Math.random() < .5 ? .5 : 2) : 1 };
     let attacks = 0, current = enemy;
     player.attackMeter += actionPoints;
@@ -582,8 +588,8 @@ function gameTick() {
         attacks += 1;
         // Leftover swings carry into the next pack, after PACK_STRIDE to reach it.
         if (result !== "killed") continue;
-        if (attacks >= MAX_ATTACKS_PER_TICK || player.attackMeter < PACK_STRIDE + nextCost() || !carriesInto(enemy, run, stage)) break;
-        player.attackMeter -= PACK_STRIDE;
+        if (attacks >= MAX_ATTACKS_PER_TICK || player.attackMeter < stride + nextCost() || !carriesInto(enemy, run, stage)) break;
+        player.attackMeter -= stride;
         current = enemy
     }
     // Don't bank unlimited attacks when the per-tick cap is hit.
@@ -1156,14 +1162,15 @@ function twistOutcome(item) {
 const canTierOrb = item => canModify(item) && !isMapItem(item) && (item.rarity === "Magic" || craftsAsRare(item));
 const canAnnul = item => canTierOrb(item) && changeableMods(item).length > 0;
 // Raisable mods: not fractured, not chase, below Divine, and the next tier fits the item level (ITEM_TIER_FLOORS).
-// The Transcendent Mote can lift them to Divine.
+// The Transcendent Mote can lift them to Divine; only the Bench's Abyssal Raise reaches Abyssal (benchAbyssal).
 // Crafted mods are left alone, so the bench's crafted mod can't be lifted to Holy.
-const tierOrbRaisableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.includes(mod.tier) && canRaiseTierOn(mod, item));
+const tierOrbRaisableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.indexOf(mod.tier) >= 0 && tierOrder.indexOf(mod.tier) < tierOrder.indexOf("Divine") && canRaiseTierOn(mod, item));
 // The Ascendant Mote stops at Exalted; only drops and the Transcendent Mote reach Divine.
 const sacredRaisableMods = item => tierOrbRaisableMods(item).filter(mod => tierOrder.indexOf(mod.tier) < ASCEND_TOP_TIER);
 const canSacred = item => canTierOrb(item) && sacredRaisableMods(item).length > 0;
 // Dominance raises one mod a tier and lowers a different one (like an Orb of Conflict); nothing is destroyed.
-const tierOrbLowerableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.includes(mod.tier) && mod.tier !== tierOrder[0]);
+// Abyssal mods are never lowered.
+const tierOrbLowerableMods = item => unfracturedMods(item).filter(mod => !mod.crafted && !isChaseMod(mod) && tierOrder.includes(mod.tier) && mod.tier !== tierOrder[0] && mod.tier !== "Abyssal");
 const dominanceRaisers = item => { const lowerable = tierOrbLowerableMods(item); return tierOrbRaisableMods(item).filter(mod => lowerable.some(other => other !== mod)) };
 const canDominate = item => canTierOrb(item) && dominanceRaisers(item).length > 0;
 

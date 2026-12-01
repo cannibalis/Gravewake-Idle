@@ -4,6 +4,17 @@
 // (A different player object, e.g. after loading or starting a game, clears the cache automatically.)
 let statCache = { owner: null, gear: null, passives: null };
 
+// Steady estimates: your build as it usually stands in a long fight (usual charges and tolls, Fortify when your
+// skill keeps it up, full Life, no passing buffs or stolen Rare mods). Est. DPS, Effective Life, Detailed Stats and
+// every upgrade verdict are steady, so they agree and an item is never judged on a lucky moment; only the Character
+// Panel's two headline figures are live. Inside steadily(), buffStacks reads 0 and charge counts are sustained.
+let steadyEstimate = false;
+function steadily(fn) {
+    if (steadyEstimate) return fn();
+    steadyEstimate = true;
+    try { return fn() } finally { steadyEstimate = false }
+}
+
 function invalidateStats() {
     statCache.gear = null;
     statCache.passives = null
@@ -41,7 +52,8 @@ const isMartialWeapon = item => item?.slot === "weapon" && !isCasterItem(item);
 // (weaponDamage), a caster weapon's base Spell Damage after its local increase (localDefenceValue).
 function weaponDamageLabel(item) {
     if (item?.slot !== "weapon") return "";
-    if (isMartialWeapon(item)) return `${weaponDamage(item)} weapon damage`;
+    // Shown per hit at its base speed (slow types hit harder), so damage × attack speed compares across types.
+    if (isMartialWeapon(item)) return `${Math.round(weaponDamage(item) / weaponTypeSpeed(item))} weapon damage · ${weaponPace(item).toFixed(2)} attack speed`;
     const base = item.base.find(mod => mod.key === "spellDamage" && mod.tier === "Base");
     return base ? `${localDefenceValue(item, base)} spell damage` : ""
 }
@@ -62,8 +74,8 @@ function computeGearStats() {
             // A chase mod adds each of its lines to its own gear stat (chaseModDefs[key].stats).
             if (isChaseMod(raw)) return chaseModStats(raw.key).forEach(([stat, scale], i) => { stats[stat] += (i ? raw.value2 || 0 : raw.value) * scale * boost });
             const mod = boost !== 1 && raw.tier !== "Base" ? { ...raw, value: raw.value * boost } : raw;
-            // A martial weapon's own damage and its local mods are combined in weaponDamage().
-            if (martial && (mod.key === "localPhys" || mod.key === "localPhysPct" || (mod.key === "damage" && mod.tier === "Base"))) return;
+            // A martial weapon's own damage and its local mods are combined in weaponDamage(); its speed in weaponLocalSpeed().
+            if (martial && (mod.key === "localPhys" || mod.key === "localPhysPct" || mod.key === "localSpeed" || (mod.key === "damage" && mod.tier === "Base"))) return;
             // Local defence is already in the item's base Armour / Evasion / Energy Shield (localDefenceValue).
             if (mod.key === "localDefencePct" || mod.key === "localSpellPct" || isLocalFlatMod(item, mod)) return;
             const { key, value } = modStat({ ...mod, value: localDefenceValue(item, mod, boost) });
@@ -73,7 +85,8 @@ function computeGearStats() {
         if (martial) stats.damage += weaponDamage(item);
         if (slot === "armor") stats.bodyArmour = itemStatMods(item).reduce((sum, mod) => sum + (mod.key === "armour" && !isLocalFlatMod(item, mod) ? localDefenceValue(item, mod, boost) : 0), 0);
         const def = item.rarity === "Unique" && uniqueDefs[item.uniqueKey];
-        if (def) Object.keys(def.effect).forEach(key => addUniqueEffect(key, uniqueEffectValue(item, key, def)));
+        // A weapon Unique's increased Attack Speed is the weapon's own (weaponLocalSpeed).
+        if (def) Object.keys(def.effect).forEach(key => { if (!(martial && key === "attackSpeedIncreased")) addUniqueEffect(key, uniqueEffectValue(item, key, def)) });
         // Abyssal Eye: its lines count once the whole set is known (they read the Auras you hold).
         if (def?.auraLines) auraLineItems.push([item, def]);
         if (def?.setEffect && depthsWorn >= 2) Object.entries(def.setEffect).forEach(([key, value]) => { unique[key] = (unique[key] || 0) + value });
@@ -107,8 +120,27 @@ function computeGearStats() {
         if (spec && auras[spec.aura] && held.includes(spec.aura) && !(spec.aura === "discipline" && unique.noDiscipline)) addUniqueEffect(spec.key, line.value)
     }));
     stats.unique = Object.freeze(unique);
+    // The wielded martial weapons' pace (both averaged when dual wielding): base type speed and own increased speed.
+    const weapons = [getEquippedItem("weapon"), getEquippedItem("offhand")].filter(isMartialWeapon),
+        average = read => weapons.length ? weapons.reduce((sum, item) => sum + read(item), 0) / weapons.length : 1;
+    stats.weaponBaseSpeed = average(weaponTypeSpeed);
+    stats.weaponLocalSpeed = average(item => 1 + weaponLocalSpeed(item, depthsDef(item) ? depthsBoost : 1));
     return stats
 }
+
+// A martial weapon's base attack speed (WEAPON_TYPE_SPEED); 1 for anything else.
+function weaponTypeSpeed(item) {
+    const speed = isMartialWeapon(item) ? WEAPON_TYPE_SPEED[item.type] : null;
+    return Array.isArray(speed) ? speed[item.hands === 2 ? 1 : 0] : speed ?? 1
+}
+// A martial weapon's own increased Attack Speed: its local mods and a weapon Unique's line (a fraction).
+function weaponLocalSpeed(item, boost = 1) {
+    const mods = modsWithAtan(item).reduce((sum, mod) => sum + (mod.key === "localSpeed" ? mod.value * (mod.tier === "Base" ? 1 : boost) : 0), 0) / 100,
+        def = item.rarity === "Unique" && uniqueDefs[item.uniqueKey];
+    return mods + (def && def.effect.attackSpeedIncreased !== undefined ? uniqueEffectValue(item, "attackSpeedIncreased", def) : 0)
+}
+// A martial weapon's attacks per second relative to a speed-1 weapon, after its own increased speed (item card).
+const weaponPace = item => weaponTypeSpeed(item) * (1 + weaponLocalSpeed(item));
 
 // ----- Passive tree -----
 
@@ -692,8 +724,10 @@ function hasChaosInoculation() { return getPassiveStats().chaosInoculation > 0 }
 // (reserved Life excluded). Low Life: LOW_LIFE of maximum Life or less, reserved Life counting as missing.
 // Chaos Inoculation (1 Life) is always at Full Life and never on Low Life.
 const LOW_LIFE = .5;
-const atFullLife = () => player.hp >= getLifeCap();
-const onLowLife = () => player.hp <= getMaxHp() * LOW_LIFE;
+// Life now, or full (a Life cap from reservation) for steady estimates.
+const currentLife = () => steadyEstimate ? getLifeCap() : player.hp;
+const atFullLife = () => currentLife() >= getLifeCap();
+const onLowLife = () => currentLife() <= getMaxHp() * LOW_LIFE;
 
 // Multiplier on skill costs from Path downsides.
 function brillianceCostMore() { return (1) * (1 + brillianceValue("brl_ancientLeylines", "cost")) * (1 + brillianceValue("brl_entropicBloom", "cost")) }
@@ -1025,13 +1059,14 @@ function hasShield() { return getEquippedItem("offhand")?.type === "Shield" }
 // Cosmic Pendant: increased Attack and Cast Speed for Fire, Cold and Lightning skills.
 const elementalSpeed = skill => isElementalSkill(skill) ? uniqueStat("elementalSpeed") : 0;
 
-// Attacks: Attack Speed (gear "speed" + passives, + dual-wield bonus). Spells: Cast Speed.
+// Attacks: the weapon's base speed × its own increased speed × Attack Speed (gear "speed" + passives, + dual-wield
+// bonus). Spells: Cast Speed.
 // sustained: count stacking combat bonuses (charges) at their usual full value,
 // for estimates; otherwise only what you have right now.
 function getSpeedMultiplier(skill = getSkillStats(player.skill), sustained = false) {
     const multiplier = skill.type === "spell" ?
         (1 + castSpeedIncrease(sustained) + elementalSpeed(skill) + POWER_SPEED / 100 * powerCharges(sustained) + (skill.effects?.powerSpeed || 0) * powerCharges(sustained)) * (1 - brillianceValue("brl_ritualFocus", "slow")) * (1 - runeStat("castSpeedLess")) :
-        (uniqueStat("longSwing") ? 1 : 1 + attackSpeedIncrease(skill, sustained)) * (1 + uniqueStat("attackSpeedMore")) * attackSpeedMore() * (1 - runeStat("attackSpeedLess"));
+        getGearStats().weaponBaseSpeed * (uniqueStat("longSwing") ? 1 : getGearStats().weaponLocalSpeed * (1 + attackSpeedIncrease(skill, sustained))) * (1 + uniqueStat("attackSpeedMore")) * attackSpeedMore() * (1 - runeStat("attackSpeedLess"));
     return Math.max(.25, multiplier * (1 - mapModTotal("playerSpeed") / 100))
 }
 
@@ -1058,6 +1093,18 @@ function castSpeedIncrease(sustained = false) {
 
 function getSkillInterval(skill = getSkillStats(player.skill), sustained = false) { return skill.cooldown / getSpeedMultiplier(skill, sustained) }
 
+// Weapon base speed is paid back per hit: an attack's hit (and Mana cost) scales by the uses per second a speed-1
+// weapon would make over the uses this weapon makes, both under the MAX_ATTACKS_PER_TICK cap, so damage per second
+// stays put and a capped build loses nothing. Own increased speed (local mods) is never paid back.
+function weaponPaceScale(skill = getSkillStats(player.skill), sustained = false) {
+    const base = getGearStats().weaponBaseSpeed;
+    if (skill.type === "spell" || base === 1) return 1;
+    const uses = 1000 / getSkillInterval(skill, sustained);
+    return Math.min(MAX_ATTACKS_PER_TICK, uses / base) / Math.min(MAX_ATTACKS_PER_TICK, uses)
+}
+// Per-hit chances (Stagger) scale against the base speed, so slow weapons Stagger as often each second.
+const weaponHitChanceScale = skill => skill.type === "spell" ? 1 : 1 / getGearStats().weaponBaseSpeed;
+
 // Action Points gained each 1000ms combat tick: ACTION_COST × the skill's base uses per second
 // (1000 / cooldown) × attack/cast speed. Whole numbers, so the pool never drifts from float error.
 function getActionPointsPerTick(skill = getSkillStats(player.skill), sustained = false) {
@@ -1082,7 +1129,7 @@ function payLifeCost(share) {
 function getManaCost(skill = getSkillStats(player.skill)) {
     const sacrifice = sacrificeManaCost();
     if (uniqueStat("elementalFree") && isElementalSkill(skill)) return sacrifice;
-    return sacrifice + Math.max(0, Math.round(skill.mana * (1 - Math.min(.5, getPassiveStats().manaCostReduction + getGearStats().manaCostReduction + runeStat("manaCost"))) * (skill.type === "spell" ? 1 - uniqueStat("spellCostLess") : 1) * brillianceCostMore()))
+    return sacrifice + Math.max(0, Math.round(skill.mana * weaponPaceScale(skill) * (1 - Math.min(.5, getPassiveStats().manaCostReduction + getGearStats().manaCostReduction + runeStat("manaCost"))) * (skill.type === "spell" ? 1 - uniqueStat("spellCostLess") : 1) * brillianceCostMore()))
 }
 
 // What you can spend on skills: Mana, plus Energy Shield with Eldritch Battery.
@@ -1251,7 +1298,7 @@ function elementIncreased(element, gear, passives, attack = false) {
 
 // Increased Physical Damage. Headlong adds a share of increased Attack Speed.
 function physicalIncreased(gear = getGearStats(), passives = getPassiveStats()) {
-    const own = gear.physical + passives.physical + runeStat("physical") + uniqueStat("physIncreased") + (uniqueStat("missingLifePhys") ? uniqueStat("missingLifePhys") * clamp(1 - player.hp / getMaxHp(), 0, 1) : 0)
+    const own = gear.physical + passives.physical + runeStat("physical") + uniqueStat("physIncreased") + (uniqueStat("missingLifePhys") ? uniqueStat("missingLifePhys") * clamp(1 - currentLife() / getMaxHp(), 0, 1) : 0)
         + (brillianceRank("brl_headlong") ? brillianceValue("brl_headlong", "share") * Math.max(0, attackSpeedIncrease(getSkillStats(player.skill), true)) : 0);
     return own
 }
@@ -1334,7 +1381,7 @@ function calculateHitDamage(skill, mode = "roll", target = enemy) {
     const split = damageSplit(skill);
     let damage = (hitBase + attributeAddedDamage(skill, split, average) + statValue * skill.coefficient + skill.flat) * getSkillDamageScale(skill);
     if (!average) damage *= .86 + Math.random() * .28;
-    // Reverberation Rod (with another Depths Unique): more Spell Damage per living member of the pack.
+    // Echortiat (with another Depths Unique): more Spell Damage per living member of the pack.
     const packMembers = target && !target.boss ? packBarLife(target).filter(life => life >= 1).length : 0;
     let increased = (isSpell ? gear.spell + passives.spell + uniqueStat("spellIncreased") + uniqueStat("spellPerPackMember") * packMembers + uniqueStat("spellPerPower") * powerCharges(average) + uniqueStat("spellPerEs") * Math.floor(getMaxEs() / 400) + uniqueStat("minionSpellSpeed") * activeMinions() : 0) + milestoneBonus() + passives.damageIncreased + runeStat("damage") + uniqueStat("damageIncreased") + gear.globalDamage / 100 + uniqueStat("globalDamage") + CHARGE_DAMAGE / 100 * chargeCount(skill, average);
     if (!isSpell) increased += gear.attackDamage;
@@ -1357,7 +1404,7 @@ function calculateHitDamage(skill, mode = "roll", target = enemy) {
         if (onLowLife()) increased += passives.lowLifeDamage + uniqueStat("lowLifeDamage");
         if (split.Chaos && buffStacks("brokenFaith")) increased += uniqueStat("brokenFaith") * split.Chaos;
     }
-    return damage * Math.max(0, 1 + increased) * uniqueHitMore(skill, average) * keystoneHitMore(skill, split, average) * (1 + (classes[player.classKey].damageMore || 0)) * (1 - mapModTotal("playerDamage") / 100) * uniqueStat("damageMore") * (1 + gear.twistedDamageMore / 100) * (isElementalSkill(skill) ? 1 + uniqueStat("elementalMore") : 1) * hhDamageMore() * (1 + KNELL_DAMAGE * knellTolls(average)) * (1 + uniqueStat("enduranceDamageMore") * enduranceCharges(average)) * (skill.tags?.includes("Melee") ? 1 + uniqueStat("meleeEnduranceMore") * enduranceCharges(average) : 1) * overcapMore() * (1 + uniqueStat("frenzyDamageMore") * frenzyCharges(skill, average)) * (skill.effects?.shieldMore && hasShield() ? 1 + skill.effects.shieldMore : 1) * (skill.effects?.blockMore ? 1 + skill.effects.blockMore * getBlockChance() : 1) * (skill.target ? 1 : 1 + SINGLE_TARGET_MORE) * statStackMore(skill) * (1 + physicalGain(skill)) * brillianceDamageMore(skill, split, target, average) * runeMoreFactor(skill, average, split) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore() * prestigeDamageMore()
+    return damage * Math.max(0, 1 + increased) * uniqueHitMore(skill, average) * keystoneHitMore(skill, split, average) * (1 + (classes[player.classKey].damageMore || 0)) * (1 - mapModTotal("playerDamage") / 100) * uniqueStat("damageMore") * (1 + gear.twistedDamageMore / 100) * (isElementalSkill(skill) ? 1 + uniqueStat("elementalMore") : 1) * hhDamageMore() * (1 + KNELL_DAMAGE * knellTolls(average)) * (1 + uniqueStat("enduranceDamageMore") * enduranceCharges(average)) * (skill.tags?.includes("Melee") ? 1 + uniqueStat("meleeEnduranceMore") * enduranceCharges(average) : 1) * overcapMore() * (1 + uniqueStat("frenzyDamageMore") * frenzyCharges(skill, average)) * (skill.effects?.shieldMore && hasShield() ? 1 + skill.effects.shieldMore : 1) * (skill.effects?.blockMore ? 1 + skill.effects.blockMore * getBlockChance() : 1) * (skill.target ? 1 : 1 + SINGLE_TARGET_MORE) * statStackMore(skill) * (1 + physicalGain(skill)) * brillianceDamageMore(skill, split, target, average) * runeMoreFactor(skill, average, split) * tormentScale(TORMENT_PLAYER_POWER) * infiniteMore() * prestigeDamageMore() * weaponPaceScale(skill, average)
 }
 
 // Unique "more" damage on hits (New Uniques, 25 November 2026). Each reads one item, so copies never stack:
@@ -1371,7 +1418,7 @@ function uniqueHitMore(skill, average = false) {
     if (uniqueStat("shieldSkillBlockMore") && skills[player.skill]?.needsShield) more *= 1 + uniqueStat("shieldSkillBlockMore") * getBlockChance() / 100;
     if (!attack) return more;
     if (uniqueStat("armourAttackMore")) more *= 1 + Math.min(HEADSMAN_MORE_MAX, getArmour() / uniqueStat("armourAttackMore") / 100);
-    if (uniqueStat("longSwing")) more *= clamp(1 + uniqueStat("longSwing") * attackSpeedIncrease(skill, average), LONG_SWING_MORE_MIN, LONG_SWING_MORE_MAX);
+    if (uniqueStat("longSwing")) more *= clamp(1 + uniqueStat("longSwing") * (attackSpeedIncrease(skill, average) + getGearStats().weaponLocalSpeed - 1), LONG_SWING_MORE_MIN, LONG_SWING_MORE_MAX);
     if (uniqueStat("fortifyAttackMore") && (buffStacks("fortify") || (average && canFortify(skill)))) more *= 1 + uniqueStat("fortifyAttackMore") * (1 - fortifyTaken(true));
     return more
 }
@@ -1420,7 +1467,8 @@ function shockedKillDamage(average = false) {
 function getDamagePreview() { return Math.floor(calculateHitDamage(getSkillStats(player.skill), "average")) }
 
 // Expected damage per second (see getDpsBreakdown).
-function getDpsEstimate() { return Math.floor(getDpsBreakdown().total) }
+// Steady unless `live` (the Character Panel's figure: charges and buffs you hold right now).
+function getDpsEstimate(live = false) { return Math.floor((live ? getDpsBreakdown() : steadily(getDpsBreakdown)).total) }
 
 // Chance a skill use repeats: Double Cast / Strike, the Idol of the Fox, runes, Bone Commander (together at most
 // MAX_REPEAT_CHANCE), plus Twin Arrows' own roll.
@@ -1611,7 +1659,10 @@ const absorbLess = () => { const absorb = classes[player.classKey]?.absorb || 0;
 const canFortify = (skill = getSkillStats(player.skill)) => player.classKey === "marauder" && Boolean(skill.tags?.includes("Melee")) && !hasShield() && !uniqueStat("noFortify");
 // Tarefall Siegemail: Fortify has less effect (after the cap). fortifyTaken(true): as if Fortified (for its damage line).
 const fortifyEffect = () => 1 + (getPassiveStats().fortifyEffect || 0) + runeStat("fortifyEffect");
-const fortifyTaken = (assume = false) => assume || buffStacks("fortify") ? 1 - Math.min(FORTIFY_LESS_CAP, FORTIFY_LESS * fortifyEffect()) * uniqueStat("fortifyEffectMore") / 100 : 1;
+// Steady estimates count Fortify when it's usually up: your Melee hits keep it (canFortify, or a Rune of Fortitude),
+// or a shield Marauder's Blocks do.
+const usuallyFortified = () => !uniqueStat("noFortify") && (canFortify() || (runeStat("fortifyOnHit") > 0 && Boolean(getSkillStats(player.skill).tags?.includes("Melee"))) || (player.classKey === "marauder" && hasShield() && getBlockChance() > 0));
+const fortifyTaken = (assume = false) => assume || (steadyEstimate ? usuallyFortified() : buffStacks("fortify")) ? 1 - Math.min(FORTIFY_LESS_CAP, FORTIFY_LESS * fortifyEffect()) * uniqueStat("fortifyEffectMore") / 100 : 1;
 
 // Less damage taken from hits: Bedrock (flat) and Titan's Might (Strength stacker, at most 50% less).
 function brillianceHitTaken() {
@@ -1715,7 +1766,11 @@ function rawDamageToDeath(foes, taken) {
         lifePerHit = foes.hit * perHit * (chaos + other),
         cap = getPassiveStats().unflinching > 0 && !hasChaosInoculation() ? Math.ceil(getMaxHp() * getPassiveStats().unflinching) : Infinity,
         unflinchingCredit = lifePerHit > cap ? Math.min(UNFLINCHING_EHP_CREDIT * getMaxHp(), .5 * UNFLINCHING_SECONDS * (getLifeRegen() + getPassiveStats().recoup * cap)) : 0,
-        full = { mana: manaShield > 0 ? getMaxMana() : 0, es: getMaxEs(), life: getLifeCap() * (1 + getPassiveStats().recoup * RECOUP_EHP_SHARE) + unflinchingCredit },
+        // Bone-Lattice Wraps: part of everything taken (Life and Energy Shield) comes back as Energy Shield, counted the
+        // same way; all Recoup together is at most RECOUP_MAX, as in combat.
+        esRecoup = Math.min(uniqueStat("esRecoup"), Math.max(0, RECOUP_MAX - getPassiveStats().recoup)) * RECOUP_EHP_SHARE,
+        lifePool = getLifeCap() * (1 + getPassiveStats().recoup * RECOUP_EHP_SHARE) + unflinchingCredit,
+        full = { mana: manaShield > 0 ? getMaxMana() : 0, es: getMaxEs() + esRecoup * (getMaxEs() + lifePool), life: lifePool },
         left = { ...full };
     let raw = 0;
     // Each step runs until one pool is empty, so it ends within three.
@@ -1733,7 +1788,11 @@ function rawDamageToDeath(foes, taken) {
 }
 
 // How much raw enemy damage you can take before dying, against the current zone's (or map's) enemy mix.
-function getEffectiveHp(zoneKey = player.zone) { return Math.round(rawDamageToDeath(ehpEnemies(zoneKey), ehpTaken).raw / ehpLanded()) }
+// Steady unless `live` (see getDpsEstimate).
+function getEffectiveHp(zoneKey = player.zone, live = false) {
+    const ehp = () => Math.round(rawDamageToDeath(ehpEnemies(zoneKey), ehpTaken).raw / ehpLanded());
+    return live ? ehp() : steadily(ehp)
+}
 
 // gate: a campaign boss's key (beginGateFight).
 function createEnemy(gate) {

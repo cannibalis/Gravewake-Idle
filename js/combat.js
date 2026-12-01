@@ -32,8 +32,9 @@ const damageNumberShown = kind => setting("damageNumbers") === "all" || !["", "h
     || (setting("damageNumbers") === "big" && /crit/i.test(kind));
 function showFloatText(layerId, text, kind = "") {
     if (!hasRealPage() || document.hidden || el("combatView").hidden) return;
-    if (!damageNumberShown(kind)) return;
+    // The battleground always hears the hit (it plays the cast and the monster's lunge); bgText hides the number.
     if (bgOn()) return bgFloat(layerId, text, kind);
+    if (!damageNumberShown(kind)) return;
     const layer = el(layerId),
         now = performance.now(),
         // Up to four hits land in one tick; stagger them so the numbers don't stack on each other.
@@ -301,6 +302,7 @@ function leaveGame() {
     pauseCompany();
     clearInterval(loopId);
     loopId = null;
+    lastPlayBeat = tickClock = 0; // the next game's first beat doesn't count the time spent in the menu
     player = enemy = null;
     lootQueue = [];
     firstDropQueue = [];
@@ -446,11 +448,14 @@ function gateBossTurn(attacking) {
     if (gate.switchSeconds) bossCall(`Turns to ${damageTypeNames[enemy.damageType]}!`)
 }
 
-// After its loot: the first kill opens the next zone (or the Labyrinth). You return to Tarefall.
+// After its loot: the first kill opens the next zone (or the Labyrinth) and pays its bounty. You return to Tarefall.
 function gateBossSlain(foe) {
     const gate = gateBosses[foe.gate], first = !player.gateBosses.includes(foe.gate),
         next = gate.next === "labyrinth" ? "The Labyrinth" : zones[gate.next].name.split(": ")[1];
-    if (first) player.gateBosses.push(foe.gate);
+    if (first) {
+        player.gateBosses.push(foe.gate);
+        payGateBounty(gate)
+    }
     track("bossKills");
     rollChaseRune("act", CHASE_FIND_CHANCE.gateBoss);
     player.combatActive = false;
@@ -459,6 +464,12 @@ function gateBossSlain(foe) {
     showToast(`<span class="toast-label">Boss defeated</span><b>${escapeHtml(gate.name)}</b><small>${first ? `${next} is open` : `${next} stays open`}</small>`, "tier");
     requestAutosave();
     showTab("town")
+}
+
+// A campaign boss's first-kill bounty: an unidentified Unique of your class at its level, then its Motes and Treasures.
+function payGateBounty(gate) {
+    receiveItem(unidentify(makeUnique(gate.level, false, { tierFor: unidentifiedTier })), true);
+    Object.entries(gate.bounty || {}).forEach(([key, count]) => { for (let i = 0; i < count; i++) treasureDefs[key] ? dropTreasure(key) : dropCurrency(key) })
 }
 
 // ----- Training Grounds (the World Map, beside Tarefall) -----
@@ -633,14 +644,16 @@ const maxFrenzyCharges = () => CHARGE_MAX + brillianceValue("brl_frenzied", "max
 // Charges you have now, or (sustained, for estimates) what you'd hold on average in a long fight (sustainedCharges).
 // Spent Fletching: no Frenzy Charges at all for a moment after one is spent (even with Frenzied Hunt).
 function frenzyCharges(skill = getSkillStats(player.skill), sustained = false) {
+    sustained ||= steadyEstimate;
     if (!sustained && buffStacks("fletchSpent")) return 0;
     if (brillianceRank("brl_frenzied")) return maxFrenzyCharges();
     return sustained ? sustainedCharges("frenzy", skill) : Math.min(buffStacks("frenzy"), maxFrenzyCharges())
 }
 
-function enduranceCharges(sustained = false) { return brillianceRank("brl_chargemaster") ? maxEnduranceCharges() : sustained ? sustainedCharges("endurance") : Math.min(buffStacks("endurance"), maxEnduranceCharges()) }
+function enduranceCharges(sustained = false) { sustained ||= steadyEstimate; return brillianceRank("brl_chargemaster") ? maxEnduranceCharges() : sustained ? sustainedCharges("endurance") : Math.min(buffStacks("endurance"), maxEnduranceCharges()) }
 
 function powerCharges(sustained = false) {
+    sustained ||= steadyEstimate;
     if (brillianceRank("brl_inklingsOfPower")) return maxPowerCharges();
     return sustained ? sustainedCharges("power") : Math.min(buffStacks("power"), maxPowerCharges())
 }
@@ -690,6 +703,7 @@ const KNELL_MAX = 10,
 
 // Tolls you have now, or (sustained, for estimates) a typical count mid-clear.
 function knellTolls(sustained = false) {
+    sustained ||= steadyEstimate;
     if (!uniqueStat("knell")) return 0;
     return sustained ? Math.round(KNELL_MAX * .6) : Math.min(buffStacks("knell"), KNELL_MAX)
 }
@@ -774,6 +788,13 @@ const enemyLifeShare = (foe = enemy) => foe ? Math.min(1, (foe.hp + (foe.carried
     enemyAtFullLife = (foe = enemy) => enemyLifeShare(foe) >= 1,
     enemyOnLowLife = (foe = enemy) => Boolean(foe) && foe.hp <= foe.maxHp * LOW_LIFE;
 
+// A hit's chance to Stagger: the skill's, a Shield's, Axes' implicit and Uniques'. Attacks scale it against the
+// weapon's base speed (weaponHitChanceScale), so slow weapons Stagger as often each second.
+function staggerChanceOnHit(skill) {
+    const fx = skill.effects || {}, attack = skill.type === "attack";
+    return Math.min(1, ((fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (attack ? uniqueStat("staggerChance") + (getGearStats().stagger || 0) / 100 : 0)) * weaponHitChanceScale(skill) + (uniqueStat("slamStagger") && skill.tags?.includes("Slam") ? 1 : 0))
+}
+
 // Stagger: the monster loses its next attack. Afterwards it can't be Staggered for STAGGER_IMMUNITY seconds
 // (bosses BOSS_STAGGER_IMMUNITY); "Staggered" effects count from the Stagger until that window ends.
 function tryStagger(chance) {
@@ -791,13 +812,12 @@ function applyOnHitEffects(skill, hitDamage, critical) {
         split = damageSplit(skill),
         // Damage over time below starts from this (Perfect Agony makes it as strong as a crit's); the Aftershock from the hit.
         damage = perfectAgonyDot(hitDamage, critical, skill);
-    tryStagger((fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (uniqueStat("slamStagger") && skill.tags?.includes("Slam") ? 1 : 0));
+    tryStagger(staggerChanceOnHit(skill));
     if (uniqueStat("powerOnHit") && Math.random() < uniqueStat("powerOnHit")) gainPowerCharge();
     // Archmage's Clutch: Spell crits grant a Power Charge.
     if (uniqueStat("spellCritPower") && critical && skill.type === "spell") gainPowerCharge();
     // Every hit queues its own Aftershock with its own timer and the hit's damage types (tickEnemyEffects lands it).
     if (fx.aftershock) (enemy.aftershocks ||= []).push({ damage: hitDamage * fx.aftershock.share, delay: fx.aftershock.delay, struck: hitStruck, split });
-    if (uniqueStat("staggerChance") && skill.type === "attack") tryStagger(uniqueStat("staggerChance"));
     // Rimewake Wand: Spell Hits Chill.
     if (uniqueStat("spellChill") && skill.type === "spell" && !runeStat("noAilments")) applyStatus("chill", RIMEWAKE_CHILL_SECONDS);
     // Rune of Elemental Focus: no ailments or debuffs from any source.
@@ -1042,7 +1062,7 @@ function getDpsBreakdown() {
         gap = 1 / hitsPerSecond,
         // Crits: Snipe's crits hit harder, Windcleaver's grow to 10 Cleaved stacks, the Novastaff's repeat always
         // crits for triple. critShare/critHit: how many hits crit, and how hard they hit on average.
-        // Silverbranch: its twin arrows (their share of hits) never crit.
+        // Whiteleaf: its twin arrows (their share of hits) never crit.
         crit = getCritChance(skill, true) / 100 * (!isSpell && uniqueStat("twinNoCrit") ? 1 - twinArrowChance() / (1 + repeats) : 1),
         multi = getCritMultiplier(true, skill),
         normal = (1 + repeats) / (1 + repeats + nova),
@@ -1076,7 +1096,7 @@ function getDpsBreakdown() {
         // Runes against Ignited, Chilled or Frozen, and Staggered, Stunned or Frozen monsters (runeTargetMore):
         // each condition's share of the fight. A Stagger lasts until the monster's next attack (one a second).
         igniteSources = ailing ? [fx.ignite && [fx.ignite.chance, fx.ignite.duration * dotDurationMore()], uniqueStat("fireIgnite") && split.Fire && [1, 4 * dotDurationMore()], fury && [fury, TRIBAL_FURY_SECONDS * dotDurationMore()]].filter(Boolean) : [],
-        staggerChance = Math.min(1, (fx.stagger || 0) + (fx.shieldStagger && hasShield() ? fx.shieldStagger : 0) + (skill.type === "attack" ? uniqueStat("staggerChance") : 0) + (uniqueStat("slamStagger") && skill.tags?.includes("Slam") ? 1 : 0)),
+        staggerChance = staggerChanceOnHit(skill),
         // A Stagger costs the monster one attack, then STAGGER_IMMUNITY seconds of immunity: at most 1 in (1 + immunity) attacks.
         staggerShare = Math.min(cappedSuccesses(hitsPerSecond / MONSTER_ATTACKS_PER_SECOND / 2, staggerChance, 1), 1 / (1 + STAGGER_IMMUNITY * MONSTER_ATTACKS_PER_SECOND)),
         // Staggered (isStaggered): from the Stagger until its immunity ends, or Frozen.
@@ -1346,7 +1366,7 @@ function landHit(skill, cast) {
         isSpell = skill.type === "spell";
     let damage = calculateHitDamage(skill) * (fx.bolts ? fx.boltDamage : 1) * (cast.retaliate || 1);
     // Gravecaller's Talon: hits on a (nearly) unhurt enemy always crit; damage carried in from the last kill doesn't count.
-    // Silverbranch: twin arrows can't crit.
+    // Whiteleaf: twin arrows can't crit.
     const critical = !(cast.twin && uniqueStat("twinNoCrit")) && (cast.nova || (uniqueStat("openingCrit") && !uniqueStat("noCrit") && enemyLifeShare() >= .9) || Math.random() * 100 < getCritChance(skill));
     damage *= cast.nova ? getCritMultiplier(false, skill) * 3 : critical ? getCritMultiplier(false, skill) * (1 + (fx.critMore || 0)) : nonCritFactor(skill);
     // Windcleaver: crits hit harder per Cleaved stack (CLEAVE_PER_STACK, data.js), then add a stack.
@@ -1497,7 +1517,7 @@ function performEnemyAttack(followUp = false) {
         player.lastBlockAt = player.lifetime.combatSeconds;
         showFloatText("playerFloatText", "Block", "miss");
         runeAvoidHeal();
-        // Aegis Aurora: blocking recovers Life and Energy Shield equal to part of your Armour.
+        // Wall of Radiance: blocking recovers Life and Energy Shield equal to part of your Armour.
         if (uniqueStat("blockHeal")) {
             const recovered = getArmour() * uniqueStat("blockHeal");
             player.hp = Math.min(getLifeCap(), player.hp + recovered);
@@ -1597,7 +1617,7 @@ function performEnemyAttack(followUp = false) {
         addBuff("felineGrace", FELINE_SECONDS);
     }
     if (checkPlayerDeath()) return;
-    // The Broken Faith: being hit while on Low Life empowers Chaos damage.
+    // Apostate's Ward: being hit while on Low Life empowers Chaos damage.
     if (uniqueStat("brokenFaith") && onLowLife()) addBuff("brokenFaith", 4);
     // The Founding Stone: being hit can grant an Endurance Charge.
     if (uniqueStat("enduranceWhenHit") && damage + shielded > 0 && Math.random() < uniqueStat("enduranceWhenHit")) gainEnduranceCharge();

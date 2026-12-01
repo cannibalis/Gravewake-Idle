@@ -961,7 +961,7 @@ function prestigeOnKill(foe) {
     const p = player.prestige;
     if ((p.obsession || 0) < PRESTIGE_OBSESSION_AT) { p.obsession = (p.obsession || 0) + 1; return }
     p.obsession = 0;
-    receiveItem(prestigeHuntedUnique(mapItemLevel(player.mapRun.tier || MAX_MAP_TIER)), true);
+    receiveItem(prestigeHuntedUnique(runItemLevel(player.mapRun)), true);
     if (typeof depthsGrantFragment === "function") depthsGrantFragment(["arkea", "qualikan", "laak"][roll(0, 2)]);
     notice(`${foe.name} was Hunted (Laak's Obsession).`)
 }

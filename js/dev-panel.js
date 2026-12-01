@@ -700,7 +700,7 @@
             else if (name === "forgeRarity") forge.rarity = v;
             else if (name === "forgeBase") { forge.base = v; forge.mods = {} }
             else if (name === "forgeUnique") forge.unique = v;
-            else if (name === "forgeLevel") forge.level = clamp(Math.floor(num(v, 50)), 1, mapItemLevel(MAX_MAP_TIER));
+            else if (name === "forgeLevel") forge.level = clamp(Math.floor(num(v, 50)), 1, ITEM_LEVEL_CAP);
             else if (name.startsWith("mod-")) { const m = forge.mods[name.slice(4)]; m.key = v; if (!tierEntries(v).some(([t]) => t === m.tier)) m.tier = tierEntries(v).at(-1)[0] }
             else if (name.startsWith("tier-")) forge.mods[name.slice(5)].tier = v;
             else if (name.startsWith("q-")) forge.mods[name.slice(2)].quality = clamp(num(v, 100), 0, 100);

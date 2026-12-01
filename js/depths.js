@@ -664,7 +664,7 @@ function depthsNearestBoss(run, cell) {
 }
 
 function depthsRoomCleared(run, stage) {
-    const itemLevel = mapItemLevel(MAX_MAP_TIER) + 2;
+    const itemLevel = runItemLevel({ depths: true }, 2);
     if (stage.room === "forge") {
         const holy = DEPTHS_ROOMS.forge.holy[stage.tier - 1],
             item = depthsUniqueRoll(run) ? makeUnique(itemLevel, true) : holy ? makeHolyRare(itemLevel, holy) : makeItem(randomGearSlot(), "Rare", itemLevel, null, 1, unidentifiedTier);
@@ -701,7 +701,7 @@ const depthsUniqueRoll = run => Math.random() < DEPTHS_ITEM_UNIQUE * (1 + depths
 
 // A Gaol Rare's drop: one Rare item (sometimes a Unique; Item Rarity helps). Returns what it was.
 function depthsRareDrop() {
-    const itemLevel = mapItemLevel(MAX_MAP_TIER),
+    const itemLevel = runItemLevel({ depths: true }),
         item = depthsUniqueRoll(player.mapRun) ? makeUnique(itemLevel, true, { tierFor: unidentifiedTier }) : makeItem(randomGearSlot(), "Rare", itemLevel, null, 1, unidentifiedTier);
     receiveItem(unidentify(item), true);
     return item.rarity === "Unique" ? "A Unique" : "A Rare"
@@ -734,7 +734,7 @@ function depthsBossDefeated(stage) {
     const depths = player.depths,
         run = player.mapRun,
         def = depthsStageDef(stage),
-        itemLevel = mapItemLevel(MAX_MAP_TIER) + 2,
+        itemLevel = runItemLevel({ depths: true }, 2),
         multiplier = depthsRewardMultiplier(run.depths.dread),
         got = [];
     track("bossKills");
@@ -817,7 +817,7 @@ function depthsRewardLabel(reward) {
 
 // Hands the reward over (identified, past the loot filter) and returns what it was.
 function grantDepthsReward(reward) {
-    const itemLevel = mapItemLevel(MAX_MAP_TIER) + 2;
+    const itemLevel = runItemLevel({ depths: true }, 2);
     if (reward.currency) {
         player.currencies[reward.currency] += reward.count;
         player.lifetime.currencyFound[reward.currency] += reward.count;

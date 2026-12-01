@@ -509,7 +509,6 @@ el("townExpedition").addEventListener("click", event => {
     if (begin) return beginZone(begin.dataset.beginZone);
     if (target.closest("[data-train]")) return beginTraining(target.closest("[data-train]").dataset.train);
     if (target.closest("[data-fight-gate]")) return beginGateFight(target.closest("[data-fight-gate]").dataset.fightGate);
-    if (target.closest("[data-town-upgrades-toggle]")) return toggleTownUpgrades();
     if (upgrade) return buyUpgrade(upgrade.dataset.upgrade);
     if (target.closest("[data-open-bench]")) return openBench();
     if ((target.closest("[data-prestige]") || target.closest("[data-prestige-zoom]") || target.closest("[data-prestige-voc]")) && handlePrestigeClick(target)) return;
@@ -678,6 +677,8 @@ el("benchModal").addEventListener("click", event => {
         if (action === "remove") { benchRemoveMode = false; benchRemoveMod(benchItemId, Number(index)) }
         if (action === "target") benchTargetReroll(benchItemId, target);
         if (action === "fracture-random") benchFracture(benchItemId);
+        if (action === "temper") benchTemper(benchItemId);
+        if (action === "abyssal") benchAbyssal(benchItemId);
         if (action === "fracture-chosen") { benchFracturePick = false; benchFracture(benchItemId, Number(index)) }
         if (action === "enchant") benchEnchant(benchItemId);
         if (action === "augment") benchAugment(benchItemId, key);
@@ -953,6 +954,7 @@ document.addEventListener("keydown", event => { if (event.key === "Escape" && !e
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("runeModal").hidden) closeRuneWindow() });
 
 // ----- One styled tooltip for every [data-tip] (2026-11-17) -----
+// [data-tip-html] holds a hover card's markup instead (Town Upgrades): it shows as a small item-style card.
 // It looks up what is under the pointer on each move, so it works on disabled buttons and on things that are
 // rebuilt every second (buff timers), and it re-reads the text while open. Hidden while a button is held (drags).
 const uiTip = { x: -1, y: -1, timer: 0, frame: 0, down: false },
@@ -969,10 +971,12 @@ function uiTipElement() {
     }
     return tip
 }
-function uiTipText() {
-    if (uiTip.down || uiTip.x < 0) return "";
-    return document.elementFromPoint(uiTip.x, uiTip.y)?.closest?.("[data-tip]")?.dataset.tip || ""
+function uiTipSource() {
+    if (uiTip.down || uiTip.x < 0) return null;
+    const node = document.elementFromPoint(uiTip.x, uiTip.y)?.closest?.("[data-tip], [data-tip-html]");
+    return node && (node.dataset.tip || node.dataset.tipHtml) ? node : null
 }
+function uiTipText() { const node = uiTipSource(); return node ? node.dataset.tip || node.dataset.tipHtml : "" }
 function hideUiTip() { clearTimeout(uiTip.timer); uiTip.timer = 0; uiTipElement().hidden = true }
 function refreshUiTip() {
     const tip = uiTipElement(), text = uiTipText();
@@ -981,7 +985,8 @@ function refreshUiTip() {
         if (!uiTip.timer) uiTip.timer = setTimeout(() => { uiTip.timer = 0; if (uiTipText()) { tip.hidden = false; refreshUiTip() } }, TIP_DELAYS[setting("tipDelay")] ?? 150);
         return
     }
-    if (tip.textContent !== text) tip.textContent = text;
+    const html = !uiTipSource()?.dataset.tip;
+    if (tip.dataset.text !== text) { tip.dataset.text = text; tip.classList.toggle("ui-tip-card", html); if (html) tip.innerHTML = text; else tip.textContent = text }
     const x = uiTip.x / uiZoom, y = uiTip.y / uiZoom,
         width = tip.offsetWidth, height = tip.offsetHeight;
     tip.style.left = `${clamp(x + 12, 8, viewW() - width - 8)}px`;
@@ -1021,3 +1026,9 @@ function syncPageState() {
 }
 new MutationObserver(syncPageState).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "class"] });
 syncPageState();
+
+// No browser right-click menu over the game. Bubble phase on document, so in-game right-click handlers run first;
+// typed fields keep the native menu for paste.
+document.addEventListener("contextmenu", event => {
+    if (!event.target.closest?.("input, textarea, [contenteditable]")) event.preventDefault()
+});

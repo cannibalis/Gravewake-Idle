@@ -282,7 +282,7 @@ function spendGold(amount) {
 }
 
 function createDefaultPlayer(classKey, skillKey) {
-    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, masteryVersion: MASTERY_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, infiniteHold: null, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {}, hints: {}, progressLog: defaultProgressLog(), prestige: defaultPrestige() }
+    return { classKey, skill: skillKey, level: 1, xp: 0, xpNext: getXpRequired(1), xpCurveVersion: XP_CURVE_VERSION, gold: 35, currencies: { transmute: 1, alteration: 0, binding: 0, chaos: 1, scouring: 0, exalted: 0, twisting: 0, annulment: 0, divine: 0, sacred: 0, dominance: 0, mirror: 0 }, treasures: {}, tomes: {}, tomeSlots: defaultTomeSlots(), tomeRefill: defaultTomeSlots(), relicShards: 0, inventory: [], equipped: Object.fromEntries(GEAR_SLOTS.map(slot => [slot, null])), passives: {}, masteries: {}, passiveVersion: PASSIVE_TREE_VERSION, masteryVersion: MASTERY_VERSION, town: { blacksmith: 0, garden: 0, cult: 0 }, townVersion: TOWN_VERSION, orbsBought: { transmute: 0, alteration: 0, binding: 0, chaos: 0, scouring: 0, exalted: 0, twisting: 0 }, zone: "beach", wellUsed: zoneFlags(false), lootFilter: "all", customFilter: defaultLootFilter(), transitionRewards: zoneFlags(false), skillSwaps: zoneFlags(false), brilliance: {}, brilliancePath: null, brillianceVersion: BRILLIANCE_VERSION, runes: defaultRunes(), lastBlockAt: null, hp: 1, mana: 1, attackMeter: 0, combatActive: false, maps: [], deviceMapId: null, labyrinth: defaultLabyrinth(), depths: defaultDepths(), mapRun: null, autoRunMaps: false, tomeAutoFill: false, infiniteKills: 0, infiniteHold: null, uniqueCounters: {}, expeditionMode: "zones", lifetime: defaultLifetime(), vendor: { key: null, stock: [] }, roamer: defaultRoamer(), es: 0, esHit: false, buffs: [], nextAttackScale: 1, minions: defaultMinions(), aura: null, gateBosses: [], firstDrops: {}, hints: {}, progressLog: defaultProgressLog(), prestige: defaultPrestige(), npcHeard: {} }
 }
 
 // Copies known per-zone flags from a save, following zone renames and dropping unknown zones.
@@ -365,6 +365,16 @@ function normalizeItem(raw, fallbackLevel = 1) {
     item.type ||= "Item";
     // Weapons used to roll global "Weapon Damage"; it's now the weapon's own (local) added Physical Damage.
     if (item.slot === "weapon" && !isCasterItem(item)) item.mods.forEach(mod => { if (mod.key === "damage") mod.key = "localPhys" });
+    // Weapon base speed (2026-11-30): a weapon's Attack Speed mods became its own (local), on the wider local range;
+    // Axes' +4% Attack Speed implicit became 5% chance to Stagger on Hit.
+    if (item.slot === "weapon" && !isCasterItem(item)) {
+        [...item.mods, item.atan?.mod, ...(item.unidentified?.mods || [])].forEach(mod => {
+            if (mod?.key !== "speed") return;
+            mod.key = "localSpeed";
+            if (tierOrder.includes(mod.tier) && Number.isFinite(mod.quality) && Number.isFinite(mod.level)) mod.value = affixValue("localSpeed", mod.quality, mod.level, mod.tier, mod.craftScale || 1)
+        });
+        item.base.forEach(mod => { if (mod.key === "speed" && mod.tier === "Base" && item.type === "Axe") Object.assign(mod, { key: "stagger", value: 5 }) })
+    }
     // Caster gear used to carry Weapon Damage; it now carries Spell Damage instead.
     if (isCasterItem(item)) [...item.base, ...item.mods].forEach(mod => { if (mod.key === "damage") mod.key = "spellDamage" });
     // Body armour and shields from before Armour existed get the base Armour they'd have now.
@@ -406,7 +416,7 @@ function normalizeItem(raw, fallbackLevel = 1) {
         } else delete item.auraLines
     }
     // Items from before item levels were stored get an estimate.
-    item.itemLevel = clamp(Math.floor(toNumber(raw.itemLevel, definition && item.rarity !== "Unique" ? estimateItemLevel(item, definition, fallbackLevel) : Math.max(fallbackLevel, ...item.mods.map(mod => mod.level).filter(Number.isFinite)))), 1, mapItemLevel(MAX_MAP_TIER));
+    item.itemLevel = clamp(Math.floor(toNumber(raw.itemLevel, definition && item.rarity !== "Unique" ? estimateItemLevel(item, definition, fallbackLevel) : Math.max(fallbackLevel, ...item.mods.map(mod => mod.level).filter(Number.isFinite)))), 1, ITEM_LEVEL_CAP);
     // A unique whose base stats changed (e.g. moved onto a real base's implicit) rerolls them.
     // A Twisted mod is kept apart from that check and stays.
     const twisted = item.base.filter(mod => mod.twisted);
@@ -482,6 +492,8 @@ function normalizeLoadedState(state) {
     // First-drop pop-ups already shown. Characters from before they existed count them all as seen.
     p.ui = saved.ui && typeof saved.ui === "object" && !Array.isArray(saved.ui) ? saved.ui : {};
     p.hints = saved.hints && typeof saved.hints === "object" && !Array.isArray(saved.hints) ? saved.hints : null; // null: legacyHints on first use
+    if (typeof normalizeNpcHeard === "function") p.npcHeard = normalizeNpcHeard(saved.npcHeard); // Town NPC questions heard (npc-chat.js)
+    if (saved.globes && typeof normalizeGlobePrefs === "function") p.globes = normalizeGlobePrefs(saved.globes); // the Character panel's popout (combat-globes.js)
     p.firstDrops = Object.fromEntries(Object.keys(FIRST_DROP_POPUPS).map(key => [key, saved.firstDrops ? Boolean(saved.firstDrops[key]) : true]));
     p.wellUsed = normalizeZoneFlags(saved.wellUsed, p.wellUsed);
     p.transitionRewards = normalizeZoneFlags(saved.transitionRewards, p.transitionRewards);
@@ -561,7 +573,6 @@ function normalizeLoadedState(state) {
     p.lifetime = normalizeLifetime(saved.lifetime);
     p.progressLog = normalizeProgressLog(saved.progressLog); // older saves start an empty log (js/progress-log.js)
     p.expeditionMode = saved.expeditionMode === "labyrinth" ? "labyrinth" : "zones";
-    p.townUpgradesHidden = saved.townUpgradesHidden === true;
     // Rajan's stock: kept as saved (repriced if it predates VENDOR_PRICE_VERSION); a stale key just restocks him the next time the Vendor opens.
     p.vendor = {
         key: Number.isFinite(saved.vendor?.key) ? saved.vendor.key : null,
@@ -747,7 +758,6 @@ function loadGameFromStorage(saveId, mode = gameMode) {
         const state = normalizeLoadedState(record.state);
         ({ player, enemy, itemId, activeTab, lootQueue } = state);
         player.saveId = record.saveId;
-        if (!labyrinthOpen()) player.townUpgradesHidden = false;
         resetWarbandCache();
         validateEquipment().forEach(name => state.notes.push(`${name} was unequipped (it no longer fits that slot).`));
         player.hp = clamp(player.hp ?? getMaxHp(), 1, getMaxHp());

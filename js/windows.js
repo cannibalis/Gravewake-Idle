@@ -319,15 +319,15 @@ function benchMoteBar(item) {
     }).join("")}</div>`
 }
 
-// A small action button with its cost under it (Remove, Fracture (Pick), Fracture (Random)).
-function benchSmall(attrs, label, cost, blocked, { active = false, confirm = false } = {}) {
+// A small action button with its cost under it (Remove, Fracture (Pick), Fracture (Random), Temper).
+function benchSmall(attrs, label, cost, blocked, { active = false, confirm = false, tip = "" } = {}) {
     const reason = blocked || (active ? "" : benchShortfall(cost)),
         armed = confirm && armedButton === `bench:${benchItemId}:${attrs}`,
         locked = confirm && !reason && benchLocked();
-    return `<div class="bw-act"><button class="bench-btn bw-small${active ? " active" : ""}${armed ? " confirming" : ""}${locked ? " locked" : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : ""}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span>${locked ? BENCH_LOCK : ""}</button><small>${benchCostHtml(cost)}</small></div>`
+    return `<div class="bw-act"><button class="bench-btn bw-small${active ? " active" : ""}${armed ? " confirming" : ""}${locked ? " locked" : ""}" ${attrs}${confirm ? ` data-bench-confirm="${escapeHtml(attrs)}"` : ""} ${reason ? `disabled data-tip="${escapeHtml(reason)}"` : tip ? `data-tip="${escapeHtml(tip)}"` : ""}><span class="bench-btn-label"${confirm ? ` data-alt="${armed ? label : "Confirm?"}"` : ""}>${armed ? "Confirm?" : label}</span>${locked ? BENCH_LOCK : ""}</button><small>${benchCostHtml(cost)}</small></div>`
 }
 
-// Left of the card: Remove and the two Fractures. Right of the card: Enchant in its own box, level with the card's bottom.
+// Left of the card: Remove, the two Fractures, then Temper and Abyssal Raise once Ruin is open. Right of the card: Enchant in its own box, level with the card's bottom.
 function benchActions(item) {
     const rare = craftsAsRare(item),
         unique = infusable(item),
@@ -336,7 +336,9 @@ function benchActions(item) {
     return `${unique ? "" : `<aside class="bw-actions bw-left"><section class="bw-small-stack">
             ${benchSmall(`data-bench-remove-mode`, benchRemoveMode ? "Cancel Remove" : "Remove", benchCost("remove"), rareOnly || (item.mods.some(mod => !mod.fractured && !isLockedMod(mod, item)) ? "" : "No mod can be removed"), { active: benchRemoveMode })}
             ${benchSmall(`data-bench-fracture-pick`, benchFracturePick ? "Cancel Pick" : "Fracture (Pick)", benchCost("fractureChosen"), fractureBlocked, { active: benchFracturePick })}
-            ${benchSmall(`data-bench="fracture-random"`, "Fracture (Random)", benchCost("fractureRandom"), fractureBlocked, { confirm: true })}</section></aside>`}
+            ${benchSmall(`data-bench="fracture-random"`, "Fracture (Random)", benchCost("fractureRandom"), fractureBlocked, { confirm: true })}
+            ${temperShown() ? benchSmall(`data-bench="temper"`, "Temper", temperCost(item), temperBlockedReason(item), { confirm: true, tip: temperTip(item) })
+                + benchSmall(`data-bench="abyssal"`, "Abyssal Raise", benchCost("abyssal"), abyssalBlockedReason(item), { confirm: true, tip: "A random Holy mod the item level allows becomes Abyssal. Once per item." }) : ""}</section></aside>`}
     <aside class="bw-actions bw-right">
         <section class="bw-ench-box">${benchButton(`data-bench="enchant"`, item.enchant ? "Re-enchant" : "Enchant", benchCost("enchant"), unique ? "" : rareOnly)}
             <span class="bw-ench-now${item.enchant ? "" : " none"}">${item.enchant ? formatModLine(item.enchant) : "No enchantment"}</span></section>
@@ -1019,10 +1021,12 @@ const vendorItemById = id => player?.vendor?.stock.find(offer => offer.item.id =
 // Uniques, and anything over a tenth of your gold, take two clicks.
 const vendorNeedsConfirm = ({ item, price }) => item.rarity === "Unique" || price > player.gold * .1;
 
+// When his next free restock comes: beside his name until the Labyrinth opens, then on the Refresh Stock tooltip
+// until he only restocks for gold.
 function vendorRestockText() {
-    if (vendorRefreshesForGold()) return "Restocks only for gold";
-    if (player.level >= MAX_LEVEL) return "Restocks on your next new map tier";
-    return `Restocks at level ${(Math.floor(player.level / VENDOR_REFRESH_LEVELS) + 1) * VENDOR_REFRESH_LEVELS}`
+    if (vendorRefreshesForGold()) return "";
+    if (player.level >= MAX_LEVEL) return "Rajan restocks his inventory when you fully clear a map tier.";
+    return `Rajan restocks his inventory when you reach level ${(Math.floor(player.level / VENDOR_REFRESH_LEVELS) + 1) * VENDOR_REFRESH_LEVELS}.`
 }
 
 function vendorBuyButton({ item, price }, cls) {
@@ -1043,13 +1047,15 @@ function renderVendor() {
         pad = (offers, count) => Array.from({ length: Math.max(count, offers.length) }, (_, i) => vendorSlot(offers[i])).join(""),
         chaseOn = player.level >= VENDOR_CHASE_LEVEL,
         poor = unique && player.gold < unique.price;
-    setHtml("vendorInfo", `<span class="vd-line"></span><span>Gold <b class="gold-amt">${goldIcon()}${player.gold.toLocaleString()}</b></span><i class="vd-dot">◆</i><span>${vendorRestockText()}</span><span class="vd-line"></span>`);
+    setHtml("vendorRestock", labyrinthOpen() ? "" : vendorRestockText());
+    setHtml("vendorInfo", `<span class="vd-line"></span><span>Gold <b class="gold-amt">${goldIcon()}${player.gold.toLocaleString()}</b></span><span class="vd-line"></span>`);
     setHtml("vendorStock", `<div class="vd-show${chaseOn ? "" : " hug"}">${unique ? `<div class="vd-uslot">${renderItemTile(unique.item, true)}</div><div class="vd-deal${poor ? " poor" : ""}"><span class="vd-dealprice">${goldIcon()}${unique.price.toLocaleString()}</span>${vendorBuyButton(unique, "vd-dealbuy")}</div>` : `<div class="vd-uslot sold"><span>Sold</span></div>`}</div>`
         + `<div class="vd-body${chaseOn ? "" : " hug"}">${chaseOn ? `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Magic"), VENDOR_CHASE_MAGICS)}</div><div class="vd-rule"><i></i></div>` : ""}`
         + `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Rare"), VENDOR_RARES)}</div></div>`);
     const forGold = vendorRefreshesForGold(), armed = armedButton === "vendorRefresh",
-        why = !forGold ? "Clear every map tier to unlock" : player.gold < VENDOR_GOLD_REFRESH ? `Need ${(VENDOR_GOLD_REFRESH - player.gold).toLocaleString()} more gold` : "";
-    setHtml("vendorFoot", `<span class="vd-note">${vendorNote}</span><button id="vendorRefreshButton" class="vd-plate${armed ? " confirming" : ""}" ${why ? `disabled data-tip="${why}"` : ""}>${armed ? "Confirm refresh?" : `Refresh Stock<span class="vd-cost">${goldIcon()}${formatCount(VENDOR_GOLD_REFRESH)}</span>`}</button><button id="vendorBreakToggle" class="vd-plate${breakdownOpen ? " on" : ""}" aria-pressed="${breakdownOpen}">Break Down</button>`);
+        why = !labyrinthOpen() ? "Rajan doesn't trust you enough yet." : !forGold ? vendorRestockText() : player.gold < VENDOR_GOLD_REFRESH ? `Need ${(VENDOR_GOLD_REFRESH - player.gold).toLocaleString()} more gold` : "",
+        refreshLabel = armed ? "Confirm refresh?" : `Refresh Stock<span class="vd-cost">${goldIcon()}${formatCount(VENDOR_GOLD_REFRESH)}</span>`;
+    setHtml("vendorFoot", `<span class="vd-note">${vendorNote}</span><button id="vendorRefreshButton" class="vd-plate${armed ? " confirming" : ""}" ${why ? `disabled data-tip="${why}"` : ""}>${refreshLabel}</button><button id="vendorBreakToggle" class="vd-plate${breakdownOpen ? " on" : ""}" aria-pressed="${breakdownOpen}">Break Down</button>`);
     renderBreakdown()
 }
 
@@ -1178,7 +1184,8 @@ function renderTown() {
     renderExpedition();
     setHtml("townBar", townBarHtml());
     renderMerchant();
-    renderVendor()
+    renderVendor();
+    renderNpcTalk()
 }
 
 // ----- Expedition Map -----
@@ -1277,51 +1284,76 @@ const gateReady = key => zoneOpen(gateBosses[key].zone) && player.level >= gateB
 const gateLockText = key => !zoneOpen(gateBosses[key].zone) ? `Open ${zones[gateBosses[key].zone].name.split(": ")[1]} first` : `Requires level ${gateBosses[key].level}`;
 
 // A campaign boss's facts, shared by its strip (in Zones) and its card (over the Labyrinth).
-function worldGateFactsHtml(key) {
-    const gate = gateBosses[key], foe = createGateEnemy(key),
+// A campaign boss's facts as [label, value, hover text], shared by the boss bar over the map and the boss card.
+function gateFacts(key) {
+    const gate = gateBosses[key], foe = createGateEnemy(key), zone = zones[gate.zone],
         next = gate.next === "labyrinth" ? "The Labyrinth" : zones[gate.next].name.split(": ")[1],
-        types = (gate.elements || [gate.type]).map(type => `<span class="dmg-${type}">${damageTypeNames[type]}</span>`).join(" / "),
-        fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
-    return fact("Boss level", gate.level)
-        + fact("Boss power", `${foe.maxHp.toLocaleString()} Life · ${foe.damage.toLocaleString()} damage`)
-        + fact("Damage", gate.switchSeconds ? `${types}, turning every ${gate.switchSeconds}s` : gate.elements ? `${types}, alternating each attack` : types)
-        + fact("Guards", `${next}: slay it to go on`)
-        + fact("Dying", "As in its zone, and the boss heals")
-        + fact("Reward", "Pays out like a Rare pack")
-        + fact("Status", player.gateBosses.includes(key) ? "Slain · can be fought again" : "Alive")
+        types = gate.elements || [gate.type], slain = player.gateBosses.includes(key),
+        loss = zone.deathXpLoss ? `−${Math.round(zone.deathXpLoss * 100)}% XP · −8% Gold` : "−8% Gold";
+    return [
+        ["Boss Life", foe.maxHp.toLocaleString("en-US"), ""],
+        ["Boss Damage", `${foe.damage.toLocaleString("en-US")}<span class="zone-pips">${types.map(type => `<i class="dmg-${type}" data-tip="${damageTypeNames[type]} damage"></i>`).join("")}</span>`,
+            gate.switchSeconds ? `Turns between ${types.map(type => damageTypeNames[type]).join(", ")} every ${gate.switchSeconds} seconds.` : gate.elements ? "Alternates its damage type each attack." : ""],
+        ["Guards", next, `Slay it to open ${next}.`],
+        ["Death", loss, "Lose what you would in its zone. The boss heals to full."],
+        ["Reward", slain ? "Rare pack" : "Unique + Motes", slain ? "Pays out like a Rare pack." : `First kill: ${gateBountyText(gate)}. Later kills pay out like a Rare pack.`],
+        ["Status", slain ? "Slain" : "Alive", slain ? "Can be fought again." : ""]
+    ]
+}
+// "an unidentified Unique, a Holy Mote and a Spoiled Delver's Hoard": a campaign boss's first-kill bounty in words.
+function gateBountyText(gate) {
+    const parts = ["an unidentified Unique", ...Object.entries(gate.bounty || {}).map(([key, count]) => {
+        const name = treasureDefs[key]?.name || currencyNames[key];
+        return count > 1 ? `${count} ${name}s` : withArticle(name)
+    })];
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]
+}
+function worldGateFactsHtml(key) {
+    return gateFacts(key).map(([label, value, tip]) => `<div class="zone-fact"${tip ? ` data-tip="${tip}"` : ""}><span>${label}</span><b>${value}</b></div>`).join("")
 }
 const gateAction = (key, cls) => !gateReady(key) ? `<button class="${cls}" disabled>${gateLockText(key)}</button>`
     : `<button class="primary ${cls}" data-fight-gate="${key}">${player.gateBosses.includes(key) ? "Fight Again" : "Fight"}</button>`;
 const worldGateKicker = key => `Boss · ${zones[gateBosses[key].zone].name.split(": ")[1]}`;
+const zoneBarFactsHtml = facts => facts.map(([label, value, tip]) => `<div class="zone-bar-fact"${tip ? ` data-tip="${tip}"` : ""}><span>${label}</span><b>${value}</b></div>`).join("");
 
-// A zone's card on the open map: today's zone details with Begin Combat (which also picks the zone).
-// A zone's facts, shared by its card and the strip at the top of the map.
+// A zone's facts as [label, value, hover text], shared by the zone bar over the map and the zone card.
+// Monster Life and damage are at the level they fight you at; Drops lists its rarest Motes (the ones first found here glow)
+// and the bases for your class that start dropping here.
+function zoneFacts(key) {
+    const zone = zones[key], keys = Object.keys(zones), prev = keys[keys.indexOf(key) - 1],
+        level = clamp(player.level, zone.min, zone.max), above = level - zone.min,
+        life = Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1) * (1 + above * .12)),
+        damage = Math.floor(zone.damage * (zone.packDamage || 1) * (1 + above * .08)),
+        types = damageTypes.filter(type => zone.enemies.some(foe => foe.type === type)),
+        motes = Object.keys(currencyDropRates).filter(c => c !== "mirror" && currencyDropRates[c][key] > 0).sort((a, b) => currencyDropRates[a][key] - currencyDropRates[b][key]),
+        bases = Object.values(equipmentBases).flat().filter(def => (def.level ?? 1) >= zone.min && (def.level ?? 1) <= zone.max && def.classes.includes(player.classKey)),
+        xp = zone.max < MAX_LEVEL ? outleveledXpScale(key) : 1,
+        bad = text => `<span class="zone-bad">${text}</span>`,
+        mote = c => `<img class="zone-mote${prev && !(currencyDropRates[c][prev] > 0) ? " new" : ""}" src="icons/motes/${c}.png" alt="" data-tip="${currencyNames[c]}">`;
+    return [
+        ["Monster Life", life.toLocaleString("en-US"), `Monsters match your level, from ${zone.min} to ${zone.max}.\nTheir Life rises 12% for each level above ${zone.min}.`],
+        ["Monster Damage", `${damage.toLocaleString("en-US")}<span class="zone-pips">${types.map(type => `<i class="dmg-${type}" data-tip="${damageTypeNames[type]} damage"></i>`).join("")}</span>`, `Their damage rises 8% for each level above ${zone.min}.`],
+        ["Resistances", zone.resPenalty ? `${bad(`−${zone.resPenalty}%`)} Elemental${zone.chaosPenalty ? ` · ${bad(`−${zone.chaosPenalty}%`)} Chaos` : ""}` : "No penalty", zone.resPenalty ? "Your resistances are lowered while you fight here." : ""],
+        ["Experience", xp < 1 ? bad(`${Math.round(xp * 100)}%`) : "100%", zone.max < MAX_LEVEL ? `Full until level ${zone.max + OUTLEVELED_XP_GRACE}, then falls sharply.` : ""],
+        ["Death", zone.deathXpLoss ? `−${Math.round(zone.deathXpLoss * 100)}% XP · −8% Gold` : "−8% Gold", `Lose ${zone.deathXpLoss ? `${Math.round(zone.deathXpLoss * 100)}% of a level's experience and ` : ""}8% of your gold.`],
+        [`Drops · Item Level ${level}`, motes.slice(0, 5).map(mote).join("") + (bases.length ? `<span class="zone-bases" data-tip="${bases.map(def => def.name).join(", ")}">${bases.length} ${prev ? "new " : ""}bases</span>` : ""), motes.map(c => currencyNames[c]).join(", ")]
+    ]
+}
 function worldZoneFactsHtml(key) {
-    const zone = zones[key],
-        info = zoneInfo[key],
-        top = zone.max - zone.min,
-        foeType = zone.enemies.find(foe => foe.name === info.enemy)?.type || "physical",
-        fact = (label, value) => `<div class="zone-fact"><span>${label}</span><b>${value}</b></div>`;
-    return fact("Monster level", `Your level, held to ${zone.min}–${zone.max}`)
-        + fact("Monster power", `${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1)).toLocaleString()}–${Math.floor(zone.hp * ZONE_MONSTER_LIFE * (zone.packLife || 1) * (1 + top * .12)).toLocaleString()} Life · ${Math.floor(zone.damage * (zone.packDamage || 1))}–${Math.floor(zone.damage * (zone.packDamage || 1) * (1 + top * .08))} damage`)
-        + fact("Scaling", "+12% Life and +8% damage per level above the first")
-        + fact("Resistances", zone.resPenalty ? `−${zone.resPenalty}% elemental${zone.chaosPenalty ? `, −${zone.chaosPenalty}% Chaos` : ""} while you fight here` : "No penalty")
-        + (zone.max < MAX_LEVEL ? fact("Experience", outleveledXpScale(key) < 1 ? `${Math.round(outleveledXpScale(key) * 100)}% (outleveled)` : `Full until level ${zone.max + OUTLEVELED_XP_GRACE}, then falls sharply`) : "")
-        + fact("Dying", zone.deathXpLoss ? `Lose ${Math.round(zone.deathXpLoss * 100)}% of a level's experience and 8% of your gold` : "Lose 8% of your gold")
-        + fact("Example enemy", `${info.enemy} <span class="dmg-${foeType}">(${damageTypeNames[foeType]})</span>`)
-        + fact("Example loot", info.loot)
+    return zoneFacts(key).map(([label, value, tip]) => `<div class="zone-fact"${tip ? ` data-tip="${tip}"` : ""}><span>${label}</span><b>${value}</b></div>`).join("")
 }
 const worldZoneKicker = key => `Zone ${Object.keys(zones).indexOf(key) + 1} · Levels ${zones[key].min}–${zones[key].max}`;
+const worldZoneBarKicker = key => `Zone ${Object.keys(zones).indexOf(key) + 1} · Monster Level ${clamp(player.level, zones[key].min, zones[key].max)}`;
 
 // In Zones, the map always shows a small version of the zone card on top: your current zone, or the zone you clicked.
 // Begin Combat (any zone, or its lock text) and a boss's Fight always hang under the strip, in one place.
 function worldZoneStripHtml(key) {
-    if (gateBosses[key]) return `<div class="zone-strip gate-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="tile-kicker">${worldGateKicker(key)}</span></div>`
-        + `<div class="zone-facts">${worldGateFactsHtml(key)}</div>${gateAction(key, "zone-strip-go")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
+    if (gateBosses[key]) return `<div class="zone-strip zone-bar gate-strip" data-zone-theme="${gateBosses[key].zone}"><div class="zone-strip-name"><h3>${escapeHtml(gateBosses[key].name)}</h3><span class="zone-bar-kicker">${worldGateKicker(key)} · Level ${gateBosses[key].level}</span></div>`
+        + `<div class="zone-bar-facts">${zoneBarFactsHtml(gateFacts(key))}</div>${gateAction(key, "zone-strip-go")}<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button></div>`;
     const zone = zones[key], locked = !zoneOpen(key),
         action = locked ? `<button class="zone-strip-go" disabled>${zoneLockText(key)}</button>` : `<button class="primary zone-strip-go" data-begin-zone="${key}">Begin Combat</button>`;
-    return `<div class="zone-strip" data-zone-theme="${key}"><div class="zone-strip-name"><h3>${zone.name.split(": ")[1]}</h3><span class="tile-kicker">${worldZoneKicker(key)}</span></div>`
-        + `<div class="zone-facts">${worldZoneFactsHtml(key)}</div>${action}${worldCard === key ? `<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button>` : ""}</div>`
+    return `<div class="zone-strip zone-bar" data-zone-theme="${key}"><div class="zone-strip-name"><h3>${zone.name.split(": ")[1]}</h3><span class="zone-bar-kicker">${worldZoneBarKicker(key)}</span></div>`
+        + `<div class="zone-bar-facts">${zoneBarFactsHtml(zoneFacts(key))}</div>${action}${worldCard === key ? `<button class="zone-strip-close" data-world-card-close aria-label="Back to your current zone" data-tip="Back to your current zone">✕</button>` : ""}</div>`
 }
 
 function worldZoneCardHtml(key) {
@@ -1355,20 +1387,13 @@ function worldTrainingCardHtml() {
     </div>`
 }
 
-// The Town bar under the map: Town Upgrades buy a rank per click, and the one you've put the most ranks into
-// flashes once your gold buys more than TOWN_FLASH_RANKS more ranks of it.
+// The Town bar under the map: Tarefall and your gold, then the Town Upgrades (glyph, what your ranks give now, rank, cost).
+// A click buys a rank. The one you've put the most ranks into lights once your gold buys more than TOWN_FLASH_RANKS more ranks of it.
 const TOWN_FLASH_RANKS = 10;
-// Your gold beside the Tarefall upgrades: in full up to 9,999,999, then 12.3M / 4.56B (exact amount on hover).
+// Your gold beside Tarefall: in full up to 9,999,999, then 12.3M / 4.56B (exact amount on hover).
 function townGoldHtml() {
     const gold = Math.floor(player.gold), text = gold < 1e7 ? gold.toLocaleString("en-US") : formatBig(gold);
     return `<span class="town-gold" data-tip="${gold.toLocaleString("en-US")} gold"><b>${text}</b> gold</span>`
-}
-// The Town Upgrades box over the map can be folded away; its arrow then waits above your gold.
-// Each character remembers its own choice; one still levelling (Labyrinth shut) shows it again on every load.
-const townUpgradesHidden = () => Boolean(player.townUpgradesHidden);
-function toggleTownUpgrades() {
-    player.townUpgradesHidden = !townUpgradesHidden();
-    setHtml("townBar", townBarHtml())
 }
 // Small gold marks for the Town Upgrade rows and the Tarefall service links (Town bar + Labyrinth).
 const TOWN_GLYPHS = {
@@ -1386,30 +1411,31 @@ function serviceLinksHtml() {
     return [["vendor", 'data-open-window="vendorModal"', "Vendor"], ["merchant", 'data-open-window="merchantModal"', "Mote Merchant"], ["bench", "data-open-bench", "Crafting Bench"]]
         .map(([key, open, name]) => `<button class="service-link" ${open} aria-keyshortcuts="${hotkeyLabel(key)}">${townGlyph(key)}${name}<kbd>(${hotkeyLabel(key)})</kbd></button>`).join("")
 }
+// What each Town Upgrade grants at a number of ranks: the bar shows value(), the tooltip lines().
+const TOWN_UPGRADE_GRANTS = {
+    blacksmith: { value: rank => `+${formatNumber(townUpgrades.blacksmith.damage * rank)}`, lines: rank => [`+${formatNumber(townUpgrades.blacksmith.damage * rank)} Physical Damage to Attacks`] },
+    garden: { value: rank => `${formatNumber(townUpgrades.garden.regenPct * 100 * rank)}%`, lines: rank => [`Regenerate ${formatNumber(townUpgrades.garden.regenPct * 100 * rank)}% of maximum Life per second`, `Regenerate ${formatNumber(townUpgrades.garden.manaRegen * rank)} Mana per second`] },
+    cult: { value: rank => `+${formatNumber(townUpgrades.cult.damage * rank)}`, lines: rank => [`+${formatNumber(townUpgrades.cult.damage * rank)} Spell Damage`, `Regenerate ${formatNumber(townUpgrades.cult.esRegenPct * 100 * rank)}% of maximum Energy Shield per second`] }
+};
+// A Town Upgrade's hover card: name, rank, what your ranks give now, what each rank adds, and the next rank's price.
+function townUpgradeTipHtml(key) {
+    const rank = player.town[key], maxed = isUpgradeMaxed(key), cost = upgradeCost(key), short = Math.max(0, cost - Math.floor(player.gold)),
+        lines = list => list.map(line => `<span class="tc-mod">${line}</span>`).join("");
+    return `<b class="tc-name">${townUpgrades[key].name}</b><span class="tc-sub">Rank ${rank} / ${TOWN_RANK_CAP}</span>`
+        + (rank ? lines(TOWN_UPGRADE_GRANTS[key].lines(rank)) : `<span class="tc-mod off">No ranks yet</span>`)
+        + (maxed ? "" : `<span class="tc-sep"></span><span class="tc-note">Each rank</span>${lines(TOWN_UPGRADE_GRANTS[key].lines(1))}`)
+        + `<span class="tc-sep"></span><span class="tc-cost${short && !maxed ? " poor" : ""}">${maxed ? "Max rank" : `<i class="gold-ico"></i>${cost.toLocaleString("en-US")}${short ? ` · need ${short.toLocaleString("en-US")} more` : ""}`}</span>`
+}
 function townBarHtml() {
     const top = Math.max(...Object.keys(townUpgrades).map(key => player.town[key])),
-        effects = {
-            blacksmith: `+${townUpgrades.blacksmith.damage} Physical Damage to attacks per rank`,
-            garden: `Regenerate ${formatNumber(townUpgrades.garden.regenPct * 100)}% of maximum Life and ${townUpgrades.garden.manaRegen} Mana per second per rank, in combat`,
-            cult: `+${townUpgrades.cult.damage} Spell Damage and ${formatNumber(townUpgrades.cult.esRegenPct * 100)}% of maximum Energy Shield regenerated per second per rank, in combat`
-        },
-        // What your ranks give you now, on the row's second line.
-        totals = {
-            blacksmith: rank => `+${formatNumber(townUpgrades.blacksmith.damage * rank)} Physical Damage, attacks`,
-            garden: rank => `${formatNumber(townUpgrades.garden.regenPct * 100 * rank)}% Life regen per second`,
-            cult: rank => `+${formatNumber(townUpgrades.cult.damage * rank)} Spell Damage`
-        },
         upgrade = key => {
             const rank = player.town[key], maxed = isUpgradeMaxed(key), cost = upgradeCost(key), poor = !maxed && player.gold < cost,
-                flash = !maxed && rank === top && upgradeRanksAffordable(key) > TOWN_FLASH_RANKS,
-                tip = `${effects[key]}. ${maxed ? "Max rank." : poor ? `Rank ${rank + 1} costs ${cost.toLocaleString()} gold: you need ${(cost - Math.floor(player.gold)).toLocaleString()} more.` : `Click to buy rank ${rank + 1} for ${cost.toLocaleString()} gold.`}`;
-            return `<button class="town-bar-upgrade${flash ? " flash" : ""}${maxed ? " maxed" : ""}" data-upgrade="${key}" ${maxed || poor ? "disabled" : ""} data-tip="${tip}">${townGlyph(key)}`
-                + `<span class="tu-text"><span class="tu-name">${townUpgrades[key].name} <b>${rank}</b><small>/${TOWN_RANK_CAP}</small></span><span class="tu-effect">${totals[key](rank)}</span></span>`
-                + (maxed ? `<span class="tu-cost">Max</span>` : `<span class="tu-cost">${cost.toLocaleString("en-US")}<i></i></span>`) + `</button>`
+                flash = !maxed && rank === top && upgradeRanksAffordable(key) > TOWN_FLASH_RANKS;
+            return `<button class="town-up${flash ? " flash" : ""}${maxed ? " maxed" : ""}" data-upgrade="${key}" ${maxed || poor ? "disabled" : ""} aria-label="${townUpgrades[key].name}" data-tip-html="${escapeHtml(townUpgradeTipHtml(key))}">${townGlyph(key)}`
+                + `<span class="town-up-value">${TOWN_UPGRADE_GRANTS[key].value(rank)}</span><span class="town-up-rank">${rank}<small>/${TOWN_RANK_CAP}</small></span>`
+                + `<span class="town-up-cost">${maxed ? "Max" : `<i class="gold-ico"></i>${cost.toLocaleString("en-US")}`}</span></button>`
         };
-    return `<div class="town-bar-group"><span class="tile-kicker">Tarefall</span>${townGoldHtml()}</div>`
-        + (townUpgradesHidden() ? `<button class="town-upgrades-show" data-town-upgrades-toggle data-tip="Show Town Upgrades" aria-label="Show Town Upgrades"></button>`
-            : `<div class="town-bar-upgrades"><div class="town-upgrades-title">Town Upgrades<button class="town-upgrades-hide" data-town-upgrades-toggle data-tip="Hide" aria-label="Hide Town Upgrades"></button></div>${Object.keys(townUpgrades).map(upgrade).join("")}</div>`)
+    return `<div class="town-bar-group"><span class="town-name">Tarefall</span>${townGoldHtml()}</div><div class="town-ups">${Object.keys(townUpgrades).map(upgrade).join("")}</div>`
 }
 
 function renderExpedition() {
@@ -2214,8 +2240,19 @@ function renderGlobalStats() {
     ].join(""))
 }
 
+// Nothing is drawn while the tab is hidden or a late heartbeat runs its missed ticks (holdRenders): the screen is
+// drawn once when the tab shows again or the ticks are done.
+let renderHolds = 0, renderOwed = false;
+function holdRenders(fn) {
+    renderHolds++;
+    try { fn() } finally { if (!--renderHolds && renderOwed) renderAll() }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && renderOwed) renderAll() });
+
 function renderAll() {
     if (!player) return;
+    if (renderHolds || document.hidden) { renderOwed = true; return }
+    renderOwed = false;
     enforcePassiveBudget();
     ["stashButton", "changeSkillButton"].forEach(id => {
         el(id).disabled = player.combatActive;
