@@ -82,7 +82,7 @@ function normalizeMapRun(saved) {
         killsRequired = runKillsRequired(tier, isBoss, uniqueMapKey, mindscape) + runTomes.finale.length,
         mods = (Array.isArray(saved.mods) ? saved.mods : []).map(normalizeMod).filter(mod => mod && mapModDefs[mod.key]);
     return {
-        name: String(saved.name || "Map"), biome: saved.biome, tier, isBoss, uniqueMapKey, mods, effects: mapEffects(mods), ...runTomes,
+        name: uniqueMapKey ? uniqueMapDefs[uniqueMapKey].name : String(saved.name || "Map"), biome: saved.biome, tier, isBoss, uniqueMapKey, mods, effects: mapEffects(mods), ...runTomes,
         quantity: Math.max(0, toNumber(saved.quantity, 0)), rarity: Math.max(0, toNumber(saved.rarity, 0)),
         infinite: Boolean(saved.infinite) && !isBoss && tier === MAX_MAP_TIER,
         mindscape, mindscapeBoss: clamp(Math.floor(toNumber(saved.mindscapeBoss, 0)), 0, labyrinthBosses.length - 1),
@@ -417,7 +417,7 @@ function rollMapDrops() {
         const quantity = 1 + runQuantity(run) / 100;
         if (Math.random() < MAP_DROP_CHANCE * quantity * (uniqueMapEffect("mapFind") || 1) * (tomeEffect("mapFind") || 1)) receiveMap(Math.random() < UNIQUE_MAP_CHANCE ? makeUniqueMap() : tomeMap(rollMindscape(run) || makeMap(rollDroppedMapTier(run.tier))), true);
         rollTomeDrop(run, quantity)
-    } else if (!run && player.zone === "wastes" && player.level >= MAP_DROP_LEVEL && Math.random() < OPEN_WORLD_MAP_CHANCE) receiveMap(makeMap(1), true)
+    } else if (!run && player.zone === "wastes" && player.level >= MAP_DROP_LEVEL && Math.random() < OPEN_WORLD_MAP_CHANCE * (labyrinthOpen() ? 1 : PRE_LAB_MAP_MORE)) receiveMap(makeMap(1), true)
 }
 
 // A boss drops a Unique, a few Rares (BOSS_RARES, the first with BOSS_HOLY_MODS Holy mods), currency, and two maps of the next tier.
@@ -1034,22 +1034,6 @@ function formatModPlain(mod) {
     return labels[mod.key] || `+${mod.value} ${mod.key}`
 }
 
-// HTML mod description; its tier and roll range show only while Alt is held (alt-show).
-// The range of a mod's tier, e.g. "13–16" (empty for stats without tiers).
-function modTierRange(mod) {
-    if (!tierOrder.includes(mod.tier)) return "";
-    if (chaseModDefs[mod.key] && mod.chase) {
-        const range = chaseTierRange(mod.key, mod.tier), span = (min, max) => min === max ? String(min) : `${min}–${max}`;
-        return range ? span(range.min, range.max) + (Number.isFinite(range.min2) ? ` / ${span(range.min2, range.max2)}` : "") : ""
-    }
-    if (mapModDefs[mod.key]) {
-        const [min, max] = mapModDefs[mod.key].tiers[tierOrder.indexOf(mod.tier)];
-        return min === max ? String(min) : `${min}–${max}`
-    }
-    if (affixDefs[mod.key] && Number.isFinite(mod.level)) return affixRangeText(mod.key, mod.level, mod.tier, mod.craftScale || 1);
-    return ""
-}
-
 // A small italic (p) or (s) before every prefix and suffix.
 function modSideTag(mod) {
     const side = modSide(mod);
@@ -1067,12 +1051,44 @@ function formatMod(mod) { return modSideTag(mod) + formatModLine(mod) }
 // A mod's tier name; a Mindscape mod's top tier is Abyssal.
 const modTierName = mod => mapModDefs[mod.key]?.mindscape && mod.tier === "Divine" ? "Abyssal" : tierName(mod.tier);
 
-function formatModLine(mod) {
-    const range = modTierRange(mod),
-        text = `${effectMarkup(keywordMarkup(escapeHtml(formatModPlain(mod))))}${mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? `<span class="tiny alt-show" data-tip="${range ? `${escapeHtml(modTierName(mod))} rolls ${range}` : ""}"> (${escapeHtml(modTierName(mod))}${range ? ` ${range}` : ""})</span>` : ""}${modTagsHtml(mod)}`;
+// The roll range of each number in a mod's text, as display strings by the number's place in the text
+// ([] for stats without tiers; null where a number doesn't roll). Map and chase mods read theirs straight
+// from their text at the tier's low and high ends, so any value shown scaled or derived still lines up.
+const MOD_NUMBER = /\d+(?:\.\d+)?/g;
+function modValueRanges(mod) {
+    if (!tierOrder.includes(mod.tier)) return [];
+    const ends = (low, high) => {
+        const lows = low.match(MOD_NUMBER) || [], highs = high.match(MOD_NUMBER) || [];
+        return lows.map((value, i) => highs[i] !== undefined && highs[i] !== value ? `${value}–${highs[i]}` : null)
+    };
     if (isChaseMod(mod)) {
-        const def = chaseModDefs[mod.key],
-            chase = `<span class="mod-chase" data-tip="Chase mod: its tier can never be raised"><b class="mod-chase-name">${escapeHtml(def.name)}</b> ${text}</span><span class="mod-tagline">“${escapeHtml(def.tagline)}”</span>`;
+        const def = chaseModDefs[mod.key], range = chaseTierRange(mod.key, mod.tier);
+        return range ? ends(def.text(range.min, range.min2), def.text(range.max, range.max2)) : []
+    }
+    if (mapModDefs[mod.key]) {
+        const [min, max] = mapModDefs[mod.key].tiers[tierOrder.indexOf(mod.tier)] || [];
+        return min === undefined ? [] : ends(mapModDefs[mod.key].text({ ...mod, value: min }), mapModDefs[mod.key].text({ ...mod, value: max }))
+    }
+    if (affixDefs[mod.key] && Number.isFinite(mod.level)) {
+        const range = affixRangeText(mod.key, mod.level, mod.tier, mod.craftScale || 1);
+        return [range.includes("–") ? range : null]
+    }
+    return []
+}
+
+// HTML mod text. While Alt is held (alt-show), each rolled number shows its range beside it, PoE-style
+// ("+166 (150–180) Life"), and the line ends with its tier (a chase mod's name before it).
+const RANGE_MARK = "\uE000";
+function formatModLine(mod) {
+    const ranges = modValueRanges(mod),
+        chaseDef = isChaseMod(mod) ? chaseModDefs[mod.key] : null;
+    let place = 0;
+    const marked = formatModPlain(mod).replace(MOD_NUMBER, number => ranges[place++] ? `${number}${RANGE_MARK}${place - 1}${RANGE_MARK}` : number),
+        body = effectMarkup(keywordMarkup(escapeHtml(marked))).replace(new RegExp(`${RANGE_MARK}(\\d+)${RANGE_MARK}`, "g"), (_, i) => `<span class="alt-show mod-range"> (${ranges[i]})</span>`),
+        tier = mod.tier && !["Base", "Enchant", "Special"].includes(mod.tier) ? (chaseDef ? `${chaseDef.name}, ` : "") + modTierName(mod) : "",
+        text = `${body}${chaseDef ? ` <span class="mod-flavor">“${escapeHtml(chaseDef.tagline)}”</span>` : ""}${tier ? `<span class="tiny alt-show mod-tier"> (${escapeHtml(tier)})</span>` : ""}${modTagsHtml(mod)}`;
+    if (chaseDef) {
+        const chase = `<span class="mod-chase" data-tip="Chase mod: its tier can never be raised">${text}</span>`;
         return mod.fractured ? `<span class="mod-fractured" data-tip="Fractured: can't be changed or removed by anything">${chase} <span class="mod-tag">Fractured</span></span>` : chase
     }
     if (mod.twisted) return `<span class="mod-twisted" data-tip="Twisted: added by a Twisted Mote">${text} <span class="mod-tag">Twisted</span></span>`;

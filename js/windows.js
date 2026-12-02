@@ -1037,7 +1037,7 @@ function vendorBuyButton({ item, price }, cls) {
 function vendorSlot(offer) {
     if (!offer) return `<div class="vd-slot sold"><span>Sold</span></div>`;
     const { item, price } = offer;
-    return `<div class="vd-slot ${item.rarity.toLowerCase()}">${renderItemTile(item, true)}<i class="vd-shade"></i><span class="vd-price${player.gold < price ? " poor" : ""}" data-tip="${price.toLocaleString()} gold">${goldIcon()}<b>${formatCount(price)}</b></span>${vendorBuyButton(offer, "vd-buy")}</div>`
+    return `<div class="vd-slot ${item.rarity.toLowerCase()}">${renderItemTile(item)}<i class="vd-shade"></i><span class="vd-price${player.gold < price ? " poor" : ""}" data-tip="${price.toLocaleString()} gold">${tileIcon(item)}${goldIcon()}<b>${formatCount(price)}</b></span>${vendorBuyButton(offer, "vd-buy")}</div>`
 }
 
 function renderVendor() {
@@ -1049,7 +1049,7 @@ function renderVendor() {
         poor = unique && player.gold < unique.price;
     setHtml("vendorRestock", labyrinthOpen() ? "" : vendorRestockText());
     setHtml("vendorInfo", `<span class="vd-line"></span><span>Gold <b class="gold-amt">${goldIcon()}${player.gold.toLocaleString()}</b></span><span class="vd-line"></span>`);
-    setHtml("vendorStock", `<div class="vd-show${chaseOn ? "" : " hug"}">${unique ? `<div class="vd-uslot">${renderItemTile(unique.item, true)}</div><div class="vd-deal${poor ? " poor" : ""}"><span class="vd-dealprice">${goldIcon()}${unique.price.toLocaleString()}</span>${vendorBuyButton(unique, "vd-dealbuy")}</div>` : `<div class="vd-uslot sold"><span>Sold</span></div>`}</div>`
+    setHtml("vendorStock", `<div class="vd-show${chaseOn ? "" : " hug"}">${unique ? `<div class="vd-uslot">${renderItemTile(unique.item)}</div><div class="vd-deal${poor ? " poor" : ""}"><span class="vd-dealprice">${tileIcon(unique.item)}${goldIcon()}${unique.price.toLocaleString()}</span>${vendorBuyButton(unique, "vd-dealbuy")}</div>` : `<div class="vd-uslot sold"><span>Sold</span></div>`}</div>`
         + `<div class="vd-body${chaseOn ? "" : " hug"}">${chaseOn ? `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Magic"), VENDOR_CHASE_MAGICS)}</div><div class="vd-rule"><i></i></div>` : ""}`
         + `<div class="vd-grid">${pad(stock.filter(offer => offer.item.rarity === "Rare"), VENDOR_RARES)}</div></div>`);
     const forGold = vendorRefreshesForGold(), armed = armedButton === "vendorRefresh",
@@ -2280,5 +2280,6 @@ function renderAll() {
     renderCodex();
     if (confirmRun && player.mapRun !== confirmRun) closeConfirmPopup(false); // a map's own question goes when the map does
     if (!el("passiveView").hidden) renderPassiveTree();
-    updateHints()
+    updateHints();
+    updateLabIntro()
 }

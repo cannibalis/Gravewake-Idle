@@ -117,6 +117,9 @@ el("mainMenuButton").addEventListener("click", returnToMainMenu);
 el("exitButton").addEventListener("click", exitGame);
 el("welcomeOk").addEventListener("click", () => el("welcomeModal").hidden = true);
 el("firstDropOk").addEventListener("click", () => { el("firstDropModal").hidden = true; showFirstDrop() });
+el("labIntroTake").addEventListener("click", takeLabIntroMap);
+el("labIntroOk").addEventListener("click", closeLabIntroGuide);
+addEventListener("resize", () => { if (player && labIntroGuideOpen()) placeLabIntroGuide() });
 el("tomeRefillDismiss").addEventListener("click", dismissTomeRefill);
 // Full-Inventory return (returnOverburdened): See Inventory opens it, Dismiss just closes.
 el("overburdenedSee").addEventListener("click", () => { el("overburdenedModal").hidden = true; showTab("inventory") });
@@ -466,7 +469,7 @@ document.addEventListener("pointermove", event => {
     if (foilFrame) return;
     foilFrame = requestAnimationFrame(() => {
         foilFrame = 0;
-        const card = event.target.closest?.(".item.legendary") || null;
+        const card = event.target.closest?.(".item.legendary, .codex-relics li.legendary") || null;
         if (foilCard && foilCard !== card) {
             ["--foil-x", "--foil-y", "--foil-angle"].forEach(name => foilCard.style.removeProperty(name));
             foilCard.classList.remove("foil-active")

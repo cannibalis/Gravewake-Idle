@@ -189,7 +189,7 @@ function codexEntryHtml(id) {
     if (entry.uniques) {
         const seen = getUniquesSeen();
         html += `<h4 class="codex-sub">Relics <small>${codexRelicsFound(entry)}/${entry.uniques.length}</small></h4><ul class="codex-relics">`
-            + entry.uniques.map(key => seen.has(key) ? `<li><b class="rarity-unique">${escapeHtml(uniqueDefs[key].name)}</b><i>${escapeHtml(uniqueDefs[key].flavor || "")}</i></li>` : `<li class="lost">Undiscovered Relic</li>`).join("") + `</ul>`
+            + entry.uniques.map(key => seen.has(key) ? `<li${uniqueDefs[key].legendary ? ' class="legendary"' : ""}><b class="rarity-unique">${escapeHtml(uniqueDefs[key].name)}</b><i>${escapeHtml(uniqueDefs[key].flavor || "")}</i></li>` : `<li class="lost">Undiscovered Relic</li>`).join("") + `</ul>`
     }
     if (entry.revealed && (entry.cat !== "bestiary" || entry.revealedWhen)) html += (entry.cat === "bestiary" ? codexBestiaryRevealed(entry) : codexRevealed(entry)) ? hidden("Revealed", entry.revealed)
         : `<p class="codex-locked-line">${escapeHtml(entry.revealedHint || "Find all of their Relics to learn the truth.")}</p>`;

@@ -2225,7 +2225,7 @@ const bgArt = (() => {
             ctx.restore();
             if (a > .7) glowBall(ctx, 70, -6, 8 + a * 12, glow)
         } },
-        "Laak, the Lost One": { h: 64, w: 26, scale: 1.35, ranged: true, draw(ctx, c, p) {
+        "Laak, the Sleepless": { h: 64, w: 26, scale: 1.35, ranged: true, draw(ctx, c, p) {
             hero(ctx, { cls: "ranger", weapon: "Bow", off: "Quiver", style: "bow", atk: p.atk, t: p.t })
         } },
         // Eriadre, Master of the Depths: an undead queen, her beauty kept by the corruption that killed her. Floats; Atan's crown.

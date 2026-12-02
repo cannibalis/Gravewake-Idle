@@ -1,6 +1,6 @@
 # Gravewake: next update notes
 
-Everything since the v1.4.2 push (2026-11-30), written as the net change a v1.4.2 player will see.
+Everything since the v1.4.3 push (2026-12-02), written as the net change a v1.4.3 player will see.
 
 ## New Content
 

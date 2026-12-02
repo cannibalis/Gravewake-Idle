@@ -97,7 +97,7 @@ const coreRunePools = {
         own: { killShot: { name: "Rune of the Kill Shot", effects: { execute: .15, critMore: .06 } }, frostArrows: { name: "Rune of Frost Arrows", stats: { cold: .06, crit: 1 } } },
         signature: { name: "Rune of the Marksman", stats: { cold: .06 }, effects: { critBonus: 3, chilledCrit: .3 } } },
     whirlingBlades: { templates: ["haste", "precision", "venom", "brutality", "storms"],
-        own: { dervish: { name: "Rune of the Dervish", stats: { speed: .04, evasionPct: .15 } }, thousandCuts: { name: "Rune of the Thousand Cuts", stats: { physical: .06 }, effects: { rend: { perStack: .06, duration: 4, max: 5 } } } },
+        own: { dervish: { name: "Rune of the Dervish", stats: { speed: .04, evasionPct: .15 } }, thousandCuts: { name: "Rune of Deepening Wounds", stats: { physical: .06 }, effects: { rend: { perStack: .06, duration: 4, max: 5 } } } },
         signature: { name: "Rune of Razors", stats: { speed: .07, crit: 2 }, effects: { bleed: { perSecond: .15, duration: 3, max: 3 } } } },
     toxicRain: { templates: ["venom", "withering", "haste", "precision", "weight"],
         own: { miasma: { name: "Rune of the Miasma", stats: { dotMore: .07, chaos: .04 } }, spores: { name: "Rune of Spores", stats: { chaos: .04, explodePoisoned: .05 } } },

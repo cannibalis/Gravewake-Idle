@@ -1,4 +1,4 @@
-const GAME_VERSION = "1.4.2",
+const GAME_VERSION = "1.4.3",
     MAX_LEVEL = 50,
     INVENTORY_LIMIT = 24, // carried items; worn gear doesn't count (see packCount)
     MAX_ATTACKS_PER_TICK = 4,
@@ -251,7 +251,7 @@ const WORLD_MAP = {
     zones: { beach: [1900, 1322], caves: [2277, 1214], marsh: [2552, 1389], keep: [2850, 1160], wastes: [2660, 836] },
     labyrinth: [2781, 560], tarefall: [2133, 1502], yarged: [1271, 1549], training: [2290, 1630],
     // Campaign boss skulls (their centre) where halfway along the road would sit under a label; the road bends through them.
-    gates: { bloatedFisher: [2035, 1135], beastbat: [2470, 1112], grimrotsGasp: [2575, 1207] },
+    gates: { bloatedFisher: [2035, 1135], beastbat: [2470, 1112], grimrotsGasp: [2850, 1378] },
     places: [["Jakaqani", 1975, 440], ["Port Lyrel", 1530, 1165, "end"], ["Fort Janna", 1710, 1850]],
     // Lore landmarks (Johnathan's spots), shown once their Codex entry unlocks with the Port: Codex id, x, y, glyph, name offset (y).
     landmarks: [["taerkansFall", 1387, 743, "cairn", 58], ["grimrotsRest", 2709, 1488, "grave", 58], ["laaksHunt", 2279, 801, "arrows", -54]],
@@ -374,6 +374,7 @@ const MAP_UNLOCK_LEVEL = 50,
     MAP_TIER_RARITY = 6, // base Item Rarity % per map tier, before map mods
     MAP_DROP_CHANCE = .006, // per kill inside a map, × item quantity (plus one reward map per completed map)
     OPEN_WORLD_MAP_CHANCE = .012, // per kill in Zone 5 from MAP_DROP_LEVEL (always Tier 1)
+    PRE_LAB_MAP_MORE = .25, // ...× this until the Labyrinth opens, so players arrive with a handful of maps to sustain from
     // Boss Keys are earned, not dropped: each completed frontier map that counts for its band gives 1 + Item Quantity/100
     // Sigils for its tier (fractions carry), and BOSS_KEY_SIGILS of them form that tier's Boss Key.
     // A Boss Key attempt that ends without the kill gives half a key's Sigils back.
@@ -505,7 +506,7 @@ const mapModDefs = {
 // Unique maps: a fixed name, biome and tier, no random mods (so no crafting), UNIQUE_MAP_QUANTITY and
 // UNIQUE_MAP_RARITY, and an effect read with uniqueMapEffect(). text: the lines shown on the map.
 const uniqueMapDefs = {
-    tarnansFolly: { name: "Tarnan's Folly", biome: "coast", tier: 5, effect: { itemsToGold: true },
+    tarnansFolly: { name: "Motley's Folly", biome: "coast", tier: 5, effect: { itemsToGold: true },
         text: ["All item drops are converted to Gold"] },
     dwellersDepths: { name: "Dweller's Depths", biome: "caverns", tier: 4, effect: { monsterPower: 1.25, eldersquid: { name: "The Eldersquid", type: "chaos" } },
         text: ["Ends with The Eldersquid, a more powerful boss dealing Chaos damage who drops 2 Uniques of higher rarity", "Monsters are 25% more powerful"] },
@@ -1098,7 +1099,7 @@ const uniqueDefs = {
     gamblersCoin: { name: "The Gambler's Coin", tier: 7, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Gold Ring", base: { itemRarity: [.15, .2] }, pool: "accessory",
         effect: { coinflip: 1 }, text: ["Each hit has a 50% chance to deal double Damage", "and a 50% chance to deal no Damage"], flavor: "Heads, they die. Tails, you explain yourself." },
     hollowCrown: { name: "Hollow Crown", tier: 7, classes: ["witch"], slot: "helmet", type: "Circlet", baseName: "Iron Circlet", base: { energyShield: 12 }, pool: "es",
-        effect: { esMore: [1.2, 1.3], esRechargeSlow: .5 }, text: ["{esMore%more}% more Maximum Energy Shield", "Energy Shield recharges 50% slower"], flavor: "Empty, so that something else may fill it." },
+        effect: { esMore: [1.2, 1.3], esRechargeSlow: .5 }, text: ["{esMore%more}% more Maximum Energy Shield", "Energy Shield recharges 50% slower"], flavor: "Empty, so that your soul may fill it." },
     embercore: { name: "Embercore", tier: 6, classes: ["witch"], slot: "weapon", type: "Scepter", baseName: "Scepter of Embers", hands: 1, base: { spellDamage: 6 }, pool: "caster",
         effect: { fireIgnite: [.2, .3], castSpeedIncreased: -.05 }, text: ["Your Fire hits always Ignite for {fireIgnite%}% of their damage per second over 4 seconds", "-5% Cast Speed"], flavor: "Its heart has been smouldering since before the keep was built." },
     rotgrips: { name: "Gravewake Rotgrips", tier: 6, classes: ["ranger"], slot: "gloves", type: "Gloves", baseName: "Goathide Gloves", base: { evasion: 8 }, pool: "evasion",
@@ -1223,9 +1224,9 @@ const uniqueDefs = {
     cosmicPendant: { name: "Cosmic Pendant", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "amulet", type: "Amulet", baseName: "Onyx Amulet", base: { allAttributes: [15, 25] }, pool: "accessory",
         effect: { elementalFree: 1, elementalMore: .5, elementalSpeed: .15 }, text: ["Elemental Skills have no Mana cost", "Elemental Skills deal 50% more Damage", "Elemental Skills have 15% increased Attack and Cast Speed"], flavor: "Forged in the heart of a star, it burns eternal." },
     labyrinthEye: { name: "Eye of the Labyrinth", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Moonstone Ring", base: { mana: 7 }, pool: "accessory",
-        effect: { maxEndurance: 1, maxFrenzy: 1, maxPower: 1, linkedCharges: 1 }, text: ["+1 Maximum Endurance, Frenzy and Power Charges", "When you gain an Endurance, Frenzy or Power Charge, gain one of each type"], flavor: "The Atanhoa built the Labyrinth to watch what survived it. This is how they watched." },
+        effect: { maxEndurance: 1, maxFrenzy: 1, maxPower: 1, linkedCharges: 1 }, text: ["+1 Maximum Endurance, Frenzy and Power Charges", "When you gain an Endurance, Frenzy or Power Charge, gain one of each type"], flavor: "The Atanhoa shaped the Labyrinth to see what survived its span. This is how they watched." },
     atansEye: { name: "Atan's Eye", prized: true, tier: 0, classes: ["marauder", "witch", "ranger"], slot: "ring", type: "Ring", baseName: "Ring", base: {},
-        effect: { mirrorRing: 1 }, text: ["Mirrors the effects of the opposite Ring"], flavor: "Slipping on this ring brings about a phantom sensation on the other hand. Peculiar." },
+        effect: { mirrorRing: 1 }, text: ["Mirrors the effects of the opposite Ring"], flavor: "An ephemeral ring adorned with a visage of Atan's eye, thrumming with energy, gaze permanently locked to your other hand." },
     // Legendary Uniques (`legendary: true`): only one can be worn at a time, and they never roll from the tier odds;
     // each drops from LEGENDARY_UNIQUE_CHANCE of map uniques instead (see makeUnique), or a Treasure's legendaryChance. Atanhoa Clasp is one too.
     dransHeartstone: { name: "Dran's Heartstone", prized: true, tier: 0, legendary: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Relic", baseName: "Heirloom Relic", base: {}, mods: 0,
@@ -1242,7 +1243,7 @@ const uniqueDefs = {
     vanity: { name: "Vanity", prized: true, tier: 0, level: 40, classes: ["ranger"], slot: "weapon", type: "Claw", baseName: "Imperial Claw", hands: 1, base: { damage: 9 }, pool: "attack", poolExclude: ["localPhysPct"],
         effect: { localPhysIncreased: .6, bleedOnHit: .2, dexDotIncreased: .02, intDotDuration: .02 }, text: ["60% increased Weapon Physical Damage", "20% chance to cause Bleeding on Hit", "2% increased Damage over Time per 10 Dexterity", "2% increased Damage over Time duration per 10 Intelligence"], flavor: "It was made to be admired. The wounds it leaves are admired longer." },
     fabrica: { name: "Fabrica", prized: true, tier: 0, level: 40, classes: ["witch"], slot: "weapon", type: "Wand", baseName: "Prophecy Wand", hands: 1, base: { spellDamage: 9 }, pool: "caster",
-        effect: { castSpeedIncreased: [.1, .2], critIncreased: [.1, .15], maxPower: 1, spellPerPower: [.08, .1] }, text: ["+{castSpeedIncreased%}% increased Cast Speed", "+{critIncreased%}% increased Critical Strike Chance", "+1 to Maximum Power Charges", "{spellPerPower%}% increased Spell Damage per Power Charge"], flavor: "Every spell is a made thing. Fabrica only remembers how." },
+        effect: { castSpeedIncreased: [.1, .2], critIncreased: [.1, .15], maxPower: 1, spellPerPower: [.08, .1] }, text: ["+{castSpeedIncreased%}% increased Cast Speed", "+{critIncreased%}% increased Critical Strike Chance", "+1 to Maximum Power Charges", "{spellPerPower%}% increased Spell Damage per Power Charge"], flavor: "It weaves every spell anew from the energies around you, forming new elaborate fractal patterns with each cast." },
     warGodsMorningstar: { name: "War-God's Morningstar", prized: true, tier: 0, level: 40, classes: ["marauder"], slot: "weapon", type: "Mace", baseName: "Morning Star", hands: 1, base: { damage: 8 }, pool: "attack", poolExclude: ["localPhysPct"],
         effect: { localPhysIncreased: .4, critIncreased: [.1, .15], armourIncreased: -.15, strPhysAttack: 1 }, text: ["40% increased Weapon Physical Damage", "+{critIncreased%}% increased Critical Strike Chance", "-15% reduced Armour", "Adds 5 to 10 Physical Damage to Attacks per 10 Strength"], flavor: "The war-god left no temple. Only this, and the dents it made." },
     archmagesClutch: { name: "Archmage's Clutch", prized: true, tier: 0, level: 48, classes: ["witch"], slot: "gloves", type: "Wraps", baseName: "Archon Wraps", base: { energyShield: 14 }, pool: "es",
@@ -1344,7 +1345,7 @@ const uniqueDefs = {
     laaksSleeplessEye: { name: "Laak's Sleepless Eye", tier: 4, level: 42, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
         effect: { maxFrenzy: 1, chargeDuration: [.2, .3], frenzyEvade: 2 }, text: ["+1 Maximum Frenzy Charges", "+{chargeDuration%}% increased Charge Duration", "+2% chance to Evade per Frenzy Charge, up to 10%"], flavor: "A few hours of sleep a night, and even then one eye stayed open." },
     atansTear: { name: "Atan's Tear", prized: true, tier: 0, level: 45, oneCopy: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Jewel", baseName: "Viridian Jewel", base: {}, pool: "jewel",
-        effect: { damageMore: [1.25, 1.45], lifeMore: [1.25, 1.45], esMore: [1.25, 1.45] }, text: ["Deals {damageMore%more}% more Damage", "{lifeMore%more}% more Maximum Life", "{esMore%more}% more Maximum Energy Shield"], flavor: "Atan has one eye, and it has wept exactly once. Gravewake is what grew where the tear fell." },
+        effect: { damageMore: [1.25, 1.45], lifeMore: [1.25, 1.45], esMore: [1.25, 1.45] }, text: ["Deals {damageMore%more}% more Damage", "{lifeMore%more}% more Maximum Life", "{esMore%more}% more Maximum Energy Shield"], flavor: "Atan has one eye, and it has wept exactly once. That tear formed Gravewake." },
     // Chase Heirlooms: not jewels, no random mods; fixed stats and one unique effect. CHASE_HEIRLOOM_WEIGHT sets their odds.
     idolOfTheFeline: { name: "Idol of the Feline", prized: true, tier: 1, level: 40, chase: true, classes: ["marauder", "witch", "ranger"], slot: "heirloom", type: "Idol", baseName: "Ancient Idol", base: {}, mods: 0,
         effect: { attackSpeedIncreased: .2, evasionIncreased: .2, maxResAll: 2, felineCrit: 1 }, text: ["+20% increased Attack Speed", "+20% increased Evasion Rating", "+2% to all Maximum Elemental Resistances", "Taking a Critical Hit grants your class's maximum Charges and 100% increased Evasion Rating for 3 seconds (15 second cooldown)"], flavor: "It sleeps in the sun all day, and still it is never caught." },

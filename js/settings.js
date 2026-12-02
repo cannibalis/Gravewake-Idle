@@ -30,7 +30,7 @@ const HOTKEYS = {
     warChest: { label: "War Chest", def: "KeyH" },
     options: { label: "Options", def: "Backquote" },
     settings: { label: "Settings", def: "F1" },
-    map: { label: "Expedition Map", def: "KeyM" },
+    map: { label: "World Map", def: "KeyM" },
     vendor: { label: "Vendor", def: "KeyV" },
     bench: { label: "Crafting Bench", def: "KeyG" },
     merchant: { label: "Mote Merchant", def: "KeyB" },

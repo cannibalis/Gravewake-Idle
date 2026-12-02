@@ -282,7 +282,7 @@ function renderEnemy() {
     const type = enemy.damageType || "physical";
     const statuses = enemyStatusSummary();
     if (enemy.cleaved) statuses.push(`Cleaved ×${enemy.cleaved}`);
-    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Your Debuffs</span><span>${statuses.map(text => `<span class="kw-${text.startsWith("Aftershock") ? aftershockKw() : ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${effectMarkup(escapeHtml(text))}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage), "", `One hit from this monster, before your defences`)}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life", "How much of each hit gets through your defences")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Ruin ×${formatNumber(Number(infiniteEnemyMore(runInfiniteRank(run)).toFixed(2)))} life, ×${formatNumber(Number(infiniteEnemyDamageMore(runInfiniteRank(run)).toFixed(2)))} damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Ruin and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
+    setHtml("enemyStats", `${statuses.length ? `<p class="el-line"><span class="el-gut">Monster Debuffed</span><span>${statuses.map(text => `<span class="kw-${text.startsWith("Aftershock") ? aftershockKw() : ENEMY_STATUS_KW[text.split(" ")[0]] || "physical"}">${effectMarkup(escapeHtml(text))}</span>`).join('<span class="el-sep">·</span>')}</span></p>` : ""}${enemy.mods?.length ? `<p class="el-line el-mods"><span class="el-gut">Monster Mods</span><span>${enemy.mods.map(key => `<b>${monsterModDefs[key].name}</b>: ${monsterModDefs[key].text}`).join("<br>")}</span></p>` : ""}${tabletCell(`<span class="kw-${type}">${damageTypeNames[type]}</span> Damage`, formatBig(enemy.damage), "", `One hit from this monster, before your defences`)}${tabletCell("You take", `~${Math.round(getHitMultiplier(type, enemy.damage) * 100)}%`, "life", "How much of each hit gets through your defences")}${run ? `${tabletCell("Map tier", `${run.tier}${run.infinite ? ` · Ruin ×${formatNumber(Number(infiniteEnemyMore(runInfiniteRank(run)).toFixed(2)))} life, ×${formatNumber(Number(infiniteEnemyDamageMore(runInfiniteRank(run)).toFixed(2)))} damage` : ""}`, "map")}${tabletCell("Monster power", `+${mapRunPowerPercent(run).toLocaleString()}% life, +${mapRunPowerPercent(run, "damage").toLocaleString()}% damage`, "life", "Everything that strengthens this map's monsters: tier, map modifiers, Ruin and Tomes")}` : training && enemy.training ? trainingCells() : ""}`)
 }
 
 // The enemy strip under the Battleground: figure-over-name tablets in two halves split by hairlines (see .el-* in styles.css).
@@ -648,6 +648,15 @@ function upgradeChip(item) {
     return `<span class="tile-upgrade" aria-label="${escapeHtml(upgrade)}"><i>▲</i>${percent ? `${percent}%` : ""}${kind ? `<small>${kind === "Overall" ? "ALL" : kind}</small>` : ""}</span>`
 }
 
+// The classes that colour an item (rarity, Legendary, Boss Key, Twisted, Mirrored): its tile's rim and its icon's glow both read them.
+function itemRarityClasses(item) {
+    return [item.rarity.toLowerCase(), isLegendary(item) && !item.unidentified && "legendary", item.bossKey && "boss-key", item.corrupted && "corrupted", item.mirrored && "mirrored"].filter(Boolean).join(" ")
+}
+// The item's line icon, glowing in its rarity wherever it is shown.
+function tileIcon(item) {
+    return TILE_ICONS[item.type] ? `<img class="tile-icon ${itemRarityClasses(item)}" src="icons/${TILE_ICONS[item.type]}.png" alt="">` : ""
+}
+
 function renderItemTile(item, withIcon = false, lockable = false) {
     const def = item.rarity === "Unique" && !item.unidentified && uniqueDefs[item.uniqueKey],
         notes = def ? uniqueTrackerNotes(item) : [],
@@ -655,8 +664,8 @@ function renderItemTile(item, withIcon = false, lockable = false) {
             [`Quantity +${getMapQuantity(item)}% · Rarity +${getMapRarity(item)}%`, ...mapEffectText(item), ...item.mods.map(formatModPlain)] :
             // Same values and order as the item card: enchant, base stats after local mods, then prefixes and suffixes.
             [...(item.enchant ? [item.enchant] : []), ...item.base.map(mod => ({ ...mod, value: localDefenceValue(item, mod) })), ...modsBySide(item.mods).map(({ mod }) => mod), ...(item.atan?.mod ? [item.atan.mod] : [])].map(formatModPlain);
-    return `<div class="item-tile ${item.rarity.toLowerCase()}${isLegendary(item) && !item.unidentified ? " legendary" : ""} ${isMapItem(item) ? "map-tile" : ""} ${item.bossKey ? "boss-key" : ""} ${item.corrupted ? "corrupted" : ""} ${item.mirrored ? "mirrored" : ""} ${item.atan ? "reflected" : ""} ${item.unidentified ? "unidentified" : ""}" data-item-tile="${item.id}" ${isMapItem(item) ? `data-biome="${item.biome}"` : ""}>
-            ${withIcon && TILE_ICONS[item.type] ? `<img class="tile-icon" src="icons/${TILE_ICONS[item.type]}.png" alt="">` : ""}
+    return `<div class="item-tile ${itemRarityClasses(item)} ${isMapItem(item) ? "map-tile" : ""} ${item.atan ? "reflected" : ""} ${item.unidentified ? "unidentified" : ""}" data-item-tile="${item.id}" ${isMapItem(item) ? `data-biome="${item.biome}"` : ""}>
+            ${withIcon ? tileIcon(item) : ""}
             <span class="tile-name">${escapeHtml(item.name)}</span>
             <span class="tile-type">${escapeHtml(tileTypeLabel(item))}</span>
             ${upgradeChip(item)}

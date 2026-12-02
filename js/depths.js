@@ -48,7 +48,7 @@ const depthsBosses = {
     klantak: { name: "Klantak, the Skinner", type: "fire", mechanics: ["reflect", "enrage", "slam"], slam: "es", unique: "hordethinner", slots: ["weapon", "offhand", "gloves"] },
     ossik: { name: "Ossik, the Shrinemaker", type: "lightning", mechanics: ["warded", "drain", "theft"], unique: "fatebreaker", slots: ["helmet", "armor"] },
     // Laak appears only once Arkea and Qualikan have both fallen, and no Workshop can call him.
-    laak: { name: "Laak, the Lost One", type: "physical", pinnacle: true, secret: true, fragment: true, weight: .1, sleep: 5, life: 4, damage: 1.25, elements: ["physical", "chaos"], mechanics: ["hunter", "undying", "enrage", "theft", "twice"], enrageAt: 60, slots: ["belt", "boots"] },
+    laak: { name: "Laak, the Sleepless", type: "physical", pinnacle: true, secret: true, fragment: true, weight: .1, sleep: 5, life: 4, damage: 1.25, elements: ["physical", "chaos"], mechanics: ["hunter", "undying", "enrage", "theft", "twice"], enrageAt: 60, slots: ["belt", "boots"] },
     // The Uber Pinnacle behind the Sealed Door. Never in a chamber; Souls can't be set on her.
     // Her Shades come with a ward: it holds until they are slain (see depthsPhaseGate).
     eriadre: { name: "Eriadre, Master of the Depths", type: "cold", uberPinnacle: true, never: true, life: 6.4, damage: 1.4, elements: ["cold", "chaos"], mechanics: ["enrage", "shades", "drain", "theft"], unique: "boonOfTheDepths", slots: ["amulet", "belt"] }

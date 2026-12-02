@@ -11,9 +11,11 @@
   const PANELS = [
     { r: cell(0, 0, 0, 1), art: "moon" }, { r: cell(1, 0), art: "eye" }, { r: cell(2, 0) }, { r: cell(3, 0) },
     { r: cell(4, 0, 4, 1), art: "colossus" }, { r: cell(1, 1) }, { r: cell(2, 1, 2, 2), art: "seal" }, { r: cell(3, 1) },
-    { r: cell(0, 2) }, { r: cell(1, 2), art: "sentinel", m: -1 }, { r: cell(3, 2, 3, 3) }, { r: cell(4, 2) },
+    { r: cell(0, 2) }, { r: cell(1, 2), art: "sentinel", m: -1, window: { zoom: 2.5, top: 0.18, relief: 1.8 } }, { r: cell(3, 2, 3, 3) }, { r: cell(4, 2) },
     { r: cell(0, 3) }, { r: cell(1, 3) }, { r: cell(2, 3) }, { r: cell(4, 3) }
   ];
+  // A panel with `window` shows its art enlarged and cropped by the recess, as if seen through it: zoom scales the art,
+  // top places its crown as a share of the recess height, relief thickens the carving to suit the larger size.
   // Slot rects (the styles.css insets, in 1024x344 px), for effects drawn over worn items.
   const SLOTS = {
     weapon: [14, 9, 208, 168], helmet: [422, 9, 616, 89], amulet: [625, 9, 819, 89], offhand: [828, 9, 1012, 168],
@@ -126,8 +128,10 @@
     },
     // The Labyrinth Sentinel carved in relief: a tall stone Atanho with one great eye under a brass crown,
     // stone tentacles fanning from its back and a glaive at its side. m = 1 holds the glaive on the right, -1 on the left.
-    sentinel(ctx, t, s, x0, y0, x1, y1, sx, sy, m = 1) {
-      const w = x1 - x0, h = y1 - y0, u = Math.min(w / 2.3, h / 1.12), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + 0.11 * u;
+    sentinel(ctx, t, s, x0, y0, x1, y1, sx, sy, m = 1, win = null) {
+      const w = x1 - x0, h = y1 - y0, u = Math.min(w / 2.3, h / 1.12) * (win?.zoom || 1), cx = (x0 + x1) / 2,
+        cy = win ? y0 + win.top * h + 0.55 * u : (y0 + y1) / 2 + 0.11 * u;
+      if (win) s *= win.relief || 1;
       const P = (x, y) => [cx + m * x * u, cy + y * u];
       const [r, g, b] = t.carve, tone = k => `rgb(${Math.min(255, r * k) | 0},${Math.min(255, g * k) | 0},${Math.min(255, b * k) | 0})`;
       const mass = (draw, top, bottom, k0, k1) => {
@@ -322,11 +326,17 @@
       bevel(ctx, x0 - m, y0 - m, x1 + m, y1 + m, 1.4 * s, t.hi, t.lo, false);
       bevel(ctx, x0 - m * 0.4, y0 - m * 0.4, x1 + m * 0.4, y1 + m * 0.4, 1 * s, "rgba(0,0,0,.5)", t.hi, false);
       bevel(ctx, x0 + 1, y0 + 1, x1 - 1, y1 - 1, 2.4 * s, t.hi, t.lo, true);
-      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
-      ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 10 * s; ctx.shadowOffsetX = 2 * s; ctx.shadowOffsetY = 3 * s;
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 8 * s; ctx.strokeRect(x0 - 4 * s, y0 - 4 * s, x1 - x0 + 8 * s, y1 - y0 + 8 * s); ctx.restore();
+      const recessShadow = () => {
+        ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 10 * s; ctx.shadowOffsetX = 2 * s; ctx.shadowOffsetY = 3 * s;
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 8 * s; ctx.strokeRect(x0 - 4 * s, y0 - 4 * s, x1 - x0 + 8 * s, y1 - y0 + 8 * s);
+      };
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip(); recessShadow(); ctx.restore();
       for (const [x, y] of [[x0 - m * 1.9, y0 - m * 1.9], [x1 + m * 1.9, y0 - m * 1.9], [x0 - m * 1.9, y1 + m * 1.9], [x1 + m * 1.9, y1 + m * 1.9]]) rivet(ctx, x, y, 1.5 * s);
-      if (p.art) ART[p.art](ctx, t, s, x0, y0, x1, y1, sx, sy, p.m);
+      if (p.art && p.window) {
+        // seen through the recess: clipped to it, with the recess's inner shadow cast back over the art
+        ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+        ART[p.art](ctx, t, s, x0, y0, x1, y1, sx, sy, p.m, p.window); recessShadow(); ctx.restore();
+      } else if (p.art) ART[p.art](ctx, t, s, x0, y0, x1, y1, sx, sy, p.m);
     }
     // keystone at the top centre
     const kx = 517 * sx; ctx.save();

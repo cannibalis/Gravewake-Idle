@@ -36,7 +36,7 @@ function updateHints() {
     if (!player || el("game").hidden) return hideHint();
     const seen = player.hints ||= legacyHints(player);
     HINTS.forEach(hint => { if (!seen[hint.key] && hint.done()) seen[hint.key] = true });
-    const modalOpen = Boolean(document.querySelector(".modal:not([hidden])")), popupOpen = !el("confirmPopup").hidden,
+    const modalOpen = Boolean(document.querySelector(".modal:not([hidden])")) || labIntroGuideOpen(), popupOpen = !el("confirmPopup").hidden,
         hint = HINTS.find(h => !seen[h.key] && !popupOpen && (h.inModal || (!modalOpen && !player.combatActive)) && h.when()),
         anchor = hint?.anchor();
     if (!hint || !anchor?.getClientRects().length) return hideHint();
